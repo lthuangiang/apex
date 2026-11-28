@@ -286,6 +286,7 @@ function FundsCard({
 }) {
   const t = useTranslations("usMarket.funds");
   const tm = useTranslations("common.missing");
+  const ago = useAgo();
   const held = new Map(
     (wealth?.status === "ok" ? wealth.holdings : []).map((h) => [h.fundId, h.marketValue]),
   );
@@ -318,6 +319,12 @@ function FundsCard({
             {t("title")}
           </h2>
           <p className="m-0 mt-0.5 text-xs font-semibold text-ink-2">{t("subtitle")}</p>
+          {/* #608: phần Wealth cache dài hơn sổ lệnh (và giữ bản cũ khi hết ngân sách): hiện lúc đọc thật. */}
+          {data.wealthReadAt === undefined ? null : (
+            <p className="m-0 mt-0.5 text-[12.5px] text-ink-2">
+              {t("readAgo", { ago: ago(data.wealthReadAt, now) })}
+            </p>
+          )}
         </div>
         {wealthUrl === null ? null : (
           <a href={wealthUrl} target="_blank" rel="noopener noreferrer" className={BTN}>

@@ -2913,7 +2913,8 @@
     "signalAnalysis.research.trace.costUnknown",
     "signalAnalysis.research.context.funnelCountsShort",
     "signalAnalysis.research.trace.countsShort",
-    "signalAnalysis.research.live.batch"
+    "signalAnalysis.research.live.batch",
+    "usMarket.funds.readAgo"
   ],
   "beta": {
     "label": "Beta",
@@ -10762,6 +10763,7 @@
       "opensOn": "Opens {day}",
       "closed": "Closed",
       "empty": "No SoDEX Wealth funds right now.",
+      "readAgo": "Fund data read {ago}",
       "note": "NAV and fund size as SoDEX reports them. DeskLabs shows no yield or return figures for funds."
     },
     "tokens": {

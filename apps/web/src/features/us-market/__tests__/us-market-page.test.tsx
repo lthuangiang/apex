@@ -214,6 +214,21 @@ describe("US Market page", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows when the SoDEX Wealth fund data was really read, and nothing when the API doesn't say (#608)", async () => {
+    show();
+    await rowOf("CXMT");
+    expect(screen.queryByText(/^Fund data read/)).toBeNull();
+    cleanup();
+    state.markets = {
+      ...markets(),
+      wealthReadAt: new Date(NOW - 4 * 60_000).toISOString(),
+      wealthStale: true,
+    };
+    show();
+    await rowOf("CXMT");
+    expect(screen.getByText("Fund data read 4 min ago")).toBeInTheDocument();
+  });
+
   it("links Open SoDEX Wealth and Invest to the SoDEX Wealth page in a new tab, with no parameters", async () => {
     show();
     const open = await screen.findByRole("link", { name: "Open SoDEX Wealth ↗" });

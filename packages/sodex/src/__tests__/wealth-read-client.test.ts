@@ -9,6 +9,7 @@ import {
   WEALTH_READ_MAX_BODY,
   WEALTH_READ_WEIGHT,
   WealthReadClient,
+  wealthUsageLine,
   type WealthFetch,
 } from "../wealth/read-client";
 
@@ -101,6 +102,8 @@ describe("WealthReadClient allowlist", () => {
         "WEALTH_READ_TIMEOUT_MS",
         "WEALTH_READ_WEIGHT",
         "WealthReadClient",
+        // #608: hàm thuần dựng dòng log weight / phút, không gọi mạng.
+        "wealthUsageLine",
       ].sort(),
     );
     const src = readFileSync(new URL("../wealth/read-client.ts", import.meta.url), "utf8");
@@ -263,5 +266,28 @@ describe("WealthReadClient failures → not_provided", () => {
     const viewer = client(f.fn, { rateLimit: store, maxWeightPerMinute: cap });
     expect((await viewer.getFunds()).kind).toBe("ok");
     expect(f.calls).toHaveLength(3);
+  });
+
+  it("#608: says which bucket blocked and counts weight sent / denials for the per-minute log", async () => {
+    const store = new MemoryRateLimitStore();
+    const f = fakeFetch(() => okJson(FUNDS));
+    const capped = client(f.fn, { rateLimit: store, maxWeightPerMinute: WEALTH_READ_WEIGHT * 2 });
+    expect((await capped.getFunds()).kind).toBe("ok");
+    expect((await capped.getFunds()).kind).toBe("ok");
+    expect(await capped.getFunds()).toMatchObject({ reason: "budget", limit: "cap" });
+
+    const ipStore = new MemoryRateLimitStore();
+    await ipStore.take("sodex:ip:test", BUCKET, 600);
+    const ipLimited = client(f.fn, { rateLimit: ipStore });
+    expect(await ipLimited.getFunds()).toMatchObject({ reason: "budget", limit: "ip" });
+
+    const usage = capped.drainUsage();
+    expect(usage).toEqual({ weight: WEALTH_READ_WEIGHT * 2, calls: 2, deniedCap: 1, deniedIp: 0 });
+    expect(capped.drainUsage()).toEqual({ weight: 0, calls: 0, deniedCap: 0, deniedIp: 0 });
+    expect(ipLimited.drainUsage()).toMatchObject({ weight: 0, deniedIp: 1 });
+
+    expect(wealthUsageLine(usage, 400)).toEqual({ ...usage, cap: 400, pctOfCap: 10 });
+    expect(wealthUsageLine({ weight: 0, calls: 0, deniedCap: 0, deniedIp: 0 }, 400)).toBeNull();
+    expect(wealthUsageLine(usage, undefined)).toMatchObject({ cap: null, pctOfCap: null });
   });
 });
