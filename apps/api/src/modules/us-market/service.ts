@@ -103,7 +103,7 @@ function isBusyError(error: unknown): boolean {
   return (
     error instanceof AppError &&
     error.code === ErrorCode.rateLimited &&
-    error.details?.reason === WEALTH_BUSY_REASON
+    error.details.reason === WEALTH_BUSY_REASON
   );
 }
 

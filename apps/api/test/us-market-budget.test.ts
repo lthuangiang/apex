@@ -242,17 +242,19 @@ function controlledReader() {
       answer(
         "funds",
         fundsPayload.map((f) => ({
+          fundId: f.fundId,
+          name: f.name,
+          fundType: f.fundType,
+          fundStatus: f.fundStatus,
           iconUrl: null,
           tagline: null,
           nav: "1",
           aum: null,
           asOf: null,
           share: null,
-          spot: null,
-          ...f,
-          ...("spot" in f
-            ? { spot: { symbol: f.spot.symbol, symbolId: null, displayName: null, quote: null } }
-            : {}),
+          spot: TOKENS.includes(f.fundId)
+            ? { symbol: `v${f.fundId}_vUSDC`, symbolId: null, displayName: null, quote: null }
+            : null,
         })),
       ),
     getTradingStatus: (fundId) =>
@@ -272,7 +274,7 @@ function controlledReader() {
     getInFlight: (a) => answer(`in-flight:${a}`, { funds: [], bridgeStatus: null }),
     getFundDetails: (a) =>
       answer(`fund-details:${a}`, { totals: [], entries: [], bridgeStatus: null }),
-    getRecurringBuys: (a) => answer(`recurring-buys:${a}`, { plans: [] }),
+    getRecurringBuys: (a) => answer(`recurring-buys:${a}`, { availableAssets: null, plans: [] }),
     getPnlHistory: (a) =>
       answer(`pnl-history:${a}`, {
         currency: "USD",
