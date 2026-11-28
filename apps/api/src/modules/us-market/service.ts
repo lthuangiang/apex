@@ -16,6 +16,7 @@ import {
   type WealthFundRow,
   type WealthMeInclude,
   type WealthMeResponse,
+  type WealthTradingStatus,
 } from "@drift/shared";
 import {
   SymbolStatus,
@@ -63,13 +64,29 @@ export interface UsMarketDeps {
   /** Ghi đè TTL (test). */
   cacheMs?: number;
   wealthCacheMs?: number;
+  /** Ghi đè cách tìm master wallet (test không cần DB). Mặc định đọc `sodex_accounts` connected mới nhất. */
+  addressOf?: (userId: string) => Promise<string | null>;
 }
 
 /**
- * Cache vị thế Wealth theo địa chỉ (DEC-402: ngắn, không lưu). 90 s (#592: 60–120 s): trần riêng 400 weight / phút, mỗi
- * lượt mặc định 4 lời gọi × 20, nên cache ngắn hơn sẽ ăn hết ngân sách khi vài người cùng mở.
+ * Cache vị thế Wealth theo địa chỉ (DEC-402: ngắn, không lưu). 90 s (#592: 60–120 s): mỗi lượt mặc định 4 lời gọi × 20,
+ * nên cache ngắn hơn sẽ ăn hết ngân sách khi vài người cùng mở.
  */
 export const WEALTH_ME_CACHE_MS = 90_000;
+/**
+ * #608: danh sách quỹ (`GET /funds`: tên, NAV, quy mô) cache riêng 5 phút, tách khỏi chu kỳ 30 s của sổ lệnh Anthropic.
+ * NAV / quy mô không đổi theo giây. `/wealth/me` dùng chung bản này.
+ */
+export const WEALTH_FUNDS_CACHE_MS = 5 * 60_000;
+/** #608: trạng thái nhận lệnh của từng quỹ (`trading-status`) cache 3 phút (trong khoảng 2–5 phút PM chốt). */
+export const WEALTH_TRADING_STATUS_CACHE_MS = 3 * 60_000;
+/**
+ * #608: hết ngân sách đọc Wealth thì dùng bản đọc được gần nhất (kèm thời điểm đọc thật) nếu chưa cũ hơn mức này;
+ * cũ hơn → `not_provided` / busy như trước.
+ */
+export const WEALTH_STALE_MAX_MS = 30 * 60_000;
+/** Lỗi khác hết ngân sách (mạng, sai dạng…): giữ kết quả lỗi ngắn để không gọi lại liên tục. */
+const WEALTH_FAIL_CACHE_MS = 30_000;
 /** Số địa chỉ tối đa giữ trong mỗi cache (phần chính, mua định kỳ, PnL history); vượt thì bỏ mục cũ nhất. */
 const WEALTH_ME_CACHE_MAX = 2000;
 /** Không có `retryAfterMs` từ bucket thì báo chờ chừng này. */
@@ -82,24 +99,89 @@ type WealthBase = Omit<WealthOk, "status" | "recurringBuys" | "pnlHistory">;
 type WealthRecurring = NonNullable<WealthOk["recurringBuys"]>;
 type WealthHistory = NonNullable<WealthOk["pnlHistory"]>;
 
-/** Cache theo địa chỉ, gộp lời gọi đang chạy; lỗi (kể cả busy) không cache. Vượt `max` mục thì bỏ mục cũ nhất. */
-function addressCache<T>(ttlMs: number, max: number, now: () => number) {
-  const entries = new Map<string, { value: T; expiresAt: number }>();
+function isBusyError(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.code === ErrorCode.rateLimited &&
+    error.details?.reason === WEALTH_BUSY_REASON
+  );
+}
+
+/**
+ * Cache theo địa chỉ, gộp lời gọi đang chạy (single-flight); lỗi không cache. #608: hết ngân sách (busy) mà còn bản đọc
+ * được trong `staleMaxMs` thì trả bản đó (giá trị tự mang `readAt` thật). Vượt `max` mục thì bỏ mục cũ nhất.
+ */
+function addressCache<T>(ttlMs: number, max: number, now: () => number, staleMaxMs = 0) {
+  const entries = new Map<string, { value: T; storedAt: number }>();
   const inflight = new Map<string, Promise<T>>();
   return (key: string, load: () => Promise<T>): Promise<T> => {
     const hit = entries.get(key);
-    if (hit !== undefined && hit.expiresAt > now()) return Promise.resolve(hit.value);
+    if (hit !== undefined && hit.storedAt + ttlMs > now()) return Promise.resolve(hit.value);
     const pending = inflight.get(key);
     if (pending !== undefined) return pending;
     const promise = load()
       .then((value) => {
         entries.delete(key);
-        entries.set(key, { value, expiresAt: now() + ttlMs });
+        entries.set(key, { value, storedAt: now() });
         if (entries.size > max) {
           const oldest = entries.keys().next();
           if (oldest.done !== true) entries.delete(oldest.value);
         }
         return value;
+      })
+      .catch((error: unknown) => {
+        const last = entries.get(key);
+        if (isBusyError(error) && last !== undefined && last.storedAt + staleMaxMs > now())
+          return last.value;
+        throw error;
+      })
+      .finally(() => {
+        inflight.delete(key);
+      });
+    inflight.set(key, promise);
+    return promise;
+  };
+}
+
+/** Một lần đọc Wealth đã qua cache: `readAt` = lúc đọc thật (ms) khi `ok`; `stale` = bản cũ dùng vì hết ngân sách. */
+interface CachedRead<T> {
+  result: WealthReadResult<T>;
+  readAt: number | null;
+  stale: boolean;
+}
+
+/**
+ * #608: cache cho dữ liệu Wealth dùng chung (không theo địa chỉ): danh sách quỹ, `trading-status`. Gộp lời gọi đồng thời
+ * của cùng khoá (single-flight). `ok` giữ `ttlMs`; lỗi khác `budget` giữ ngắn; `budget` không cache, trả bản `ok` gần
+ * nhất nếu chưa quá `WEALTH_STALE_MAX_MS`.
+ */
+function wealthCache<T>(ttlMs: number, now: () => number) {
+  const fresh = new Map<string, { read: CachedRead<T>; expiresAt: number }>();
+  const lastOk = new Map<string, { data: T; readAt: number }>();
+  const inflight = new Map<string, Promise<CachedRead<T>>>();
+  return (key: string, load: () => Promise<WealthReadResult<T>>): Promise<CachedRead<T>> => {
+    const hit = fresh.get(key);
+    if (hit !== undefined && hit.expiresAt > now()) return Promise.resolve(hit.read);
+    const pending = inflight.get(key);
+    if (pending !== undefined) return pending;
+    const startedAt = now();
+    const promise = load()
+      .then((result): CachedRead<T> => {
+        if (result.kind === "ok") {
+          lastOk.set(key, { data: result.data, readAt: startedAt });
+          const read = { result, readAt: startedAt, stale: false };
+          fresh.set(key, { read, expiresAt: now() + ttlMs });
+          return read;
+        }
+        if (result.reason === "budget") {
+          const last = lastOk.get(key);
+          if (last !== undefined && last.readAt + WEALTH_STALE_MAX_MS > now())
+            return { result: { kind: "ok", data: last.data }, readAt: last.readAt, stale: true };
+          return { result, readAt: null, stale: false };
+        }
+        const read = { result, readAt: null, stale: false };
+        fresh.set(key, { read, expiresAt: now() + Math.min(ttlMs, WEALTH_FAIL_CACHE_MS) });
+        return read;
       })
       .finally(() => {
         inflight.delete(key);
@@ -136,18 +218,36 @@ function busyError(results: readonly WealthReadResult<unknown>[]): AppError | nu
 export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
   const ttl = deps.cacheMs ?? US_MARKET_CACHE_MS;
   const marketsCache = new TtlCache<UsMarketsResponse>(ttl, () => deps.now().getTime());
-  const fundsCache = new TtlCache<WealthReadResult<WealthFund[]>>(ttl, () => deps.now().getTime());
   const meTtl = deps.wealthCacheMs ?? WEALTH_ME_CACHE_MS;
   const clock = () => deps.now().getTime();
-  const baseCache = addressCache<WealthBase>(meTtl, WEALTH_ME_CACHE_MAX, clock);
+  const fundsCache = wealthCache<WealthFund[]>(WEALTH_FUNDS_CACHE_MS, clock);
+  const statusCache = wealthCache<WealthTradingStatus>(WEALTH_TRADING_STATUS_CACHE_MS, clock);
+  const baseCache = addressCache<WealthBase>(
+    meTtl,
+    WEALTH_ME_CACHE_MAX,
+    clock,
+    WEALTH_STALE_MAX_MS,
+  );
   const recurringCache = addressCache<WealthRecurring>(meTtl, WEALTH_ME_CACHE_MAX, clock);
   const historyCache = addressCache<WealthHistory>(meTtl, WEALTH_ME_CACHE_MAX, clock);
 
+  const warnRead = (part: string, r: WealthReadResult<unknown>) => {
+    if (r.kind !== "ok")
+      deps.log.warn(
+        { part, reason: r.reason, ...(r.limit === undefined ? {} : { limit: r.limit }) },
+        "wealth: read failed",
+      );
+  };
   const funds = () =>
-    fundsCache.get("all", async () => {
+    fundsCache("all", async () => {
       const r = await deps.wealth.getFunds();
-      if (r.kind !== "ok")
-        deps.log.warn({ part: "funds", reason: r.reason }, "wealth: read failed");
+      warnRead("funds", r);
+      return r;
+    });
+  const tradingStatus = (fundId: string) =>
+    statusCache(fundId, async () => {
+      const r = await deps.wealth.getTradingStatus(fundId);
+      warnRead("trading-status", r);
       return r;
     });
 
@@ -209,11 +309,12 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
     };
   }
 
-  async function fundRow(fund: WealthFund): Promise<WealthFundRow> {
-    const ts = await deps.wealth.getTradingStatus(fund.fundId);
-    if (ts.kind !== "ok")
-      deps.log.warn({ part: "trading-status", reason: ts.reason }, "wealth: read failed");
-    return {
+  async function fundRow(
+    fund: WealthFund,
+  ): Promise<{ row: WealthFundRow; readAt: number | null; stale: boolean }> {
+    const cached = await tradingStatus(fund.fundId);
+    const ts = cached.result;
+    const row: WealthFundRow = {
       fundId: fund.fundId,
       name: fund.name,
       fundType: fund.fundType,
@@ -236,12 +337,13 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
                   : new Date(ts.data.nextChannelAt * 1000).toISOString(),
             },
     };
+    return { row, readAt: cached.readAt, stale: cached.stale };
   }
 
   async function loadMarkets(): Promise<UsMarketsResponse> {
     const readAt = deps.now();
     const nowMs = readAt.getTime();
-    const [fundList, spotSymbols, perpsSymbols, spotTickers, perpsTickers] = await Promise.all([
+    const [fundRead, spotSymbols, perpsSymbols, spotTickers, perpsTickers] = await Promise.all([
       funds(),
       readRest("symbols:spot", deps.rest.getSpotSymbols()),
       readRest("symbols:perps", deps.rest.getPerpsSymbols()),
@@ -259,6 +361,7 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
         return marketRow({ ...m, fundId: null, fundName: null }, src.symbols, src.tickers, nowMs);
       }),
     );
+    const fundList = fundRead.result;
     if (fundList.kind !== "ok")
       return {
         readAt: readAt.toISOString(),
@@ -281,15 +384,24 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
       ),
       Promise.all(vaultFunds.map((f) => fundRow(f))),
     ]);
+    // Thời điểm đọc thật của phần Wealth = lần cũ nhất trong danh sách quỹ và các `trading-status` đọc được.
+    const readTimes = [fundRead.readAt, ...vaults.map((v) => v.readAt)].filter(
+      (t): t is number => t !== null,
+    );
     return {
       readAt: readAt.toISOString(),
       anthropic,
       fundTokens: { status: "ok", items: tokens },
-      funds: { status: "ok", items: vaults },
+      funds: { status: "ok", items: vaults.map((v) => v.row) },
+      ...(readTimes.length === 0
+        ? {}
+        : { wealthReadAt: new Date(Math.min(...readTimes)).toISOString() }),
+      wealthStale: fundRead.stale || vaults.some((v) => v.stale),
     };
   }
 
   async function connectedAddress(userId: string): Promise<string | null> {
+    if (deps.addressOf !== undefined) return deps.addressOf(userId);
     const [account] = await deps.db
       .select({ address: sodexAccounts.address })
       .from(sodexAccounts)
@@ -309,13 +421,14 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
   /** Phần chính: 4 lời gọi Wealth theo địa chỉ (pnl, positions, in-flight, fund-details) + danh sách quỹ dùng chung. */
   async function loadBase(address: string): Promise<WealthBase> {
     const readAt = deps.now();
-    const [pnl, positions, inFlight, details, fundList] = await Promise.all([
+    const [pnl, positions, inFlight, details, fundRead] = await Promise.all([
       deps.wealth.getPnl(address),
       deps.wealth.getPositions(address),
       deps.wealth.getInFlight(address),
       deps.wealth.getFundDetails(address),
       funds(),
     ]);
+    const fundList = fundRead.result;
     warnFailed({ pnl, positions, inFlight, details });
     // Hết ngân sách ở bất kỳ phần nào: trạng thái busy riêng (không hiện "Not provided" cho phần đó).
     const busy = busyError([pnl, positions, inFlight, details]);
@@ -407,7 +520,7 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
 
   /** Tên quỹ cho phần thêm: danh sách quỹ dùng chung (đã cache), không gọi thêm theo địa chỉ. */
   async function fundNames(): Promise<Map<string, string>> {
-    const fundList = await funds();
+    const fundList = (await funds()).result;
     return new Map(
       fundList.kind === "ok" ? fundList.data.map((f) => [f.fundId, f.name] as const) : [],
     );

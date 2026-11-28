@@ -153,6 +153,13 @@ export const usMarketsResponseSchema = z.object({
   fundTokens: providedSection(usMarketRowSchema),
   /** Quỹ SoDEX Wealth không phải token sổ lệnh (vault / index). */
   funds: providedSection(wealthFundRowSchema),
+  /**
+   * #608: lúc đọc thật phần dữ liệu Wealth (danh sách quỹ / `trading-status`, lần cũ nhất). Phần Wealth cache dài hơn
+   * sổ lệnh (5 phút / 3 phút), nên có thể cũ hơn `readAt`. Thiếu khi phần Wealth `not_provided` (và ở bản api cũ).
+   */
+  wealthReadAt: isoDateTimeSchema.optional(),
+  /** #608: true = hết ngân sách đọc Wealth, phần Wealth là bản đọc được gần nhất (xem `wealthReadAt`). */
+  wealthStale: z.boolean().optional(),
 });
 export type UsMarketsResponse = z.infer<typeof usMarketsResponseSchema>;
 

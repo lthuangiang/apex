@@ -27,8 +27,8 @@ describe("US_MARKET_ENABLED", () => {
     expect(loadApiConfig({ ...env, US_MARKET_ENABLED: "true" }).US_MARKET_ENABLED).toBe(true);
   });
 
-  it("Wealth weight cap defaults to 400", () => {
-    expect(loadApiConfig(env).WEALTH_READ_MAX_WEIGHT_PER_MIN).toBe(400);
+  it("Wealth weight cap defaults to 600 (#608)", () => {
+    expect(loadApiConfig(env).WEALTH_READ_MAX_WEIGHT_PER_MIN).toBe(600);
     expect(
       loadApiConfig({ ...env, WEALTH_READ_MAX_WEIGHT_PER_MIN: "100" })
         .WEALTH_READ_MAX_WEIGHT_PER_MIN,
