@@ -24,6 +24,7 @@ import { PageHead } from "@/components/workspace";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import { AskAboutThis } from "@/features/desk/components/ask-about-this";
 import { PaperChip } from "@/features/desk/components/paper-chip";
+import { StockIndexEntry } from "@/features/stock-index/components/stock-index-entry";
 import { anthropicMarketOf, shortMarketLabel, UsMarketBanner } from "@/features/us-market";
 import { api } from "@/lib/api";
 import { feeLabels, formatAmount, formatDateTime } from "@/lib/format";
@@ -364,6 +365,7 @@ export function BotsPage() {
         </div>
 
         {usMarket ? <UsMarketBanner /> : null}
+        {usMarket ? <StockIndexEntry /> : null}
 
         <div id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`}>
           {tab === "mine" ? (

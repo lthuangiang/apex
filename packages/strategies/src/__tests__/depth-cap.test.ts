@@ -233,10 +233,10 @@ describe("max position against the thinner side", () => {
 });
 
 describe("DEPTH_CAP_MARKETS", () => {
-  it("defaults to Anthropic and the 8 fund token pairs", () => {
+  it("defaults to Anthropic, the 8 fund token pairs and the stock token pairs (DEC-407)", () => {
     const d = parseDepthCapMarkets(undefined);
     expect(d.all).toBe(false);
-    expect(d.markets).toEqual([
+    expect(d.markets.slice(0, 10)).toEqual([
       "ANT-USD",
       "vANT_vUSDC",
       "vVOO_vUSDC",
@@ -250,6 +250,8 @@ describe("DEPTH_CAP_MARKETS", () => {
     ]);
     expect(parseDepthCapMarkets("default")).toEqual(d);
     expect(inDepthCapScope(d, "ANT-USD")).toBe(true);
+    expect(inDepthCapScope(d, "vNVDA_vUSDC")).toBe(true);
+    expect(inDepthCapScope(d, "vBTC_vUSDC")).toBe(false);
     expect(inDepthCapScope(d, "BTC-USD")).toBe(false);
   });
 

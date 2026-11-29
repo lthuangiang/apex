@@ -2913,8 +2913,7 @@
     "signalAnalysis.research.trace.costUnknown",
     "signalAnalysis.research.context.funnelCountsShort",
     "signalAnalysis.research.trace.countsShort",
-    "signalAnalysis.research.live.batch",
-    "usMarket.funds.readAgo"
+    "signalAnalysis.research.live.batch"
   ],
   "beta": {
     "label": "Beta",
@@ -3154,7 +3153,8 @@
       "closeTitle": "Close the position at market",
       "closeBody": "DeskLabs sends a reduce-only market order for this bot’s position. Market orders pay the taker fee and may fill away from the last price.",
       "keepTitle": "Keep the position open",
-      "keepBody": "The position stays on SoDEX with no stop or take profit from DeskLabs. You manage it yourself on SoDEX."
+      "keepBody": "The position stays on SoDEX with no stop or take profit from DeskLabs. You manage it yourself on SoDEX.",
+      "stockIndex": "Stop keeps your stocks. The bot cancels its open orders and stops trading. Your stock tokens stay in your SoDEX Spot account. To turn them back into USDC, sell them on SoDEX."
     },
     "startDialog": {
       "title": "Start {name}?",
@@ -10793,6 +10793,216 @@
       "tooLarge": "This position is larger than the {market} order book can take: {limit} USDC. Lower the investment or the leverage.",
       "tooLargeSpot": "This position is larger than the {market} order book can take: {limit} USDC. Lower the amount.",
       "empty": "{market} has no orders on one side of the order book. Try again when it trades."
+    }
+  },
+  "stockIndex": {
+    "entry": {
+      "new": "NEW",
+      "title": "Stock Index",
+      "body": "Build your own basket of stocks that trade on SoDEX spot. A bot buys it and keeps the weights where you set them.",
+      "cta": "Open Stock Index"
+    },
+    "home": {
+      "crumbLabel": "Breadcrumb",
+      "crumbLab": "Strategy Lab",
+      "crumbUs": "US Market",
+      "title": "Stock Index",
+      "subtitle": "Build your own basket of stocks that trade on SoDEX spot. A bot buys it and keeps the weights where you set them.",
+      "create": "Create an index",
+      "new": "NEW",
+      "heroTitle": "Your own stock index, run by a bot",
+      "heroBody": "{count, plural, one {# stock trades} other {# stocks trade}} on SoDEX spot today. When SoDEX lists a new one it shows up here on its own.",
+      "steps": {
+        "pick": {
+          "title": "1 · Pick stocks.",
+          "body": "DeskLabs suggests weights from each order book."
+        },
+        "buy": {
+          "title": "2 · Choose how to buy.",
+          "body": "All at once for now. A little each week is coming soon."
+        },
+        "keep": {
+          "title": "3 · The bot keeps it balanced.",
+          "body": "It only trades. Pause, edit or stop any time."
+        }
+      },
+      "templatesTitle": "Start from a template",
+      "templatesNote": "Every stock in a template trades on SoDEX spot. You can change all of them.",
+      "templates": {
+        "big_tech_7": "Big Tech 7",
+        "ai_leaders": "AI leaders"
+      },
+      "stocksCount": "{n} stocks",
+      "startFrom": "Start from this",
+      "startFromNamed": "Start from {name}",
+      "blank": "Blank",
+      "blankCount": "{min}–{max} stocks",
+      "blankBody": "Pick any stocks that trade on SoDEX spot and set your own weights.",
+      "notEnough": "Fewer than 2 stocks trade on SoDEX spot right now.",
+      "loadError": "Couldn’t load the stocks on SoDEX spot.",
+      "disclaimer": "Not financial advice. Past results are not a forecast. Powered by SoDEX Builder Code."
+    },
+    "new": {
+      "crumbNew": "New index",
+      "stepOf": "Step {n} of 4",
+      "titles": {
+        "stocks": "Pick your stocks",
+        "buy": "How should the bot buy?",
+        "review": "Review and start"
+      },
+      "steps": {
+        "label": "Steps",
+        "stocks": "Stocks",
+        "buy": "How to buy",
+        "balance": "Keep it balanced",
+        "review": "Review and start"
+      },
+      "stocks": {
+        "nameLabel": "Index name",
+        "inIndex": "In this index · {n} stocks",
+        "weights": "Weights",
+        "modes": {
+          "auto": "Auto",
+          "equal": "Equal",
+          "own": "My own"
+        },
+        "rowModes": {
+          "auto": "Auto",
+          "equal": "Equal"
+        },
+        "youSet": "You set this",
+        "unlock": "Let {ticker} share the rest again",
+        "remove": "Remove {ticker}",
+        "weightSlider": "{ticker} weight",
+        "weightInput": "{ticker} weight, percent",
+        "noPrice": "No price yet",
+        "empty": "Add at least 2 stocks from the list.",
+        "removed": "{ticker} removed.",
+        "undo": "Undo",
+        "total": "Total",
+        "totalPct": "Total {pct}%",
+        "problems": {
+          "count": "Pick 2 to 10 stocks.",
+          "invalid": "Enter a weight for every stock.",
+          "zero": "Every stock needs a weight above 0%.",
+          "total": "Weights must add up to 100%."
+        },
+        "autoFellBack": "The order book of every stock isn’t available right now, so Auto splits evenly.",
+        "howAutoTitle": "How Auto works.",
+        "howAutoBody": "A stock with a deeper order book on SoDEX spot gets more weight, so orders fill closer to the shown price. No stock above 30% and none below 3%. A weight you type stays put; the others share the rest.",
+        "cancel": "Cancel",
+        "next": "Next: How to buy"
+      },
+      "add": {
+        "title": "Add stocks",
+        "count": "{n} of {total} on spot",
+        "search": "Search NVDA, Apple…",
+        "searchLabel": "Search stocks",
+        "book": "Book, 10 levels: {bids} / {asks}",
+        "bookNone": "Book, 10 levels: –",
+        "halted": "Halted on SoDEX",
+        "notRead": "Not provided",
+        "added": "✓ Added",
+        "add": "+ Add",
+        "addNamed": "Add {ticker}",
+        "cantAdd": "Can’t add",
+        "full": "An index holds up to {max} stocks.",
+        "onlySpot": "Only stocks that trade on SoDEX spot can be added. New ones appear here when SoDEX lists them on spot.",
+        "onlySpotPerps": "Only stocks that trade on SoDEX spot can be added. {n} more stocks trade as perps only; they appear here when SoDEX lists them on spot."
+      },
+      "buy": {
+        "label": "How to buy",
+        "total": "Total to invest",
+        "unit": "vUSDC",
+        "inSpot": "In your SoDEX Spot account: {amount} vUSDC",
+        "trySize": "For a first try, $50–$200 is enough, with at least $5 per stock.",
+        "how": "How",
+        "allAtOnce": "All at once",
+        "littleAtATime": "A little at a time",
+        "comingSoon": "Coming soon",
+        "plainTitle": "In plain words:",
+        "plainBody": "when it starts, the bot buys your {n} stocks with {amount} vUSDC, each at its weight. Before every order it reads the order book: if a book is empty or too thin for the order, the order is made smaller or that stock waits, and the reason shows in Decisions.",
+        "plainBodyNoAmount": "when it starts, the bot buys your {n} stocks at once, each at its weight. Before every order it reads the order book: if a book is empty or too thin for the order, the order is made smaller or that stock waits, and the reason shows in Decisions.",
+        "firstBuy": "First buy · {amount} vUSDC",
+        "firstBuyNoAmount": "First buy",
+        "colStock": "Stock",
+        "colWeight": "Weight",
+        "colPerBuy": "Per buy",
+        "colBook": "Book can take",
+        "take": {
+          "yes": "Yes",
+          "partly": "Partly"
+        },
+        "smallest": "Smallest order SoDEX takes: {min}.",
+        "bookShare": "An order that fills at once takes at most 25% of the side of the book it buys from.",
+        "problems": {
+          "weights": "Go back and make the weights add up to 100%.",
+          "amount": "Enter how much to invest.",
+          "threshold": "Rebalance points must be between 1 and 50.",
+          "min": "Each stock needs at least {min} at this amount ({tickers}). Raise the total or remove those stocks.",
+          "halted": "{tickers} stopped trading on SoDEX spot. Remove them to go on.",
+          "size": "This is more than the order books can take right now: up to {limit}. Lower the amount."
+        },
+        "back": "Back",
+        "next": "Next: Review and start"
+      },
+      "keep": {
+        "title": "Keep the weights in shape",
+        "step": "Step 3",
+        "modes": {
+          "threshold": "When it drifts",
+          "schedule": "On a schedule"
+        },
+        "offBy": "Rebalance when a stock is off by",
+        "points": "points",
+        "thresholdError": "Allowed {min}–{max} points.",
+        "exampleTitle": "Example:",
+        "example": "if NVDA grows from 28% to 34%, the bot sells some NVDA and buys the stocks that are below their weight.",
+        "every": "Rebalance every",
+        "schedules": {
+          "daily": "Day",
+          "weekly": "Week",
+          "monthly": "Month"
+        },
+        "scheduleHint": "Checked at 00:00 in your time zone ({tz}). Weekly runs on Monday, monthly on the 1st."
+      },
+      "costs": {
+        "title": "Costs and limits",
+        "sodexFee": "SoDEX trading fee",
+        "sodexFeeValue": "On every trade",
+        "builderFee": "DeskLabs builder fee",
+        "builderFeeValue": "{rate} on sells only",
+        "sizeLimit": "Index size limit right now",
+        "withdraw": "Withdraw or transfer",
+        "never": "never",
+        "sizeNote": "The size limit comes from the thinnest order book in your index.",
+        "addMoney": "To add money, move vUSDC into Spot on SoDEX yourself."
+      },
+      "review": {
+        "stocks": "Stocks",
+        "total": "Total to invest",
+        "totalValue": "{amount} vUSDC",
+        "how": "How",
+        "howValue": "All at once, when it starts",
+        "keep": "Keep it balanced",
+        "keepThreshold": "When a stock is off by {points} points",
+        "keepSchedule": "Every {every}, at 00:00 in your time zone",
+        "strategy": "Runs as",
+        "strategyValue": "A Rebalancing bot on SoDEX spot",
+        "stopTitle": "When you stop it",
+        "stopBody": "Stop keeps your stocks. The bot cancels its open orders and stops trading. Your stock tokens stay in your SoDEX Spot account. To turn them back into USDC, sell them on SoDEX.",
+        "sellLater": "Selling from DeskLabs when you stop: coming soon.",
+        "costsTitle": "Costs",
+        "cost1": "SoDEX trading fee on every trade.",
+        "cost2": "DeskLabs builder fee {rate}, on sells only.",
+        "cost3": "Withdraw or transfer: never.",
+        "fixFirst": "Go back and fix the steps above first.",
+        "mainnet": "Mainnet · real money",
+        "start": "Start on mainnet",
+        "starting": "Starting…",
+        "back": "Back",
+        "never": "DeskLabs only trades. Withdraw or transfer: never."
+      }
     }
   }
 }

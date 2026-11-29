@@ -64,4 +64,6 @@ export * from "./sodex-rewards";
 export * from "./api/rewards-watch";
 export * from "./sodex-wealth";
 export * from "./api/us-market";
+export * from "./api/stock-index";
+export * from "./stock-tokens";
 export * from "./api/wealth-watch";

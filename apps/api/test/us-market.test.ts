@@ -1,6 +1,7 @@
 import {
   errorResponseSchema,
   featuresSchema,
+  stocksResponseSchema,
   usMarketsResponseSchema,
   WEALTH_BUSY_REASON,
   wealthMeResponseSchema,
@@ -282,7 +283,7 @@ describe("US_MARKET_ENABLED switch", () => {
 
     switchState.enabled = false;
     expect((await features()).usMarket).toBe(false);
-    for (const path of ["/api/v1/markets/us", "/api/v1/wealth/me"]) {
+    for (const path of ["/api/v1/markets/us", "/api/v1/markets/stocks", "/api/v1/wealth/me"]) {
       const r = await user.request("GET", path);
       expect(r.statusCode).toBe(404);
       expect(errorResponseSchema.parse(r.json()).error.code).toBe("NOT_FOUND");
@@ -293,7 +294,25 @@ describe("US_MARKET_ENABLED switch", () => {
   it("requires sign-in", async () => {
     const anon = new TestClient(env.app);
     expect((await anon.request("GET", "/api/v1/markets/us")).statusCode).toBe(401);
+    expect((await anon.request("GET", "/api/v1/markets/stocks")).statusCode).toBe(401);
     expect((await anon.request("GET", "/api/v1/wealth/me")).statusCode).toBe(401);
+  });
+});
+
+describe("GET /api/v1/markets/stocks (#613)", () => {
+  it("lists stock tokens on spot (vANT), not fund tokens (vVOO); parses with the shared schema", async () => {
+    const user = new TestClient(env.app);
+    await signIn(env, user, "us-stocks@example.com");
+    const r = await user.request("GET", "/api/v1/markets/stocks");
+    expect(r.statusCode).toBe(200);
+    const body = stocksResponseSchema.parse(r.json());
+    expect(body.stocks.status).toBe("ok");
+    if (body.stocks.status !== "ok") return;
+    expect(body.stocks.items.map((s) => [s.symbol, s.name, s.bookStatus, s.addable])).toEqual([
+      ["vANT_vUSDC", "Anthropic", "trading", true],
+    ]);
+    // Sổ giả: bid 90 × 27.2 = 2448, ask 91 × 21.5 = 1956.5 → Thin, vị thế tối đa = phía mỏng hơn.
+    expect(body.stocks.items[0]?.depth).toMatchObject({ label: "thin", maxPositionUsd: "1956.5" });
   });
 });
 
