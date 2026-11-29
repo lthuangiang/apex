@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint . --max-warnings 0",
     "test": "vitest run",
     "db:migrate": "pnpm --filter @drift/db db:migrate",
     "start": "tsx src/main.ts",

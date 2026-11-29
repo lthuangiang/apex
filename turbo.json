@@ -4,6 +4,23 @@
   "tasks": {
     "build": { "dependsOn": ["^build"], "outputs": ["dist/**", ".next/**", "!.next/cache/**"] },
     "typecheck": { "dependsOn": ["^typecheck"] },
+    "transit": { "dependsOn": ["^transit"] },
+    "lint": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/eslint.config.mjs",
+        "$TURBO_ROOT$/tsconfig.json",
+        "$TURBO_ROOT$/pnpm-lock.yaml"
+      ],
+      "outputs": [],
+      "passThroughEnv": ["NODE_OPTIONS"]
+    },
+    "//#lint:root": {
+      "inputs": ["$TURBO_DEFAULT$", "!apps/**", "!packages/**", "!e2e/**", "pnpm-lock.yaml"],
+      "outputs": [],
+      "passThroughEnv": ["NODE_OPTIONS"]
+    },
     "test": {
       "dependsOn": ["^typecheck"],
       "env": [

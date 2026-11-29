@@ -6,6 +6,11 @@ import jsxA11y from "eslint-plugin-jsx-a11y";
 import globals from "globals";
 import { config, configs as tsConfigs } from "typescript-eslint";
 
+// #609: vòng import dài nhất (số bước import) mà `import/no-cycle` dò. Không giới hạn thì luật duyệt toàn bộ cây import
+// mà nó đi tới, tốn khoảng 2 GB riêng ở web. Vòng hay gặp là hai module gọi lẫn nhau hoặc barrel `index.ts` ↔ file
+// con (2–3 bước); 8 bước vẫn đủ cho chuỗi barrel lồng nhau (page → feature/index → component → hook → lib/index → …).
+const MAX_CYCLE_DEPTH = 8;
+
 export default config(
   {
     ignores: [
@@ -40,7 +45,11 @@ export default config(
     settings: {
       "import/resolver": {
         typescript: {
-          project: ["tsconfig.json", "{apps,packages}/*/tsconfig.json"],
+          // Đường dẫn tuyệt đối: lint chạy theo package (#609), cwd là thư mục package chứ không phải gốc repo.
+          project: [
+            `${import.meta.dirname}/tsconfig.json`,
+            `${import.meta.dirname}/{apps,packages}/*/tsconfig.json`,
+          ],
           noWarnOnMultipleProjects: true,
         },
       },
@@ -51,7 +60,9 @@ export default config(
       "@typescript-eslint/switch-exhaustiveness-check": "error",
       "@typescript-eslint/only-throw-error": "error",
       // C16: sắp xếp import, cấm import vòng.
-      "import/no-cycle": "error",
+      // #609: không đi vào node_modules (`ignoreExternal`) và chỉ dò vòng dài tối đa MAX_CYCLE_DEPTH bước import, để
+      // lint web không giữ đồ thị import của cả dependency trong bộ nhớ. Xem lý do chọn số ở MAX_CYCLE_DEPTH.
+      "import/no-cycle": ["error", { maxDepth: MAX_CYCLE_DEPTH, ignoreExternal: true }],
       "import/order": [
         "error",
         {
