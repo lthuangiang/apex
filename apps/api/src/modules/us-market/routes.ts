@@ -7,7 +7,7 @@ import { requireAuth } from "../../plugins/session";
 import type { UsMarketService } from "./service";
 
 // US Market + SoDEX Wealth (#589, DEC-402 mục 9). Công tắc `US_MARKET_ENABLED` tắt thì mọi route trả 404 như chưa tồn
-// tại (cùng lệ với `/api/v1/rewards/watch`). Cả hai route chỉ đọc, cần đăng nhập.
+// tại (cùng lệ với `/api/v1/rewards/watch`). Mọi route chỉ đọc, cần đăng nhập.
 
 export interface UsMarketRouteOptions {
   enabled: () => boolean;
@@ -23,6 +23,13 @@ export function registerUsMarketRoutes(app: FastifyInstance, options: UsMarketRo
     ensureEnabled();
     requireAuth(request);
     return options.service.markets();
+  });
+
+  // Stock Index (#613, DEC-407): cổ phiếu token đang có trên spot SoDEX, giá, trạng thái sổ, sổ 10 mức, luật lệnh.
+  app.get("/api/v1/markets/stocks", async (request) => {
+    ensureEnabled();
+    requireAuth(request);
+    return options.service.stocks();
   });
 
   // Theo master wallet của tài khoản đang đăng nhập (sodex_accounts connected); không nhận địa chỉ từ ngoài.
