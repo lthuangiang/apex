@@ -1,6 +1,7 @@
 import { copyMarkets } from "./api/copy";
 import { Strategy } from "./enums";
 import { add, dec, Decimal, DECIMAL_STRING_PATTERN, mul } from "./money";
+import { STOCK_SPOT_SYMBOLS } from "./stock-tokens";
 
 // Độ sâu sổ lệnh (DEC-402 mục 4–5, #588): MỘT nguồn cho ngưỡng, nhãn, phạm vi `DEPTH_CAP_MARKETS` và công thức tổng vị
 // thế tối đa. Hàm thuần, không I/O: api (#589 trang US Market, #590 kiểm lúc tạo / sửa), engine (#590 trần lệnh vào, qua
@@ -79,21 +80,26 @@ export const depthCapApplies = (label: DepthCapLabel): boolean => label !== "dee
 // ── Phạm vi `DEPTH_CAP_MARKETS` (engine + api) ──────────────────────────────────────────────────────────────────────
 
 /**
- * Market áp giới hạn theo sổ lệnh trong bản đầu (DEC-402 bổ sung 2026-11-28): Anthropic (perps + spot) và 8 cặp token quỹ.
- * Ghi đè bằng `DEPTH_CAP_MARKETS` (engine + api). Market ngoài danh sách: không đọc sổ, không cắt, không kiểm lúc tạo / sửa.
- * Web không đọc danh sách này: api trả danh sách đang áp qua `features.depthCapMarkets`.
+ * Market áp giới hạn theo sổ lệnh (DEC-402 bổ sung 2026-11-28): Anthropic (perps + spot) và 8 cặp token quỹ; DEC-407
+ * (#613, Stock Index) thêm mọi cặp cổ phiếu token spot `v<TICKER>_vUSDC` của `STOCK_TOKENS` (cả mã hiện chỉ có perps, để
+ * khi SoDEX niêm yết trên spot thì đã được giới hạn ngay). Ghi đè bằng `DEPTH_CAP_MARKETS` (engine + api). Market ngoài
+ * danh sách: không đọc sổ, không cắt, không kiểm lúc tạo / sửa. Web không đọc danh sách này: api trả danh sách đang áp qua
+ * `features.depthCapMarkets`.
  */
 export const DEFAULT_DEPTH_CAP_MARKETS: readonly string[] = [
-  "ANT-USD",
-  "vANT_vUSDC",
-  "vVOO_vUSDC",
-  "vQQQ_vUSDC",
-  "vSCHD_vUSDC",
-  "vSMH_vUSDC",
-  "vVGT_vUSDC",
-  "vVYM_vUSDC",
-  "vBOXX_vUSDC",
-  "vSTRC_vUSDC",
+  ...new Set([
+    "ANT-USD",
+    "vANT_vUSDC",
+    "vVOO_vUSDC",
+    "vQQQ_vUSDC",
+    "vSCHD_vUSDC",
+    "vSMH_vUSDC",
+    "vVGT_vUSDC",
+    "vVYM_vUSDC",
+    "vBOXX_vUSDC",
+    "vSTRC_vUSDC",
+    ...STOCK_SPOT_SYMBOLS,
+  ]),
 ];
 
 /** Phạm vi giới hạn theo sổ: `all` = mọi market (`*`, có hỗ trợ nhưng chưa dùng), hoặc danh sách market. */
