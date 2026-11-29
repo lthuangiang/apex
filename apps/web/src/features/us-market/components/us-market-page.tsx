@@ -20,10 +20,12 @@ import { useUsMarkets, useWealthMe } from "../queries";
 import { anthropicStrategyChips, marketLabel, secondsSince, shortMarketLabel, usd } from "../shape";
 
 import { BookStatusPill, DepthPair, useAgo, useNow } from "./parts";
+import { useQuoteColumns } from "./quote-columns";
 
 // Trang US Market (`/markets/us`, bản phác màn 02, DEC-402 mục 1–4, 8, 9). Sau công tắc `usMarket` của `/features`: tắt thì
 // Not found như route chưa có. Mọi số lấy từ `GET /api/v1/markets/us` / `GET /api/v1/wealth/me`; thiếu thì "Not provided"
-// hoặc "–" (quy tắc 8). Không logo bên thứ ba, không nút "Tell me when it trades", không Funding Arbitrage trên ANT.
+// hoặc "–" (quy tắc 8). #614: quỹ và token quỹ có thêm lợi nhuận / cổ tức / APY / phiên thị trường từ `wealth/markets`
+// (`quote-columns.tsx`). Không logo bên thứ ba, không nút "Tell me when it trades", không Funding Arbitrage trên ANT.
 
 /** Số token quỹ hiện thành dòng; phần còn lại gộp vào "N more: …" như bản phác. */
 export const TOKEN_ROWS = 3;
@@ -312,6 +314,7 @@ function FundsCard({
     );
   };
   const items = data.funds.status === "ok" ? data.funds.items : [];
+  const quoteColumns = useQuoteColumns(items, (f) => f.quote);
   const wealthUrl = SODEX_WEALTH_URL;
   return (
     <section aria-labelledby="us-funds" className={CARD}>
@@ -369,6 +372,7 @@ function FundsCard({
               cell: (f) =>
                 usd(f.aum) ?? <span className="text-xs text-ink-2">{tm("notProvided")}</span>,
             },
+            ...quoteColumns,
             { key: "requests", header: t("cols.requests"), cell: requests },
             {
               key: "held",
@@ -401,7 +405,7 @@ function FundsCard({
           ]}
         />
       )}
-      <p className="m-0 text-[12.5px] text-ink-2">{t("note")}</p>
+      <p className="m-0 text-[12.5px] text-ink-2">{t("sourceNote")}</p>
     </section>
   );
 }
@@ -414,6 +418,7 @@ function TokensCard({ data, now }: { data: UsMarketsResponse; now: number }) {
   const items = data.fundTokens.status === "ok" ? data.fundTokens.items : [];
   const shown = items.slice(0, TOKEN_ROWS);
   const more = items.slice(TOKEN_ROWS);
+  const quoteColumns = useQuoteColumns(shown, (r) => r.quote);
   return (
     <section aria-labelledby="us-tokens" className={CARD}>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -469,6 +474,7 @@ function TokensCard({ data, now }: { data: UsMarketsResponse; now: number }) {
               // Sổ rỗng / ngừng: độ sâu không có ý nghĩa, hiện "–" như bản phác.
               cell: (r) => <DepthPair depth={r.bookStatus === "trading" ? r.depth : null} />,
             },
+            ...quoteColumns,
           ]}
         />
       )}

@@ -3,12 +3,56 @@ import type {
   UsMarketsResponse,
   WealthFundRow,
   WealthMeResponse,
+  WealthQuote,
 } from "@drift/shared";
 
 // Dữ liệu giả cho test US Market (#591): số theo bản phác màn 02 (dữ liệu mẫu), không địa chỉ ví.
 
 export const NOW = Date.parse("2026-11-28T12:00:00.000Z");
 export const READ_AT = "2026-11-28T11:59:40.000Z";
+
+/**
+ * #614: số liệu thị trường như api trả từ `wealth/markets` (dạng theo response thật 2026-11-29: phần trăm, nguồn
+ * `coin_price_1m`, phiên `CLOSED`). `yield` null = quỹ không phải quỹ lợi suất (không hiện APY).
+ */
+export const quote = (over: Partial<WealthQuote> = {}): WealthQuote => ({
+  price: "5.54",
+  changePct: "12.8094531",
+  roi1M: "-13.97851594",
+  roi1Y: "24.12390722",
+  roi3Y: null,
+  roiYtd: null,
+  roiInception: "-24.73997915",
+  dividendYield: "0.21",
+  yield: null,
+  marketStatus: "CLOSED",
+  priceSource: "coin_price_1m",
+  priceStatus: "ready",
+  asOf: "2026-11-28T11:31:58Z",
+  ...over,
+});
+
+/** Quỹ lợi suất (bridged vault): `yieldStatus = ready` ở SoDEX → api trả `yield`. */
+export const yieldQuote = (): WealthQuote =>
+  quote({
+    price: "1.0105",
+    changePct: null,
+    roi1M: null,
+    roi1Y: null,
+    roiInception: null,
+    dividendYield: null,
+    marketStatus: null,
+    priceSource: "morpho_graphql",
+    asOf: "2026-11-28T11:00:00Z",
+    yield: {
+      apy24h: "4.25708058",
+      apy7d: "4.24375495",
+      apy1M: "5.12073169",
+      basis: "net_excluding_rewards",
+      source: "morpho_graphql",
+      asOf: "2026-11-28T11:28:03Z",
+    },
+  });
 
 export const antPerps = (over: Partial<UsMarketRow> = {}): UsMarketRow => ({
   symbol: "ANT-USD",
@@ -54,7 +98,12 @@ export const antSpot = (over: Partial<UsMarketRow> = {}): UsMarketRow => ({
   ...over,
 });
 
-const token = (symbol: string, fundName: string, daysAgo: number): UsMarketRow => ({
+const token = (
+  symbol: string,
+  fundName: string,
+  daysAgo: number,
+  q: WealthQuote | null = null,
+): UsMarketRow => ({
   symbol,
   engine: "spot",
   displayName: null,
@@ -73,6 +122,7 @@ const token = (symbol: string, fundName: string, daysAgo: number): UsMarketRow =
     label: "very_thin",
     maxPositionUsd: "0",
   },
+  quote: q,
 });
 
 export const fund = (over: Partial<WealthFundRow> = {}): WealthFundRow => ({
@@ -91,6 +141,7 @@ export const fund = (over: Partial<WealthFundRow> = {}): WealthFundRow => ({
     nextChannel: null,
     nextChannelAt: null,
   },
+  quote: quote({ roi1M: "0.39156102", roi1Y: "4.07083289", dividendYield: "0" }),
   ...over,
 });
 
@@ -101,7 +152,12 @@ export const markets = (over: Partial<UsMarketsResponse> = {}): UsMarketsRespons
     status: "ok",
     items: [
       token("vVOO_vUSDC", "vVOO Fund", 3),
-      token("vQQQ_vUSDC", "QQQ Fund", 1),
+      token(
+        "vQQQ_vUSDC",
+        "QQQ Fund",
+        1,
+        quote({ roi1M: "-9.03419412", roi1Y: "5.08111357", dividendYield: "0.45" }),
+      ),
       token("vSCHD_vUSDC", "vSCHD Fund", 11),
       token("vSMH_vUSDC", "vSMH Fund", 2),
       token("vVGT_vUSDC", "vVGT Fund", 4),
@@ -123,6 +179,7 @@ export const markets = (over: Partial<UsMarketsResponse> = {}): UsMarketsRespons
           nextChannel: "open",
           nextChannelAt: "2026-11-30T09:00:00.000Z",
         },
+        quote: quote(),
       }),
     ],
   },
@@ -159,6 +216,7 @@ export const wealthOk = (): WealthMeResponse => ({
       pendingRedeemShares: null,
       pendingDepositShares: null,
       priced: true,
+      quote: quote(),
     },
   ],
   inFlight: { status: "not_provided" },

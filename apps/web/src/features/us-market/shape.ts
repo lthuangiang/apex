@@ -73,3 +73,12 @@ export function agoParts(
 export function secondsSince(iso: string, nowMs: number): number {
   return Math.max(0, Math.floor((nowMs - Date.parse(iso)) / 1000));
 }
+
+/**
+ * Phần trăm SoDEX Wealth trả (#614: `roi1M` "-9.03419412" = −9.03 %) → "−9.03%"; `signed` thêm "+" khi dương. null → null
+ * (web hiện "Not provided"). Không nhân 100: SoDEX đã trả theo phần trăm.
+ */
+export function pct(value: string | null, signed = false): string | null {
+  const text = formatMoney(value, signed);
+  return text === null ? null : `${text}%`;
+}

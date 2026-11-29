@@ -2988,7 +2988,10 @@
     "stockIndex.new.review.starting",
     "stockIndex.new.review.back",
     "stockIndex.new.review.never",
-    "agent.stopDialog.stockIndex"
+    "agent.stopDialog.stockIndex",
+    "usMarket.funds.sourceNote",
+    "usMarket.quote",
+    "myWealth.holdings.quoteNote"
   ],
   "beta": {
     "label": "Beta",
@@ -4280,7 +4283,8 @@
         "avgCost": "Avg cost",
         "result": "Result",
         "pnl24h": "24h"
-      }
+      },
+      "quoteNote": "Returns, dividend yield and APY as SoDEX reports them. Past results are not a forecast."
     },
     "activity": {
       "title": "Activity",
@@ -10839,7 +10843,7 @@
       "closed": "Closed",
       "empty": "No SoDEX Wealth funds right now.",
       "readAgo": "Fund data read {ago}",
-      "note": "NAV and fund size as SoDEX reports them. DeskLabs shows no yield or return figures for funds."
+      "sourceNote": "NAV, fund size, returns and dividend yield as SoDEX reports them. APY shows only for yield funds, when SoDEX marks the yield ready."
     },
     "tokens": {
       "title": "US fund tokens",
@@ -10868,6 +10872,23 @@
       "tooLarge": "This position is larger than the {market} order book can take: {limit} USDC. Lower the investment or the leverage.",
       "tooLargeSpot": "This position is larger than the {market} order book can take: {limit} USDC. Lower the amount.",
       "empty": "{market} has no orders on one side of the order book. Try again when it trades."
+    },
+    "quote": {
+      "cols": {
+        "return1M": "1M return",
+        "return1Y": "1Y return",
+        "dividend": "Dividend yield",
+        "apy": "APY, 7 days",
+        "session": "Market session",
+        "source": "Source"
+      },
+      "session": {
+        "open": "Open",
+        "closed": "Closed"
+      },
+      "priceFrom": "Price: {source}, {time}",
+      "yieldFrom": "Yield: {source}, {time}",
+      "stale": "stale"
     }
   },
   "stockIndex": {
