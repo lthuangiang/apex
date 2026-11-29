@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { StepContext, StrategyAction, StrategyEvent } from "../core/types";
+import type { StepContext, StrategyEvent } from "../core/types";
 import { rebalancing, type RebalancingState } from "../rebalancing";
 import { rebalancingSchema, type RebalancingConfig } from "../rebalancing/schema";
 
@@ -71,7 +71,7 @@ function run(
     s = out.state;
     trace.push({ event: e.type, at: e.at, actions: out.actions, state: pick(s) });
     const follow: StrategyEvent[] = [];
-    for (const a of out.actions as StrategyAction[]) {
+    for (const a of out.actions) {
       if (a.type !== "place") continue;
       const mode = fillPlan(placed);
       placed += 1;
