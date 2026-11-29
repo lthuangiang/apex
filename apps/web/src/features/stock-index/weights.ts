@@ -63,7 +63,8 @@ export function boundedSplit(scores: readonly Decimal[], remainder: number): num
       break;
     }
     // Ghim một phía mỗi vòng (phía vượt trần trước) để không ghim thừa.
-    for (const { i } of over.length > 0 ? over : under) out[i] = new Decimal(over.length > 0 ? cap : floor);
+    for (const { i } of over.length > 0 ? over : under)
+      out[i] = new Decimal(over.length > 0 ? cap : floor);
   }
   const exact = out.map((v) => v ?? dec("0"));
   const base = exact.map((v) => v.floor().toNumber());

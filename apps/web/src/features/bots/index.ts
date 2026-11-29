@@ -10,3 +10,5 @@ export { isLaunched, presetMarket } from "./fields";
 export { BotProfit } from "./components/bot-profit";
 export { useStateLabel } from "./components/bots-page";
 export { isMmSuggestion } from "./mm-cost";
+export { CheckList } from "./components/start-checks";
+export { useBotErrorText } from "./components/bot-errors";
