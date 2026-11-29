@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { newListingsResponseSchema, notificationSettingsSchema } from "@drift/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import type { WealthReader } from "../src/modules/us-market/service";
 import type { NewListingsRest } from "../src/modules/us-market/new-listings";
+import type { WealthReader } from "../src/modules/us-market/service";
 
 import { signIn, startTestEnv, TestClient, type TestEnv } from "./helpers";
 
@@ -126,7 +126,8 @@ async function user(team = false) {
 }
 const get = async (client: TestClient) => {
   const r = await client.request("GET", "/api/v1/markets/new");
-  return { status: r.statusCode, body: r.statusCode === 200 ? r.json() : null };
+  const body: unknown = r.statusCode === 200 ? r.json() : null;
+  return { status: r.statusCode, body };
 };
 
 describe("GET /api/v1/markets/new", () => {

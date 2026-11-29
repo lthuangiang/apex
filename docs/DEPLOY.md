@@ -681,6 +681,21 @@ Không có biến mới cho `api` hay `marketdata` từ v2.12.0 (đã grep zod e
 - **Migration `0067_wealth_watch`:** chỉ thêm bảng; bản api / scheduler trước không đọc bảng này, nên migrate trước hoặc rollback không cần làm gì.
 - **Bật cho mọi user:** đặt `WEALTH_WATCH_ENABLED=true` trong `/opt/drift/.env`, rồi `cd /opt/drift && docker compose up -d api scheduler` (luôn đổi cả hai). Compose trên VPS thiếu các dòng `WEALTH_WATCH_*` / `WEALTH_READ_MAX_WEIGHT_PER_MIN` trong khối `api` và `scheduler` thì thêm theo mẫu `deploy/server/docker-compose.yml` (thiếu dòng thì dùng mặc định: tắt, 10 phút, 600 từ #608).
 
+### 2.27 Radar tài sản mới: cờ `NEW_LISTINGS_ENABLED`, chu kỳ và migration `0068_new_listings` (#618, DEC-411)
+
+| Biến | Service | Ý nghĩa |
+|---|---|---|
+| `NEW_LISTINGS_ENABLED` | api + scheduler (cùng giá trị) | **Mới (#618).** Công tắc gửi thông báo "New on SoDEX" cho mọi user. Mặc định **`false`**: job vẫn chạy và ghi bảng `new_listings`, bảng "New on SoDEX" trong US Market vẫn hiện (sau `US_MARKET_ENABLED`), nhưng **chỉ role team** nhận tin và thấy nhóm `newListings` trong Settings. `true` = mọi user chưa xoá (khi `US_MARKET_ENABLED` cũng bật) |
+| `NEW_LISTINGS_INTERVAL_MIN` | scheduler | **Mới (#618), tuỳ chọn.** Chu kỳ job, phút, `5`–`60`, mặc định `15`. Sai giá trị thì dùng `15` và log một dòng warn `NEW_LISTINGS_INTERVAL_MIN invalid` lúc khởi động |
+
+- **Đọc gì (dữ liệu công khai, không token, không địa chỉ):** mỗi lượt `/spot/markets/symbols` + `/perps/markets/symbols` qua client REST nền của scheduler (bucket IP chung, dự trữ 30%, cache TTL dùng chung với các job khác, thường không thêm lời gọi), một `GET /wealth/funds` qua client Wealth của scheduler (20 weight trên trần Wealth chung `WEALTH_READ_MAX_WEIGHT_PER_MIN`, chỉ lấy khi trần còn > 50%; 15 phút một lần ≈ 1,3 weight / phút), và sổ 10 mức của từng market mới bắt đầu giao dịch (tối đa 10 / lượt). Hết ngân sách / rate limit thì bỏ loại đó ở lượt này (lượt sau đọc lại), không tính lỗi.
+- **Lưu gì:** bảng `new_listings` (mọi market / quỹ từng thấy: tên, trạng thái, `first_seen_at`, `first_seen_trading_at`, `notified_at`). Không user, không địa chỉ ví.
+- **Lượt đầu sau deploy** chỉ đặt mốc (log `new listings checked` với `baselined`): không ai nhận tin về những gì đang có. Bảng "New on SoDEX" trống cho tới khi SoDEX niêm yết tài sản mới.
+- **API:** `GET /api/v1/markets/new` (sau `US_MARKET_ENABLED`, cần đăng nhập): đọc bảng, cache 30 s single-flight, đọc trạng thái symbol (cache client) + sổ 10 mức của dòng spot / perps đang `TRADING` (tối đa 20 dòng, 30 ngày).
+- **Log:** `new listings checked` chỉ khi có mốc / tin / chặn tràn (số đếm, không user); `new listings: too many new assets at once, recorded without notifications` = một lượt thấy hơn 10 tài sản mới (chỉ ghi bảng).
+- **Migration `0068_new_listings`:** chỉ thêm bảng; bản api / scheduler trước không đọc bảng này, nên migrate trước hoặc rollback không cần làm gì.
+- **Bật cho mọi user:** đặt `NEW_LISTINGS_ENABLED=true` trong `/opt/drift/.env`, rồi `cd /opt/drift && docker compose up -d api scheduler` (luôn đổi cả hai). Compose trên VPS thiếu các dòng `NEW_LISTINGS_*` thì thêm theo mẫu `deploy/server/docker-compose.yml` (thiếu dòng thì dùng mặc định: tắt, 15 phút).
+
 ## 3. Deploy hằng ngày
 1. PR merge vào `main`, CI xanh.
 2. Người dùng gõ "release" cho PM → PM tạo tag `vX.Y.Z` → `release.yml` build + push image các app đổi (app không đổi được gắn tag mới vào image của tag trước) → PM trả tag (`docs/RELEASE.md`).

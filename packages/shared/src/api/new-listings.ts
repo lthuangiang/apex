@@ -79,7 +79,7 @@ export function newListingActionPath(
   const engine = kind === "perps" ? "perps" : "spot";
   return {
     action,
-    path: `/bots?${new URLSearchParams({ tab: "catalog", market: symbol, engine }).toString()}`,
+    path: `/bots?tab=catalog&market=${encodeURIComponent(symbol)}&engine=${engine}`,
   };
 }
 

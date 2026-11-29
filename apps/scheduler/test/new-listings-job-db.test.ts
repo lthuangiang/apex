@@ -64,13 +64,14 @@ const fund = (fundId: string, name: string, spotSymbol?: string): WealthFund => 
   ...(spotSymbol === undefined ? {} : { spot: { symbol: spotSymbol } }),
 });
 
+const BOOK: Orderbook = { bids: [["100", "42"]], asks: [["100", "39"]] };
 const state = {
   now: new Date("2026-11-29T08:00:00Z"),
   spot: [] as SpotSymbol[],
   perps: [] as PerpsSymbol[],
   funds: { kind: "ok", data: [] } as WealthReadResult<WealthFund[]>,
   spotError: null as Error | null,
-  book: { bids: [["100", "42"]], asks: [["100", "39"]] } as Orderbook,
+  book: BOOK,
   calls: [] as string[],
   warns: [] as string[],
 };
@@ -105,7 +106,12 @@ const tick = (enabled = true) =>
     log: { warn: (_o, msg) => state.warns.push(msg) },
   });
 
-type Notify = { userId: string; type: string; data: Record<string, unknown>; dedupeKey: string };
+interface Notify {
+  userId: string;
+  type: string;
+  data: Record<string, unknown>;
+  dedupeKey: string;
+}
 const queued = async (): Promise<Notify[]> =>
   (await db.select().from(outbox).where(eq(outbox.topic, "jobs.notify"))).map(
     (o) => o.payload as Notify,

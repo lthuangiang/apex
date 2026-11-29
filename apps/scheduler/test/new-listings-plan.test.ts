@@ -148,12 +148,7 @@ describe("planListings", () => {
       live: live([["fund", [fund("f1"), fund("f2", "New Fund")]]]),
       now,
     });
-    expect(p.notices).toEqual([
-      expect.objectContaining({
-        key: "fund:f2",
-        asset: expect.objectContaining({ name: "New Fund" }),
-      }),
-    ]);
+    expect(p.notices.map((x) => [x.key, x.asset.name])).toEqual([["fund:f2", "New Fund"]]);
   });
 
   it("kinds not read this pass are left alone; missing assets are marked not present", () => {

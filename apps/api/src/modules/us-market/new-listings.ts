@@ -93,7 +93,7 @@ export function createNewListingsService(deps: NewListingsDeps): {
     ]);
     const statusOf = (kind: NewListingKind, symbol: string): string | null => {
       const list = kind === "spot" ? spot : kind === "perps" ? perps : null;
-      if (list === null || !list.ok) return null;
+      if (list?.ok !== true) return null;
       return list.value.find((s) => s.name === symbol)?.status ?? null;
     };
     const items = await Promise.all(
