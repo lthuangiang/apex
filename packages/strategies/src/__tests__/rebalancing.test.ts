@@ -426,3 +426,81 @@ describe("rebalancing — IOC at ask / bid and waiting for the order book", () =
     });
   });
 });
+
+describe("rebalancing on stock tokens (Stock Index first version, #613)", () => {
+  // Luật lệnh thật của cặp cổ phiếu token spot SoDEX (đọc 2026-11-29): minNotional 5, stepSize 0.001, tickSize 0.01.
+  const stockRules = {
+    tickSize: "0.01",
+    stepSize: "0.001",
+    minQuantity: "0.001",
+    minNotional: "5",
+  };
+  const stockCtx = {
+    botId: "bot-stock",
+    version: 1,
+    feeRate: "0",
+    rules: { vNVDA_vUSDC: stockRules, vAAPL_vUSDC: stockRules },
+  };
+  const top = (bid: string, ask: string) => ({
+    bid,
+    ask,
+    bidNotional: "8000",
+    askNotional: "7800",
+  });
+  const basket = (investment: string, maxTradePct: string) =>
+    rebalancingSchema.parse({
+      quoteAsset: "USDC",
+      assets: [
+        { asset: "NVDA", market: "vNVDA_vUSDC", weightPct: "50" },
+        { asset: "AAPL", market: "vAAPL_vUSDC", weightPct: "50" },
+      ],
+      rebalanceWhen: "threshold",
+      thresholdPct: "5",
+      investment,
+      maxTradePct,
+    });
+  /** Giá hai mã rồi một timer mang sổ: lần mua đầu (All now). */
+  function firstBuy(c: ReturnType<typeof basket>) {
+    let s = rebalancing.initialState(c);
+    s = rebalancing.step(
+      c,
+      s,
+      { type: "tick", at: 1, market: "vNVDA_vUSDC", price: "149.32" },
+      stockCtx,
+    ).state;
+    s = rebalancing.step(
+      c,
+      s,
+      { type: "tick", at: 2, market: "vAAPL_vUSDC", price: "359.68" },
+      stockCtx,
+    ).state;
+    return rebalancing.step(
+      c,
+      s,
+      {
+        type: "timer",
+        at: 3,
+        books: { vNVDA_vUSDC: top("149.29", "149.36"), vAAPL_vUSDC: top("359.61", "359.83") },
+      },
+      stockCtx,
+    );
+  }
+
+  it("accepts v<TICKER>_vUSDC markets with quote USDC and buys each stock with a spot IOC", () => {
+    const r = firstBuy(basket("100", "100"));
+    const places = r.actions.flatMap((a) => (a.type === "place" ? [a.order] : []));
+    expect(places.map((o) => [o.market, o.side, o.engine, o.timeInForce])).toEqual([
+      ["vNVDA_vUSDC", "buy", "spot", "IOC"],
+      ["vAAPL_vUSDC", "buy", "spot", "IOC"],
+    ]);
+    // $50 mỗi mã ở ask × 1,003, làm tròn xuống theo stepSize 0.001.
+    expect(places[0]?.price).toBe("149.8");
+    expect(places[0]?.quantity).toBe("0.333");
+  });
+
+  it("skips a stock whose first order falls under SoDEX's 5 USD minimum after Max trade per rebalance", () => {
+    // $40, 2 mã, maxTradePct 25 → mỗi mã $5 trước làm tròn → dưới 5 USD sau khi làm tròn khối lượng: không đặt lệnh nào.
+    const r = firstBuy(basket("40", "25"));
+    expect(r.actions.filter((a) => a.type === "place")).toHaveLength(0);
+  });
+});
