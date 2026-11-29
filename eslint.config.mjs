@@ -1,10 +1,26 @@
 // @ts-check
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
 import js from "@eslint/js";
 import prettier from "eslint-config-prettier";
 import importPlugin from "eslint-plugin-import";
 import jsxA11y from "eslint-plugin-jsx-a11y";
 import globals from "globals";
 import { config, configs as tsConfigs } from "typescript-eslint";
+
+// #609: lint chạy theo package, cwd là thư mục package chứ không phải gốc repo. Resolver typescript glob `project`
+// theo cwd (và không nhận glob tuyệt đối), nên liệt kê sẵn tsconfig của {apps,packages}/* bằng đường dẫn tuyệt đối.
+const ROOT = import.meta.dirname;
+const RESOLVER_PROJECTS = [
+  join(ROOT, "tsconfig.json"),
+  ...["apps", "packages"].flatMap((dir) =>
+    readdirSync(join(ROOT, dir), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => join(ROOT, dir, entry.name, "tsconfig.json"))
+      .filter((file) => existsSync(file)),
+  ),
+];
 
 // #609: vòng import dài nhất (số bước import) mà `import/no-cycle` dò. Không giới hạn thì luật duyệt toàn bộ cây import
 // mà nó đi tới, tốn khoảng 2 GB riêng ở web. Vòng hay gặp là hai module gọi lẫn nhau hoặc barrel `index.ts` ↔ file
@@ -45,11 +61,7 @@ export default config(
     settings: {
       "import/resolver": {
         typescript: {
-          // Đường dẫn tuyệt đối: lint chạy theo package (#609), cwd là thư mục package chứ không phải gốc repo.
-          project: [
-            `${import.meta.dirname}/tsconfig.json`,
-            `${import.meta.dirname}/{apps,packages}/*/tsconfig.json`,
-          ],
+          project: RESOLVER_PROJECTS,
           noWarnOnMultipleProjects: true,
         },
       },

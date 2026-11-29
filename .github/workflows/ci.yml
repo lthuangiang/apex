@@ -45,6 +45,10 @@ jobs:
       - run: pnpm lint --concurrency=2
         env:
           NODE_OPTIONS: --max-old-space-size=6144
+      # TẠM (#609, bỏ trước khi ready): đo thời gian lint cold và đỉnh RSS của tiến trình lớn nhất.
+      - run: /usr/bin/time -v pnpm lint --concurrency=2 --force
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
 
   static:
     runs-on: ubuntu-latest
