@@ -1,4 +1,10 @@
-import { botListSchema, errorResponseSchema, featuresSchema, meSchema } from "@drift/shared";
+import {
+  botListSchema,
+  DEFAULT_DEPTH_CAP_MARKETS,
+  errorResponseSchema,
+  featuresSchema,
+  meSchema,
+} from "@drift/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { DEPTH_CHECK_CACHE_MS } from "../src/modules/bots/depth";
@@ -167,7 +173,8 @@ describe("only markets in DEPTH_CAP_MARKETS (#590)", () => {
   it("tells the web which markets are capped", async () => {
     const client = await connectedUser("depth-features@example.com");
     const f = featuresSchema.parse((await client.request("GET", "/api/v1/features")).json());
-    expect(f.depthCapMarkets).toEqual([
+    expect(f.depthCapMarkets).toEqual([...DEFAULT_DEPTH_CAP_MARKETS]);
+    expect(f.depthCapMarkets?.slice(0, 10)).toEqual([
       "ANT-USD",
       "vANT_vUSDC",
       "vVOO_vUSDC",
@@ -179,5 +186,58 @@ describe("only markets in DEPTH_CAP_MARKETS (#590)", () => {
       "vBOXX_vUSDC",
       "vSTRC_vUSDC",
     ]);
+    // DEC-407 (#613): cặp cổ phiếu token spot.
+    expect(f.depthCapMarkets).toContain("vNVDA_vUSDC");
+  });
+});
+
+describe("Rebalancing on stock tokens (#613, DEC-407)", () => {
+  /** Stock Index bản đầu: bot Rebalancing, quote USDC, tài sản là cổ phiếu token spot. */
+  const basket = (investment: string) => ({
+    quoteAsset: "USDC",
+    assets: [
+      { asset: "NVDA", market: "vNVDA_vUSDC", weightPct: "50" },
+      { asset: "AAPL", market: "vAAPL_vUSDC", weightPct: "40" },
+      { asset: "USDC", weightPct: "10" },
+    ],
+    rebalanceWhen: "threshold",
+    thresholdPct: "5",
+    investment,
+    maxTradePct: "100",
+  });
+  const createBasket = (client: TestClient, investment: string) =>
+    client.request("POST", "/api/v1/bots", {
+      body: {
+        strategy: "rebalancing",
+        name: "AI leaders",
+        paramSource: "manual",
+        config: basket(investment),
+      },
+    });
+
+  it("checks each stock's share of the investment against that stock's thinner side", async () => {
+    const client = await connectedUser("depth-stocks@example.com");
+    env.sodex.setOrderbook("spot", "vNVDA_vUSDC", book(8000, 7800));
+    // AAPL: phía mua 150 USD. 400 × 40% = 160 > 150 → từ chối, nêu đúng market.
+    env.sodex.setOrderbook("spot", "vAAPL_vUSDC", book(150, 3600));
+    const res = await createBasket(client, "400");
+    expect(res.statusCode).toBe(400);
+    expect(errorOf(res.body)).toMatchObject({
+      code: "VALIDATION_FAILED",
+      details: { reason: "order_book_depth", market: "vAAPL_vUSDC", maxPosition: "150" },
+    });
+    // 300 × 40% = 120 ≤ 150; 300 × 50% = 150 ≤ 7800: tạo được.
+    expect((await createBasket(client, "300")).statusCode).toBe(201);
+  });
+
+  it("refuses a basket with a stock whose book is empty on one side", async () => {
+    const client = await connectedUser("depth-stocks-empty@example.com");
+    env.sodex.setOrderbook("spot", "vNVDA_vUSDC", book(8000, 7800));
+    env.sodex.setOrderbook("spot", "vAAPL_vUSDC", book(0, 3600));
+    const res = await createBasket(client, "100");
+    expect(errorOf(res.body)).toMatchObject({
+      code: "VALIDATION_FAILED",
+      details: { reason: "order_book_depth", market: "vAAPL_vUSDC" },
+    });
   });
 });

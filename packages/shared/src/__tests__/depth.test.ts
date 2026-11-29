@@ -17,6 +17,7 @@ import {
   positionDepthIssue,
   raisedPositions,
   sideNotional,
+  STOCK_SPOT_SYMBOLS,
   VM_MAX_INVENTORY_MULTIPLE,
 } from "../index";
 
@@ -58,9 +59,27 @@ describe("depth thresholds", () => {
 });
 
 describe("DEPTH_CAP_MARKETS", () => {
-  it("defaults to Anthropic + 8 fund tokens, empty turns it off, * is every market", () => {
+  it("defaults to Anthropic + 8 fund tokens + stock token pairs, empty turns it off, * is every market", () => {
     expect(parseDepthCapMarkets(undefined).markets).toEqual([...DEFAULT_DEPTH_CAP_MARKETS]);
-    expect(DEFAULT_DEPTH_CAP_MARKETS).toHaveLength(10);
+    // DEC-402 bổ sung 2026-11-28: 10 market đầu giữ nguyên thứ tự.
+    expect(DEFAULT_DEPTH_CAP_MARKETS.slice(0, 10)).toEqual([
+      "ANT-USD",
+      "vANT_vUSDC",
+      "vVOO_vUSDC",
+      "vQQQ_vUSDC",
+      "vSCHD_vUSDC",
+      "vSMH_vUSDC",
+      "vVGT_vUSDC",
+      "vVYM_vUSDC",
+      "vBOXX_vUSDC",
+      "vSTRC_vUSDC",
+    ]);
+    // DEC-407 (#613): mọi cặp cổ phiếu token spot, không trùng.
+    for (const m of ["vNVDA_vUSDC", "vAAPL_vUSDC", "vMSFT_vUSDC", "vTSLA_vUSDC", "vSPCX_vUSDC"])
+      expect(DEFAULT_DEPTH_CAP_MARKETS).toContain(m);
+    for (const m of STOCK_SPOT_SYMBOLS) expect(DEFAULT_DEPTH_CAP_MARKETS).toContain(m);
+    expect(new Set(DEFAULT_DEPTH_CAP_MARKETS).size).toBe(DEFAULT_DEPTH_CAP_MARKETS.length);
+    expect(DEFAULT_DEPTH_CAP_MARKETS).not.toContain("vBTC_vUSDC");
     expect(inDepthCapScope(parseDepthCapMarkets(""), "ANT-USD")).toBe(false);
     expect(inDepthCapScope(parseDepthCapMarkets("*"), "BTC-USD")).toBe(true);
     expect(parseDepthCapMarkets(" A, ,B,A ")).toEqual({ all: false, markets: ["A", "B"] });
