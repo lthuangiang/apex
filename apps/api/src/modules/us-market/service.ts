@@ -11,6 +11,7 @@ import {
   WEALTH_BUSY_REASON,
   type UsMarketEngine,
   type UsMarketRow,
+  type StocksResponse,
   type UsMarketsResponse,
   type WealthFund,
   type WealthFundRow,
@@ -29,6 +30,8 @@ import {
   type WealthReadResult,
 } from "@drift/sodex";
 import { and, desc, eq } from "drizzle-orm";
+
+import { createStocksService } from "./stocks";
 
 // US Market + SoDEX Wealth phía api (#589, DEC-402 mục 1–4). Chỉ đọc: sổ lệnh / ticker / symbol qua REST SoDEX, quỹ và
 // vị thế Wealth qua `WealthReadClient` (allowlist GET). Không lưu gì vào DB. Cache trong bộ nhớ của tiến trình api:
@@ -197,6 +200,8 @@ function errorCodeOf(error: unknown): string {
 
 export interface UsMarketService {
   markets(): Promise<UsMarketsResponse>;
+  /** Cổ phiếu token trên spot cho Stock Index (#613). */
+  stocks(): Promise<StocksResponse>;
   /** `include`: phần đọc thêm (#592); mặc định không đọc `recurring-buys` / `pnl-history`. */
   wealthMe(userId: string, include?: readonly WealthMeInclude[]): Promise<WealthMeResponse>;
 }
@@ -590,8 +595,22 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
     };
   }
 
+  const stocksService = createStocksService({
+    rest: deps.rest,
+    now: deps.now,
+    log: deps.log,
+    ...(deps.cacheMs === undefined ? {} : { cacheMs: deps.cacheMs }),
+    // Token quỹ dùng chung bản danh sách quỹ đã cache (5 phút, #608): không thêm lời gọi Wealth.
+    fundSpotSymbols: async () => {
+      const r = (await funds()).result;
+      if (r.kind !== "ok") return null;
+      return new Set(r.data.flatMap((f) => (f.spot?.symbol == null ? [] : [f.spot.symbol])));
+    },
+  });
+
   return {
     markets: () => marketsCache.get("us", loadMarkets),
+    stocks: () => stocksService.stocks(),
     wealthMe,
   };
 }
