@@ -1601,6 +1601,7 @@ export function stepVolumeFarm(
     case "newsSignal":
     case "newsCommand":
     case "newsStop":
+    case "sellStop":
     case "paused":
     case "leaderPosition":
     case "resumed":

@@ -179,6 +179,11 @@ export type StrategyEvent =
    */
   | { type: "newsStop"; at: number; close: boolean }
   /**
+   * Người dùng chọn "Sell and stop" cho bot Stock Index (S6, DEC-409): chiến lược bán dần mọi mã đang giữ, bot ở
+   * `stopping` tới khi state báo xong. Chiến lược khác không nhận sự kiện này.
+   */
+  | { type: "sellStop"; at: number }
+  /**
    * Bot đã pause nhưng runner vẫn chạy để quản lý lệnh đang mở (bot `news_signal`, `MANAGED_WHILE_PAUSED`): không mở lệnh
    * mới. Chiến lược khác không nhận sự kiện này.
    */

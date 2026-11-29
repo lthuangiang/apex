@@ -619,6 +619,7 @@ function stepMarket(
     case "newsSignal":
     case "newsCommand":
     case "newsStop":
+    case "sellStop":
     case "paused":
     case "book":
       return none(s);
@@ -852,6 +853,7 @@ export function stepCopyTrade(
     case "newsSignal":
     case "newsCommand":
     case "newsStop":
+    case "sellStop":
     case "paused":
     case "book":
       return none2(s);

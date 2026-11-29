@@ -26,6 +26,28 @@ import { nextRun } from "../recurring-buy/schedule";
 import { DIP_BOUNCE, DIP_MAX_WAIT_MS, NEXT_BUY_HORIZON_MS, REBALANCE_CHECK_MS } from "./constants";
 import { allocate, applyCost, driftAfter, type Holding, money, planTime } from "./plan";
 import type { RebalancingConfig } from "./schema";
+import {
+  isDust,
+  newSellStop,
+  SELL_MAX_MS,
+  SELL_MAX_REJECTS,
+  SELL_REJECT_WAIT_MS,
+  SELL_STOP_TAG,
+  type SellStop,
+  sellingWhy,
+  sellPrice,
+  sellSize,
+  sellStopActive,
+  soldWhy,
+  unsoldWhy,
+} from "./sell";
+
+export {
+  SELL_MAX_MS,
+  SELL_STOP_TAG,
+  type SellStop,
+  sellStopActive,
+} from "./sell";
 
 // S6 Rebalancing (STRATEGIES.md, DEC-36): lúc start mua từng tài sản tới tỷ trọng mục tiêu; `timer`
 // mỗi 5 phút tính lại tỷ trọng theo giá quote. Lệnh limit IOC tại ask (mua) / bid (bán) ± 0,3%; tổng các lệnh của một
@@ -70,6 +92,8 @@ export interface RebalOrder {
   filled?: string;
   /** Lệnh của lần mua thứ `buy` trong kế hoạch mua (#615); thiếu = lệnh rebalance / mua lần đầu. */
   buy?: number;
+  /** Lệnh bán của "Sell and stop" (DEC-409). */
+  close?: boolean;
 }
 
 /** Nhãn lệnh mua theo kế hoạch (#615): engine thêm "Rest moves to the next buy." khi cổng độ sâu cắt lệnh này. */
@@ -133,6 +157,8 @@ export interface RebalancingState {
   // ── Giá vốn bình quân gia quyền từng mã (#615); thiếu ở bot cũ = "Not available" ──
   cost?: Record<string, string>;
   realized?: Record<string, string>;
+  /** "Sell and stop" (#615 PR2, DEC-409); thiếu / null = không bán. */
+  sell?: SellStop | null;
 }
 
 const zeros = (c: RebalancingConfig): Record<string, string> =>
@@ -374,7 +400,8 @@ function buildPart(
 }
 
 function guards(c: RebalancingConfig, s: RebalancingState): StepResult<RebalancingState> | null {
-  if (s.phase !== "running") return null;
+  // Đang / đã "Sell and stop": người dùng đã chọn dừng, không có stop loss / take profit nào nữa.
+  if (s.phase !== "running" || (s.sell ?? null) !== null) return null;
   // Ngân sách chưa tới kỳ (#615) vẫn là vốn của bot: so ngưỡng trên giá trị + reserve, như bot mua một lần.
   const total = portfolioValue(c, s).add(dec(s.reserve ?? "0"));
   if (c.stopBelow !== undefined && total.lt(c.stopBelow)) {
@@ -535,7 +562,8 @@ function placeBuys(
  */
 function closeRound(c: RebalancingConfig, s: RebalancingState): StepResult<RebalancingState> {
   const plan = c.buyPlan;
-  if (plan === undefined) return { actions: [], state: s };
+  // "Sell and stop" đang chạy: không ghi "Buy … done", không dừng BUDGET_DONE (Stop của người dùng đang diễn ra).
+  if (plan === undefined || (s.sell ?? null) !== null) return { actions: [], state: s };
   const r = s.buyRound ?? null;
   const open =
     r !== null &&
@@ -926,7 +954,8 @@ export function applyRebalancingVersion(
   c: RebalancingConfig,
   s: RebalancingState,
 ): RebalancingState | null {
-  if (Object.keys(s.pending).length > 0) return null;
+  // Đang "Sell and stop" (bot `stopping`): không áp version; engine bỏ version chờ khi bot dừng.
+  if (Object.keys(s.pending).length > 0 || (s.sell ?? null) !== null) return null;
   const nothingBought =
     s.phase === "waiting_prices" &&
     Object.values(s.holdings).every((h) => dec(h).isZero()) &&
@@ -1043,12 +1072,374 @@ function resume(s: RebalancingState, planned: boolean): StepResult<RebalancingSt
   };
 }
 
+/** Đỉnh sổ lệnh engine gửi kèm timer: giữ bản mới nhất của từng market (đọc lỗi thì giữ bản cũ). */
+function withBooks(s0: RebalancingState, e: StrategyEvent): RebalancingState {
+  if (e.type !== "timer" || e.books === undefined) return s0;
+  return {
+    ...s0,
+    books: {
+      ...s0.books,
+      ...Object.fromEntries(
+        Object.entries(e.books).flatMap(([m, b]) => (b === null ? [] : [[m, b] as const])),
+      ),
+    },
+    booksAt: e.at,
+    // Sổ trả null (một phía rỗng hoặc đọc lỗi): nhớ để lần mua theo kế hoạch tự bỏ mã đó (#615).
+    emptyBooks: Object.entries(e.books)
+      .filter(([, b]) => b === null)
+      .map(([m]) => m),
+  };
+}
+
+/**
+ * Ghi một fill vào số dư, phí, giá vốn và tiến độ lần mua. null khi fill không thuộc lệnh nào đã biết hoặc không còn gì để
+ * tính (fill phát lại). `ended`: lệnh đang chờ đã khớp đủ (đã `settle`). `value` / `fee`: phần được tính của fill này.
+ */
+function bookFill(
+  s: RebalancingState,
+  e: Extract<StrategyEvent, { type: "fill" }>,
+): { state: RebalancingState; ended: boolean; order: RebalOrder; value: Decimal; fee: string } | null {
+  const live = s.pending[e.clOrdID];
+  const p = live ?? s.recent?.[e.clOrdID];
+  if (p === undefined) return null;
+  // Lệnh có ghi khối lượng: chỉ tính tới đủ khối lượng (fill phát lại / khớp trễ không cộng trùng).
+  const room = p.qty === undefined ? dec(e.quantity) : dec(p.qty).sub(p.filled ?? "0");
+  const q = Decimal.min(room, e.quantity);
+  if (!q.gt(0)) return null;
+  const fee = q.lt(e.quantity) ? dec(e.fee).mul(q).div(e.quantity).toString() : e.fee;
+  const value = mul(e.price, q);
+  const next: RebalOrder = { ...p, filled: add(p.filled ?? "0", q).toString() };
+  // Giá vốn từng mã (#615): chỉ khi state có sổ giá vốn (bot cũ thiếu → "Not available").
+  const costs =
+    s.cost === undefined
+      ? {}
+      : applyCost(
+          { cost: s.cost, realized: s.realized ?? {} },
+          p.asset,
+          p.side,
+          s.holdings[p.asset] ?? "0",
+          q,
+          e.price,
+          fee,
+        );
+  const r = s.buyRound ?? null;
+  const round =
+    r !== null && p.buy === r.k
+      ? {
+          buyRound: {
+            k: r.k,
+            spent: add(r.spent, value).add(fee).toString(),
+            stocks: r.stocks.includes(p.asset) ? r.stocks : [...r.stocks, p.asset],
+          },
+        }
+      : {};
+  let state: RebalancingState = {
+    ...s,
+    ...(live === undefined
+      ? { recent: { ...s.recent, [e.clOrdID]: next } }
+      : { pending: { ...s.pending, [e.clOrdID]: next } }),
+    holdings: {
+      ...s.holdings,
+      [p.asset]: (p.side === "buy" ? add : sub)(s.holdings[p.asset] ?? "0", q).toString(),
+    },
+    cash: (p.side === "buy" ? dec(s.cash).sub(value) : dec(s.cash).add(value))
+      .sub(fee)
+      .toString(),
+    fees: add(s.fees, fee).toString(),
+    ...costs,
+    ...round,
+  };
+  // Khớp đủ (hoặc lệnh của state cũ không ghi khối lượng): lệnh xong.
+  const ended =
+    live !== undefined && (next.qty === undefined || dec(next.filled ?? "0").gte(next.qty));
+  if (ended) state = settle(state, e.clOrdID);
+  return { state, ended, order: next, value, fee };
+}
+
+// ── "Sell and stop" (#615 PR2, DEC-409) ─────────────────────────────────────────────────────────────────────────────
+
+/** Sổ dùng được để bán một market: có trong lần đọc gần nhất và không nằm trong danh sách sổ rỗng / đọc lỗi. */
+const sellBook = (s: RebalancingState, market: string): BookTop | null =>
+  (s.emptyBooks ?? []).includes(market) ? null : (s.books?.[market] ?? null);
+
+/** Giá dùng để xét phần lẻ: giá bán theo bid nếu có sổ, không thì giá gần nhất bot biết; không có thì null. */
+function dustPrice(s: RebalancingState, market: string, rules: MarketRules): string | null {
+  const b = sellBook(s, market);
+  if (b !== null && dec(b.bid).gt(0)) return sellPrice(b.bid, rules);
+  return s.prices[market] ?? null;
+}
+
+const pendingFor = (s: RebalancingState, asset: string): boolean =>
+  Object.values(s.pending).some((o) => o.asset === asset);
+
+/**
+ * Kết thúc "Sell and stop": ghi "Sold and stopped" khi mọi mã chỉ còn phần lẻ dưới mức tối thiểu; còn mã chưa bán (quá 24
+ * giờ, hoặc SoDEX từ chối quá `SELL_MAX_REJECTS` lần) thì ghi rõ số chưa bán từng mã và bật Needs attention. Engine thấy
+ * `status = done` thì làm nốt Stop (huỷ lệnh còn lại, đối soát lệnh unknown, ghi `stopped` với STOPPED_BY_USER).
+ */
+function finishSell(
+  c: RebalancingConfig,
+  s: RebalancingState,
+  ctx: StepContext,
+  expired: boolean,
+): StepResult<RebalancingState> {
+  const sell = s.sell ?? newSellStop(0);
+  const dust: { asset: string; qty: string }[] = [];
+  const unsold: { asset: string; qty: string }[] = [];
+  const rejected: string[] = [];
+  for (const a of tradables(c)) {
+    const h = s.holdings[a.asset] ?? "0";
+    if (!dec(h).gt(0)) continue;
+    const rules = ctx.rules[a.market ?? ""];
+    if (rules !== undefined && isDust(h, dustPrice(s, a.market ?? "", rules), rules)) {
+      dust.push({ asset: a.asset, qty: h });
+      continue;
+    }
+    unsold.push({ asset: a.asset, qty: h });
+    if ((sell.rejects[a.asset] ?? 0) >= SELL_MAX_REJECTS) rejected.push(a.asset);
+  }
+  const actions: StrategyAction[] =
+    unsold.length === 0
+      ? [{ type: "log", decision: "Sold and stopped", why: soldWhy(sell.proceeds, dust) }]
+      : [
+          {
+            type: "log",
+            decision: "Stopped before selling everything",
+            why: unsoldWhy(sell.proceeds, unsold, expired || rejected.length === 0, rejected),
+          },
+          { type: "flag", needsAttention: true },
+        ];
+  return {
+    actions,
+    state: {
+      ...s,
+      phase: "halted",
+      sell: { ...sell, status: "done", outcome: unsold.length === 0 ? "sold" : "unsold" },
+    },
+  };
+}
+
+/**
+ * Xong chưa: không còn lệnh chờ nào, và mọi mã hoặc là phần lẻ (ở giá bán theo sổ, hoặc giá gần nhất) hoặc đã bị SoDEX từ
+ * chối quá số lần. Mã chưa có giá nào mà còn số dư thì chưa xong (chờ sổ / hết 24 giờ).
+ */
+function sellFinished(c: RebalancingConfig, s: RebalancingState, ctx: StepContext): boolean {
+  if (Object.keys(s.pending).length > 0) return false;
+  const sell = s.sell ?? null;
+  if (sell === null) return false;
+  return tradables(c).every((a) => {
+    const h = s.holdings[a.asset] ?? "0";
+    if (!dec(h).gt(0)) return true;
+    if ((sell.rejects[a.asset] ?? 0) >= SELL_MAX_REJECTS) return true;
+    const rules = ctx.rules[a.market ?? ""];
+    return rules !== undefined && isDust(h, dustPrice(s, a.market ?? "", rules), rules);
+  });
+}
+
+/** Sau mỗi sự kiện: xong thì kết thúc. */
+function maybeFinish(
+  c: RebalancingConfig,
+  r: StepResult<RebalancingState>,
+  ctx: StepContext,
+): StepResult<RebalancingState> {
+  if (!sellStopActive(r.state) || !sellFinished(c, r.state, ctx)) return r;
+  const done = finishSell(c, r.state, ctx, false);
+  return { actions: [...r.actions, ...done.actions], state: done.state };
+}
+
+/** Người dùng chọn "Sell and stop": thôi mua (bỏ lần mua đang chờ giá bật lên / phần mua sau rebalance), bắt đầu bán. */
+function startSellStop(
+  c: RebalancingConfig,
+  s: RebalancingState,
+  ctx: StepContext,
+  at: number,
+): StepResult<RebalancingState> {
+  if ((s.sell ?? null) !== null) return { actions: [], state: s };
+  const state: RebalancingState = {
+    ...s,
+    sell: newSellStop(at),
+    building: null,
+    ...(s.dip === undefined ? {} : { dip: null }),
+    ...(s.followBuys === undefined ? {} : { followBuys: null }),
+    ...(s.buyRound === undefined ? {} : { buyRound: null }),
+  };
+  // Không giữ gì (chưa mua được gì): xong ngay.
+  return maybeFinish(c, { actions: [], state }, ctx);
+}
+
+/**
+ * Nhịp 60 s (timer có sổ lệnh) khi đang bán: mỗi mã một lệnh IOC bán `min(holding, 25% bidNotional)` ở `bid × (1 − 0,3%)`.
+ * Mã còn lệnh chờ (kể cả lệnh `unknown` chưa đối soát, quy tắc 7) không đặt phần kế. Sổ rỗng / HALT hoặc quá mỏng: mã
+ * đó chờ, ghi Decisions một lần mỗi đợt chờ, mã khác bán tiếp. Quá 24 giờ thì thôi đặt lệnh; kết thúc khi lệnh còn chờ đã
+ * xong (hoặc quá thêm `REBAL_PENDING_TIMEOUT_MS` × 15 để không bao giờ treo).
+ */
+function sellTimer(
+  c: RebalancingConfig,
+  s0: RebalancingState,
+  e: Extract<StrategyEvent, { type: "timer" }>,
+  ctx: StepContext,
+): StepResult<RebalancingState> {
+  const sell = s0.sell ?? null;
+  if (sell === null) return { actions: [], state: s0 };
+  let s = withBooks(s0, e);
+  // Lệnh rebalance / mua đặt TRƯỚC khi bán (không phải lệnh bán): quá hạn chờ thì coi như xong như thường lệ. Lệnh bán thì
+  // chỉ xong khi engine báo (orderDone / khớp đủ / từ chối), để lệnh unknown chặn phần kế của mã đó.
+  if (
+    s.pendingSince != null &&
+    e.at - s.pendingSince >= REBAL_PENDING_TIMEOUT_MS &&
+    Object.values(s.pending).some((o) => o.close !== true)
+  ) {
+    for (const [id, o] of Object.entries(s.pending)) if (o.close !== true) s = settle(s, id);
+  }
+  if (e.at - sell.since >= SELL_MAX_MS) {
+    const closing = Object.values(s.pending).some((o) => o.close === true);
+    if (closing && e.at - sell.since < SELL_MAX_MS + 15 * REBAL_PENDING_TIMEOUT_MS)
+      return { actions: [], state: s === s0 ? s0 : s };
+    return finishSell(c, s, ctx, true);
+  }
+  if (e.books === undefined) return { actions: [], state: s === s0 ? s0 : s };
+  const actions: StrategyAction[] = [];
+  const waiting = { ...sell.waiting };
+  const n = { ...sell.n };
+  const pending = { ...s.pending };
+  let placed = false;
+  for (const a of tradables(c)) {
+    const market = a.market ?? "";
+    const rules = ctx.rules[market];
+    if (rules === undefined) continue;
+    const h = s.holdings[a.asset] ?? "0";
+    if (!dec(h).gt(0) || pendingFor(s, a.asset)) continue;
+    if ((sell.rejects[a.asset] ?? 0) >= SELL_MAX_REJECTS) continue;
+    if ((sell.retryAt[a.asset] ?? 0) > e.at) continue;
+    const size = sellSize(h, sellBook(s, market), rules, s.prices[market] ?? null);
+    if (size.kind === "dust") continue;
+    if (size.kind === "wait") {
+      if (waiting[a.asset] !== size.reason) {
+        waiting[a.asset] = size.reason;
+        actions.push(
+          size.reason === "no_bids"
+            ? {
+                type: "log",
+                decision: "Waiting: no bids",
+                why: `${a.asset}: the order book has no bids right now. Other stocks keep selling.`,
+              }
+            : {
+                type: "log",
+                decision: "Waiting: order book too thin",
+                why: `${a.asset}: 25% of the top 10 bid levels is below SoDEX's minimum of ${rules.minNotional}. Other stocks keep selling.`,
+              },
+        );
+      }
+      continue;
+    }
+    delete waiting[a.asset];
+    const k = (n[a.asset] ?? 0) + 1;
+    n[a.asset] = k;
+    const tag = `${SELL_STOP_TAG}${a.asset}:${String(k)}`;
+    const id = clOrdId(ctx.botId, ctx.version, tag);
+    pending[id] = { asset: a.asset, side: "sell", qty: size.quantity, filled: "0", close: true };
+    placed = true;
+    actions.push({
+      type: "place",
+      order: {
+        clOrdID: id,
+        market,
+        engine: "spot",
+        side: "sell",
+        type: "limit",
+        price: size.price,
+        quantity: size.quantity,
+        timeInForce: "IOC",
+        reduceOnly: false,
+        tag,
+      },
+    });
+  }
+  const state: RebalancingState = {
+    ...s,
+    pending,
+    pendingSince: placed ? e.at : (s.pendingSince ?? null),
+    sell: { ...sell, waiting, n },
+  };
+  return maybeFinish(c, { actions, state }, ctx);
+}
+
+/** Một lệnh bán đã xong (khớp đủ / orderDone): "Selling" · "{T}: sold {q}; {left} left." nếu có khớp. */
+function soldLine(s: RebalancingState, o: RebalOrder): StrategyAction[] {
+  if (o.close !== true || !dec(o.filled ?? "0").gt(0)) return [];
+  return [
+    {
+      type: "log",
+      decision: "Selling",
+      why: sellingWhy(o.asset, o.filled ?? "0", s.holdings[o.asset] ?? "0"),
+    },
+  ];
+}
+
+/** Bước của bot đang (hoặc đã) "Sell and stop". Đã xong (`done`): chỉ còn ghi fill tới trễ và orderDone. */
+function stepSelling(
+  c: RebalancingConfig,
+  s: RebalancingState,
+  e: StrategyEvent,
+  ctx: StepContext,
+): StepResult<RebalancingState> {
+  const sell = s.sell ?? null;
+  if (sell === null) return { actions: [], state: s };
+  const active = sell.status === "selling";
+  if (e.type === "timer") return active ? sellTimer(c, s, e, ctx) : { actions: [], state: s };
+  if (e.type === "fill") {
+    const booked = bookFill(s, e);
+    if (booked === null) return { actions: [], state: s };
+    const proceeds =
+      booked.order.close === true
+        ? booked.value.sub(booked.fee).add(dec(booked.state.sell?.proceeds ?? "0")).toString()
+        : null;
+    const state: RebalancingState =
+      proceeds === null || booked.state.sell == null
+        ? booked.state
+        : { ...booked.state, sell: { ...booked.state.sell, proceeds } };
+    if (!active) return { actions: [], state };
+    const actions = booked.ended ? soldLine(state, booked.order) : [];
+    return maybeFinish(c, { actions, state }, ctx);
+  }
+  if (e.type === "orderDone") {
+    const o = s.pending[e.clOrdID];
+    if (o === undefined) return { actions: [], state: s };
+    const state = settle(s, e.clOrdID);
+    if (!active) return { actions: [], state };
+    return maybeFinish(c, { actions: soldLine(state, o), state }, ctx);
+  }
+  if (e.type === "orderReject") {
+    const o = s.pending[e.clOrdID];
+    if (o === undefined) return { actions: [], state: s };
+    let state = settle(s, e.clOrdID);
+    // Lệnh bán bị từ chối: không pause (người dùng đang Stop); mã đó chờ rồi thử lại, quá số lần thì thôi bán mã đó.
+    if (active && o.close === true) {
+      const rejects = (sell.rejects[o.asset] ?? 0) + 1;
+      state = {
+        ...state,
+        sell: {
+          ...sell,
+          rejects: { ...sell.rejects, [o.asset]: rejects },
+          retryAt: { ...sell.retryAt, [o.asset]: e.at + SELL_REJECT_WAIT_MS },
+        },
+      };
+    }
+    if (!active) return { actions: [], state };
+    return maybeFinish(c, { actions: soldLine(state, o), state }, ctx);
+  }
+  // tick / resumed / sự kiện khác: không làm gì khi đang bán.
+  return { actions: [], state: s };
+}
+
 export function stepRebalancing(
   c: RebalancingConfig,
   s0: RebalancingState,
   e: StrategyEvent,
   ctx: StepContext,
 ): StepResult<RebalancingState> {
+  if (e.type === "sellStop") return startSellStop(c, s0, ctx, e.at);
+  if ((s0.sell ?? null) !== null) return stepSelling(c, s0, e, ctx);
   if (e.type === "resumed") {
     if (c.buyPlan === undefined)
       return s0.phase === "halted"
@@ -1064,24 +1455,7 @@ export function stepRebalancing(
   // Đã dừng: chỉ nhận fill (khớp trễ vào số dư) và orderDone.
   if (s0.phase === "halted" && e.type !== "fill" && e.type !== "orderDone")
     return { actions: [], state: s0 };
-  // Đỉnh sổ lệnh engine gửi kèm timer: giữ bản mới nhất của từng market (đọc lỗi thì giữ bản cũ).
-  const s: RebalancingState =
-    e.type === "timer" && e.books !== undefined
-      ? {
-          ...s0,
-          books: {
-            ...s0.books,
-            ...Object.fromEntries(
-              Object.entries(e.books).flatMap(([m, b]) => (b === null ? [] : [[m, b] as const])),
-            ),
-          },
-          booksAt: e.at,
-          // Sổ trả null (một phía rỗng hoặc đọc lỗi): nhớ để lần mua theo kế hoạch tự bỏ mã đó (#615).
-          emptyBooks: Object.entries(e.books)
-            .filter(([, b]) => b === null)
-            .map(([m]) => m),
-        }
-      : s0;
+  const s = withBooks(s0, e);
   if (e.type === "tick") {
     const state = { ...s, prices: { ...s.prices, [e.market]: e.price } };
     if (readyToStart(c, state, e.at)) return startAllocation(c, state, ctx, e.at);
@@ -1144,64 +1518,12 @@ export function stepRebalancing(
     return c.buyPlan === undefined ? { actions: [], state: st } : closeRound(c, st);
   }
   if (e.type === "fill") {
-    const live = s.pending[e.clOrdID];
-    const p = live ?? s.recent?.[e.clOrdID];
-    if (p === undefined) return { actions: [], state: s };
-    // Lệnh có ghi khối lượng: chỉ tính tới đủ khối lượng (fill phát lại / khớp trễ không cộng trùng).
-    const room = p.qty === undefined ? dec(e.quantity) : dec(p.qty).sub(p.filled ?? "0");
-    const q = Decimal.min(room, e.quantity);
-    if (!q.gt(0)) return { actions: [], state: s };
-    const fee = q.lt(e.quantity) ? dec(e.fee).mul(q).div(e.quantity).toString() : e.fee;
-    const value = mul(e.price, q);
-    const next: RebalOrder = { ...p, filled: add(p.filled ?? "0", q).toString() };
-    // Giá vốn từng mã (#615): chỉ khi state có sổ giá vốn (bot cũ thiếu → "Not available").
-    const costs =
-      s.cost === undefined
-        ? {}
-        : applyCost(
-            { cost: s.cost, realized: s.realized ?? {} },
-            p.asset,
-            p.side,
-            s.holdings[p.asset] ?? "0",
-            q,
-            e.price,
-            fee,
-          );
-    const r = s.buyRound ?? null;
-    const round =
-      r !== null && p.buy === r.k
-        ? {
-            buyRound: {
-              k: r.k,
-              spent: add(r.spent, value).add(fee).toString(),
-              stocks: r.stocks.includes(p.asset) ? r.stocks : [...r.stocks, p.asset],
-            },
-          }
-        : {};
-    let state: RebalancingState = {
-      ...s,
-      ...(live === undefined
-        ? { recent: { ...s.recent, [e.clOrdID]: next } }
-        : { pending: { ...s.pending, [e.clOrdID]: next } }),
-      holdings: {
-        ...s.holdings,
-        [p.asset]: (p.side === "buy" ? add : sub)(s.holdings[p.asset] ?? "0", q).toString(),
-      },
-      cash: (p.side === "buy" ? dec(s.cash).sub(value) : dec(s.cash).add(value))
-        .sub(fee)
-        .toString(),
-      fees: add(s.fees, fee).toString(),
-      ...costs,
-      ...round,
-    };
-    // Khớp đủ (hoặc lệnh của state cũ không ghi khối lượng): lệnh xong.
-    const ended =
-      live !== undefined && (next.qty === undefined || dec(next.filled ?? "0").gte(next.qty));
-    if (ended) state = settle(state, e.clOrdID);
-    const guarded = guards(c, state);
-    if (guarded !== null || !ended || c.buyPlan === undefined)
-      return guarded ?? { actions: [], state };
-    return closeRound(c, state);
+    const booked = bookFill(s, e);
+    if (booked === null) return { actions: [], state: s };
+    const guarded = guards(c, booked.state);
+    if (guarded !== null || !booked.ended || c.buyPlan === undefined)
+      return guarded ?? { actions: [], state: booked.state };
+    return closeRound(c, booked.state);
   }
   return { actions: [], state: s };
 }
