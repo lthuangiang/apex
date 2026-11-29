@@ -56,4 +56,26 @@ describe("botActions", () => {
       { href: "/bots/b1/edit", label: "edit" },
     ]);
   });
+
+  it("DEC-408: Rebalancing bots that have run have no Edit; drafts and other strategies keep it", () => {
+    const of = (strategy: string, state: string, reasonCode: string | null = null) =>
+      ({ id: "b1", state, reasonCode, strategy }) as Parameters<typeof botActions>[0];
+    const edit = { href: "/bots/b1/edit", label: "edit" };
+    expect(botActions(of("rebalancing", BotState.running), t).more).toEqual([]);
+    expect(botActions(of("rebalancing", BotState.paused), t)).toEqual({
+      primary: { href: "/agent/b1", label: "resume" },
+      more: [],
+    });
+    expect(
+      botActions(of("rebalancing", BotState.paused, ReasonCode.apiKeyUnusable), t).more,
+    ).toEqual([{ href: "/agent/b1", label: "open" }]);
+    expect(botActions(of("rebalancing", BotState.draft), t).primary).toEqual({
+      href: "/bots/b1/edit",
+      label: "continue",
+    });
+    for (const s of ["spot_grid", "futures_grid"]) {
+      expect(botActions(of(s, BotState.running), t).more).toEqual([edit]);
+      expect(botActions(of(s, BotState.paused), t).more).toEqual([edit]);
+    }
+  });
 });

@@ -438,6 +438,82 @@ describe("bots API", () => {
     expect(errorOf(locked.body).code).toBe("VALIDATION_FAILED");
   });
 
+  it("DEC-408: refuses new versions for a Rebalancing bot that has run, keeps drafts editable", async () => {
+    const { client } = await connectedUser("bots-rebal-edit@example.com");
+    const basket = {
+      quoteAsset: "USDC",
+      assets: [
+        { asset: "BTC", market: "vBTC_vUSDC", weightPct: "60" },
+        { asset: "USDC", weightPct: "40" },
+      ],
+      rebalanceWhen: "threshold",
+      thresholdPct: "5",
+      investment: "300",
+      maxTradePct: "25",
+    };
+    const made = await client.request("POST", "/api/v1/bots", {
+      body: { strategy: "rebalancing", name: "Basket", paramSource: "manual", config: basket },
+    });
+    expect(made.statusCode).toBe(201);
+    const id = made.json<{ id: string }>().id;
+    // Draft (chưa chạy lần nào): vẫn sửa được.
+    const draft = await client.request("POST", `/api/v1/bots/${id}/versions`, {
+      body: { paramSource: "manual", config: { ...basket, thresholdPct: "6" } },
+    });
+    expect(draft.statusCode).toBe(202);
+    expect(draft.json()).toEqual({ version: 2, status: "active" });
+    for (const state of ["running", "paused", "stopped", "stopping", "starting"]) {
+      await env.pool.query("update bots set state = $2 where id = $1", [id, state]);
+      const res = await client.request("POST", `/api/v1/bots/${id}/versions`, {
+        body: { paramSource: "manual", config: { ...basket, thresholdPct: "7" } },
+      });
+      expect(res.statusCode, state).toBe(409);
+      expect(errorOf(res.body), state).toMatchObject({
+        code: "FEATURE_NOT_READY",
+        message:
+          "Editing this bot isn't available yet. Stop it and create a new one to change its settings.",
+        details: { reason: "rebalancing_edit_unavailable" },
+      });
+    }
+    const { rows } = await env.pool.query<{ n: number }>(
+      "select count(*)::int as n from bot_versions where bot_id = $1",
+      [id],
+    );
+    expect(rows[0]?.n).toBe(2);
+    // Chiến lược khác vẫn sửa bình thường khi đang chạy.
+    const futures = {
+      market: "BTC-USD",
+      leverage: 2,
+      marginMode: "cross",
+      direction: "long",
+      lowerPrice: "90",
+      upperPrice: "110",
+      gridLevels: 4,
+      spacing: "arithmetic",
+      margin: "20",
+      stopBelow: "80",
+      stopAbove: "120",
+      maxLoss: "2",
+      onStop: "close_at_market",
+    };
+    for (const [strategy, config, change] of [
+      ["spot_grid", grid, { gridLevels: 7 }],
+      ["futures_grid", futures, { gridLevels: 6 }],
+    ] as const) {
+      const other = await client.request("POST", "/api/v1/bots", {
+        body: { strategy, name: strategy, paramSource: "manual", config },
+      });
+      expect(other.statusCode, strategy).toBe(201);
+      const otherId = other.json<{ id: string }>().id;
+      await env.pool.query("update bots set state = 'running' where id = $1", [otherId]);
+      const v2 = await client.request("POST", `/api/v1/bots/${otherId}/versions`, {
+        body: { paramSource: "manual", config: { ...config, ...change } },
+      });
+      expect(v2.statusCode, strategy).toBe(202);
+      expect(v2.json(), strategy).toEqual({ version: 2, status: "pending" });
+    }
+  });
+
   it("keeps a Funding Arb bot's spot leg and asset locked on edit (#223)", async () => {
     const { client } = await connectedUser("bots-arb-lock@example.com");
     const arb = {
@@ -839,6 +915,61 @@ describe("Start again and Archive (DEC-84, DEC-86)", () => {
     const restored = await client.request("POST", `/api/v1/bots/${id}/actions/unarchive`);
     expect(restored.json()).toMatchObject({ id, state: "stopped" });
     expect(await ids("/api/v1/bots")).toContain(id);
+  });
+
+  it("DEC-408: refuses Start again for a stopped Rebalancing bot; Resume of a paused one still works", async () => {
+    const { client, secret } = await connectedUser("again-rebal@example.com");
+    const basket = {
+      quoteAsset: "USDC",
+      assets: [
+        { asset: "BTC", market: "vBTC_vUSDC", weightPct: "60" },
+        { asset: "USDC", weightPct: "40" },
+      ],
+      rebalanceWhen: "threshold",
+      thresholdPct: "5",
+      investment: "300",
+      maxTradePct: "25",
+    };
+    const made = await client.request("POST", "/api/v1/bots", {
+      body: { strategy: "rebalancing", name: "Index", paramSource: "manual", config: basket },
+    });
+    expect(made.statusCode).toBe(201);
+    const id = made.json<{ id: string }>().id;
+    const versions = async () =>
+      (
+        await env.pool.query<{ version: number; status: string }>(
+          "select version, status from bot_versions where bot_id = $1 order by version",
+          [id],
+        )
+      ).rows;
+    await env.pool.query("update bots set state = 'stopped' where id = $1", [id]);
+    env.sodex.setBuilder(ADDRESS, Number(TEST_BUILDER_ID), 50);
+    env.prices.set("vBTC_vUSDC", { price: "100", at: env.clock.now.getTime() });
+    const start = await client.request("POST", `/api/v1/bots/${id}/actions/start`, {
+      body: { acknowledged: true, twoFactorCode: nextTotp(secret) },
+    });
+    expect(start.statusCode, start.body).toBe(409);
+    expect(errorOf(start.body)).toMatchObject({
+      code: "FEATURE_NOT_READY",
+      message:
+        "Start again isn't available for this bot yet. Your stocks are still in your SoDEX Spot account. To invest more, create a new index.",
+      details: { reason: "rebalancing_start_again_unavailable" },
+    });
+    expect(await versions()).toEqual([{ version: 1, status: "active" }]);
+    const { rows } = await env.pool.query<{ state: string }>(
+      "select state from bots where id = $1",
+      [id],
+    );
+    expect(rows[0]?.state).toBe("stopped");
+
+    // Pause / Resume giữ nguyên (Resume không tạo version, engine giữ state, DEC-240).
+    await env.pool.query("update bots set state = 'paused', reason_code = null where id = $1", [
+      id,
+    ]);
+    const resume = await client.request("POST", `/api/v1/bots/${id}/actions/resume`);
+    expect(resume.statusCode, resume.body).toBe(202);
+    expect(resume.json()).toMatchObject({ id, state: "resuming" });
+    expect(await versions()).toEqual([{ version: 1, status: "active" }]);
   });
 
   it("supersedes a version still pending when the bot stopped, and runs again with it (DEC-304)", async () => {
