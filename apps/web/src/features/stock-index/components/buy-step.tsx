@@ -268,54 +268,56 @@ export function BuyStep({
             <h2 id="first-buy" className="m-0 text-lg font-extrabold">
               {amountOk ? t("firstBuy", { amount: money(total) ?? total }) : t("firstBuyNoAmount")}
             </h2>
-            <table className="w-full border-collapse text-sm">
-              <thead>
-                <tr className="text-left text-[11.5px] font-extrabold uppercase tracking-[0.04em] text-ink-2">
-                  <th className="py-1.5 font-extrabold">{t("colStock")}</th>
-                  <th className="py-1.5 text-right font-extrabold">{t("colWeight")}</th>
-                  <th className="py-1.5 text-right font-extrabold">{t("colPerBuy")}</th>
-                  <th className="py-1.5 text-right font-extrabold">{t("colBook")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r, i) => {
-                  const s = bySymbol.get(r.symbol);
-                  const amount = amountFor(total, r.weight);
-                  const take = bookCanTake(amount, s);
-                  const low = below.some((b) => b.symbol === r.symbol);
-                  return (
-                    <tr key={r.symbol} className="border-t border-border">
-                      <td className="py-2.5 font-bold">
-                        <span
-                          aria-hidden="true"
-                          className={`mr-1.5 inline-block size-2 rounded-full ${colorOf(i)}`}
-                        />
-                        {first[i]}
-                      </td>
-                      <td className="py-2.5 text-right tabular-nums">{r.weight}%</td>
-                      <td
-                        className={`py-2.5 text-right tabular-nums ${low ? "font-bold text-neg-text" : ""}`}
-                      >
-                        {usd(amount) ?? "–"}
-                      </td>
-                      <td className="py-2.5 text-right">
-                        {take === null ? (
-                          <span className="text-xs text-ink-2">{tm("notAvailable")}</span>
-                        ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-sm">
+                <thead>
+                  <tr className="text-left text-[11.5px] font-extrabold uppercase tracking-[0.04em] text-ink-2">
+                    <th className="py-1.5 font-extrabold">{t("colStock")}</th>
+                    <th className="py-1.5 text-right font-extrabold">{t("colWeight")}</th>
+                    <th className="py-1.5 text-right font-extrabold">{t("colPerBuy")}</th>
+                    <th className="py-1.5 text-right font-extrabold">{t("colBook")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r, i) => {
+                    const s = bySymbol.get(r.symbol);
+                    const amount = amountFor(total, r.weight);
+                    const take = bookCanTake(amount, s);
+                    const low = below.some((b) => b.symbol === r.symbol);
+                    return (
+                      <tr key={r.symbol} className="border-t border-border">
+                        <td className="py-2.5 font-bold">
                           <span
-                            className={`rounded-full px-2 py-0.5 text-xs font-bold ${
-                              take === "yes" ? "bg-pos-bg text-pos" : "bg-warn-bg text-warn"
-                            }`}
-                          >
-                            {t(`take.${take}`)}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                            aria-hidden="true"
+                            className={`mr-1.5 inline-block size-2 rounded-full ${colorOf(i)}`}
+                          />
+                          {first[i]}
+                        </td>
+                        <td className="py-2.5 text-right tabular-nums">{r.weight}%</td>
+                        <td
+                          className={`py-2.5 text-right tabular-nums ${low ? "font-bold text-neg-text" : ""}`}
+                        >
+                          {usd(amount) ?? "–"}
+                        </td>
+                        <td className="py-2.5 text-right">
+                          {take === null ? (
+                            <span className="text-xs text-ink-2">{tm("notAvailable")}</span>
+                          ) : (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-xs font-bold ${
+                                take === "yes" ? "bg-pos-bg text-pos" : "bg-warn-bg text-warn"
+                              }`}
+                            >
+                              {t(`take.${take}`)}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
             <p className="m-0 text-[13px] text-ink-2">
               {minAll === null ? null : <>{t("smallest", { min: usd(minAll) ?? "" })} </>}
               {t("bookShare")}

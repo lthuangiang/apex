@@ -70,7 +70,7 @@ export function StocksStep({
             <div
               role="radiogroup"
               aria-label={t("weights")}
-              className="flex items-center gap-1 rounded-control bg-surface-2 p-1"
+              className="flex flex-wrap items-center gap-1 rounded-control bg-surface-2 p-1"
             >
               <span aria-hidden="true" className="px-2 text-sm font-semibold text-ink-2">
                 {t("weights")}
@@ -122,7 +122,7 @@ export function StocksStep({
                       key={r.symbol}
                       className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-2 py-3 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto_minmax(0,0.8fr)_auto]"
                     >
-                      <div className="flex min-w-0 items-center gap-2.5">
+                      <div className="order-1 flex min-w-0 items-center gap-2.5">
                         <span
                           aria-hidden="true"
                           className={`size-2.5 flex-none rounded-full ${colorOf(i)}`}
@@ -149,9 +149,9 @@ export function StocksStep({
                         onChange={(e) => {
                           index.setWeight(r.symbol, e.target.value);
                         }}
-                        className="col-span-3 accent-accent sm:col-span-1"
+                        className="order-4 col-span-2 accent-accent sm:order-2 sm:col-span-1"
                       />
-                      <label className="relative flex items-center">
+                      <label className="relative order-2 flex items-center sm:order-3">
                         <span className="sr-only">{t("weightInput", { ticker })}</span>
                         <input
                           className={`${inputClassName} w-[84px] pr-7 text-right font-extrabold tabular-nums`}
@@ -165,7 +165,7 @@ export function StocksStep({
                           %
                         </span>
                       </label>
-                      <span className="text-xs text-ink-2">
+                      <span className="order-5 text-xs text-ink-2 sm:order-4">
                         {draft.mode === "own" ? null : r.locked ? (
                           <button
                             type="button"
@@ -187,7 +187,7 @@ export function StocksStep({
                         onClick={() => {
                           index.remove(r.symbol);
                         }}
-                        className="inline-flex size-11 items-center justify-center rounded-control border border-border text-neg"
+                        className="order-3 inline-flex size-11 items-center justify-center rounded-control border border-border text-neg sm:order-5"
                       >
                         <span aria-hidden="true">×</span>
                       </button>
