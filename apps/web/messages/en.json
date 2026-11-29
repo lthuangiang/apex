@@ -2913,12 +2913,7 @@
     "signalAnalysis.research.trace.costUnknown",
     "signalAnalysis.research.context.funnelCountsShort",
     "signalAnalysis.research.trace.countsShort",
-    "signalAnalysis.research.live.batch",
-    "usMarket.funds.sourceNote",
-    "usMarket.quote",
-    "myWealth.holdings.quoteNote",
-    "botEdit.rebalancingUnavailable",
-    "agent.finished.rebalancingUnavailable"
+    "signalAnalysis.research.live.batch"
   ],
   "beta": {
     "label": "Beta",
