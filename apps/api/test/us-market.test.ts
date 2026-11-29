@@ -311,7 +311,8 @@ describe("GET /api/v1/markets/stocks (#613)", () => {
     expect(body.stocks.items.map((s) => [s.symbol, s.name, s.bookStatus, s.addable])).toEqual([
       ["vANT_vUSDC", "Anthropic", "trading", true],
     ]);
-    expect(body.stocks.items[0]?.depth?.label).toBe("very_thin");
+    // Sổ giả: bid 90 × 27.2 = 2448, ask 91 × 21.5 = 1956.5 → Thin, vị thế tối đa = phía mỏng hơn.
+    expect(body.stocks.items[0]?.depth).toMatchObject({ label: "thin", maxPositionUsd: "1956.5" });
   });
 });
 
