@@ -1298,7 +1298,7 @@ function sellTimer(
   }
   if (e.books === undefined) return { actions: [], state: s === s0 ? s0 : s };
   const actions: StrategyAction[] = [];
-  const waiting = { ...sell.waiting };
+  let waiting: SellStop["waiting"] = { ...sell.waiting };
   const n = { ...sell.n };
   const pending = { ...s.pending };
   let placed = false;
@@ -1331,7 +1331,7 @@ function sellTimer(
       }
       continue;
     }
-    delete waiting[a.asset];
+    waiting = without(waiting, a.asset);
     const k = (n[a.asset] ?? 0) + 1;
     n[a.asset] = k;
     const tag = `${SELL_STOP_TAG}${a.asset}:${String(k)}`;

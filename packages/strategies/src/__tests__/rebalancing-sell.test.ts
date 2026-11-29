@@ -72,7 +72,7 @@ function step(s: RebalancingState, e: StrategyEvent) {
 }
 
 /** sellStop rồi một timer có sổ. */
-function startAndTick(s: RebalancingState, books = BOOKS) {
+function startAndTick(s: RebalancingState, books: Record<string, BookTop | null> = BOOKS) {
   const a = step(s, { type: "sellStop", at: T0 });
   return step(a.state, timer(T0 + MIN, books));
 }
@@ -164,7 +164,7 @@ describe("S6 Sell and stop (DEC-409)", () => {
       price: "99.7",
       quantity: "1.23",
       fee: "0",
-    } as StrategyEvent).state;
+    }).state;
     expect(s.holdings.NVDA).toBe("0.004");
     // Phần còn lại là phần lẻ: không đặt thêm, xong.
     expect(s.sell?.status).toBe("done");
@@ -193,7 +193,7 @@ describe("S6 Sell and stop (DEC-409)", () => {
       price: "99.7",
       quantity: "2.5",
       fee: "0.1",
-    } as StrategyEvent);
+    });
     expect(logs(r.actions)).toEqual([{ decision: "Selling", why: "NVDA: sold 2.5; 7.5 left." }]);
     expect(r.state.sell?.proceeds).toBe("249.15");
     expect(r.state.cash).toBe("249.15");
@@ -227,7 +227,7 @@ describe("S6 Sell and stop (DEC-409)", () => {
       price: "99.7",
       quantity: "2.47",
       fee: "0",
-    } as StrategyEvent).state;
+    }).state;
     const second = step(s, timer(T0 + 2 * MIN, BOOKS));
     const id2 = clOrdId("bot-index", 3, "close:sell:NVDA:2");
     expect(places(second.actions)).toMatchObject([{ tag: "close:sell:NVDA:2", quantity: "0.06" }]);
@@ -238,7 +238,7 @@ describe("S6 Sell and stop (DEC-409)", () => {
       price: "99.7",
       quantity: "0.06",
       fee: "0",
-    } as StrategyEvent);
+    });
     s = last.state;
     expect(logs(last.actions)).toEqual([
       { decision: "Selling", why: "NVDA: sold 0.06; 0 left." },
@@ -322,7 +322,7 @@ describe("S6 Sell and stop (DEC-409)", () => {
       price: "1",
       quantity: "1",
       fee: "0",
-    } as StrategyEvent);
+    });
     expect(low.actions.some((a) => a.type === "stop")).toBe(false);
     expect(step(low.state, { type: "resumed", at: T0, prices: {} }).actions).toEqual([]);
     const twice = step(low.state, { type: "sellStop", at: T0 + 2 * MIN });
@@ -350,7 +350,7 @@ describe("S6 Sell and stop (DEC-409)", () => {
       price: "99.7",
       quantity: "1",
       fee: "0",
-    } as StrategyEvent);
+    });
     expect(late.actions).toEqual([]);
     expect(late.state.holdings.NVDA).toBe("9");
     expect(step(late.state, timer(T0 + SELL_MAX_MS + 17 * MIN, BOOKS)).actions).toEqual([]);
