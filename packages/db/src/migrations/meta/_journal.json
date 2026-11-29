@@ -477,6 +477,13 @@
       "when": 1795860678376,
       "tag": "0067_wealth_watch",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1795937285502,
+      "tag": "0068_new_listings",
+      "breakpoints": true
     }
   ]
 }
