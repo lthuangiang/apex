@@ -12,6 +12,7 @@ import { notFound } from "next/navigation";
 import { useTranslations } from "next-intl";
 
 import { PageHead, Workspace } from "@/components/workspace";
+import { StockIndexEntry } from "@/features/stock-index/components/stock-index-entry";
 import { useFeatures } from "@/lib/queries";
 
 import { MY_WEALTH_HREF, SODEX_WEALTH_URL } from "../links";
@@ -82,6 +83,7 @@ function UsMarketContent() {
         />
       ) : (
         <>
+          <StockIndexEntry />
           <AnthropicCard data={markets.data} now={now} />
           <FundsCard data={markets.data} wealth={wealth.data} now={now} />
           <TokensCard data={markets.data} now={now} />
