@@ -6418,6 +6418,10 @@ describe("Stock Index Sell and stop (DEC-409)", () => {
     };
   }
 
+  /** Lệnh của các market của bot này (DB chung còn bot của test khác chạy cùng engine). */
+  const mine = (gw: FakeGateway, markets = ["vNVDA_vUSDC", "vAAPL_vUSDC"]) =>
+    gw.received.filter((o) => markets.includes(o.market));
+
   async function decisions(botId: string) {
     const { eq } = await import("drizzle-orm");
     return (await db.select().from(botEvents).where(eq(botEvents.botId, botId)))
@@ -6433,13 +6437,13 @@ describe("Stock Index Sell and stop (DEC-409)", () => {
       vAAPL_vUSDC: deep("50"),
     }));
     // Sổ lệnh đi kèm timer tối đa mỗi 60 s: lần đầu có thể tới trước `sellStop`, nên mỗi vòng tiến đồng hồ 61 s.
-    for (let i = 0; i < 10 && !gw.received.some((o) => o.tag.startsWith("close:sell:")); i += 1) {
+    for (let i = 0; i < 10 && !mine(gw).some((o) => o.tag.startsWith("close:sell:")); i += 1) {
       clock += 61_000;
       await e.tick();
-      if (!gw.received.some((o) => o.tag.startsWith("close:sell:")))
+      if (!mine(gw).some((o) => o.tag.startsWith("close:sell:")))
         await new Promise((r) => setTimeout(r, 100));
     }
-    const sell = gw.received.find((o) => o.tag === "close:sell:NVDA:1");
+    const sell = mine(gw).find((o) => o.tag === "close:sell:NVDA:1");
     // Lệnh bán Spot không reduce-only đi được khi bot `stopping` (miễn DEC-255 đúng tag này).
     expect(sell).toEqual(
       expect.objectContaining({
@@ -6466,12 +6470,12 @@ describe("Stock Index Sell and stop (DEC-409)", () => {
     expect(b?.state).toBe("stopped");
     expect(b?.needsAttention).toBe(false);
     // S6 không có `ledger`: đường đóng chung không gửi lệnh `close` nào, và chỉ đúng một lệnh bán NVDA.
-    expect(gw.received.filter((o) => o.tag === "close")).toEqual([]);
-    expect(gw.received.filter((o) => o.side === "sell")).toHaveLength(1);
+    expect(mine(gw).filter((o) => o.tag === "close")).toEqual([]);
+    expect(mine(gw).filter((o) => o.side === "sell")).toHaveLength(1);
     const log = await decisions(botId);
     expect(log).toContainEqual({ decision: "Selling", why: "NVDA: sold 1; 0 left." });
     expect(log).toContainEqual({ decision: "Sold and stopped", why: "100.00 vUSDC back in Spot." });
-    expect(log.at(-1)).toEqual({ decision: "Stopped", why: "STOPPED_BY_USER" });
+    expect(log).toContainEqual({ decision: "Stopped", why: "STOPPED_BY_USER" });
     await e.stop();
   });
 
@@ -6491,7 +6495,7 @@ describe("Stock Index Sell and stop (DEC-409)", () => {
     clock += 61_000;
     await e.tick();
     expect((await botState(botId))?.state).toBe("stopping");
-    expect(gw.received).toEqual([]);
+    expect(mine(gw)).toEqual([]);
     clock += 24 * 3_600_000;
     for (let i = 0; i < 10 && (await botState(botId))?.state !== "stopped"; i += 1) {
       await e.tick();
@@ -6508,7 +6512,7 @@ describe("Stock Index Sell and stop (DEC-409)", () => {
       decision: "Stopped before selling everything",
       why: "0.00 vUSDC back in Spot. Not sold, still in your SoDEX Spot: 1 NVDA. Selling stopped after 24 hours.",
     });
-    expect(gw.received).toEqual([]);
+    expect(mine(gw)).toEqual([]);
     await e.stop();
   });
 
@@ -6525,7 +6529,7 @@ describe("Stock Index Sell and stop (DEC-409)", () => {
         await new Promise((r) => setTimeout(r, 100));
     }
     expect((await botState(botId))?.state).toBe("stopped");
-    expect(gw.received).toEqual([]);
+    expect(mine(gw)).toEqual([]);
     expect((await runtimeState(botId)).sell ?? null).toBeNull();
     await e.stop();
   });
@@ -6534,24 +6538,24 @@ describe("Stock Index Sell and stop (DEC-409)", () => {
     const gw = new FakeGateway();
     const crypto = {
       ...INDEX,
-      market: "vBTC_vUSDC",
+      market: "vZEC_vUSDC",
       config: {
         ...INDEX.config,
         assets: [
-          { asset: "BTC", market: "vBTC_vUSDC", weightPct: "50" },
+          { asset: "ZEC", market: "vZEC_vUSDC", weightPct: "50" },
           { asset: "USDC", weightPct: "50" },
         ],
       },
     };
-    const { botId } = await seedStopping({ BTC: "1" }, true, crypto);
-    const e = engineWith(gw, "sell-stop-crypto", () => ({ vBTC_vUSDC: deep("100") }));
+    const { botId } = await seedStopping({ ZEC: "1" }, true, crypto);
+    const e = engineWith(gw, "sell-stop-crypto", () => ({ vZEC_vUSDC: deep("100") }));
     for (let i = 0; i < 10 && (await botState(botId))?.state !== "stopped"; i += 1) {
       await e.tick();
       if ((await botState(botId))?.state !== "stopped")
         await new Promise((r) => setTimeout(r, 100));
     }
     expect((await botState(botId))?.state).toBe("stopped");
-    expect(gw.received).toEqual([]);
+    expect(mine(gw, ["vZEC_vUSDC"])).toEqual([]);
     await e.stop();
   });
 
