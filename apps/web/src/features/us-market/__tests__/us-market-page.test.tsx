@@ -9,9 +9,10 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import messages from "../../../../messages/en.json";
+import { formatDateTime } from "../../../lib/format";
 import { UsMarketPage } from "../components/us-market-page";
 
-import { antPerps, antSpot, markets, NOW, wealthOk } from "./fixtures";
+import { antPerps, antSpot, fund, markets, NOW, quote, wealthOk, yieldQuote } from "./fixtures";
 
 // Trang US Market (#591, bản phác màn 02, DEC-402): số theo API, thiếu thì "Not provided" / "–", "Last trade" khi
 // volume null, nhãn Thin / Very thin, Empty / Halted, công tắc tắt thì Not found, không nút "Tell me when it trades".
@@ -209,9 +210,97 @@ describe("US Market page", () => {
     expect(cxmt.getByText("$166.05")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "NAV and fund size as SoDEX reports them. DeskLabs shows no yield or return figures for funds.",
+        "NAV, fund size, returns and dividend yield as SoDEX reports them. APY shows only for yield funds, when SoDEX marks the yield ready.",
       ),
     ).toBeInTheDocument();
+    // #614: câu cũ "no yield or return figures" đã bỏ (cả trang lẫn file câu chữ).
+    expect(screen.queryByText(/no yield or return figures/)).toBeNull();
+    expect(JSON.stringify(messages)).not.toMatch(/no yield or return figures/);
+    expect(screen.getByText(/Past results are not a forecast/)).toBeInTheDocument();
+  });
+
+  it("#614: funds show 1M / 1Y return, dividend yield, market session, source and time", async () => {
+    show();
+    const funds = (await screen.findAllByRole("region", { name: "SoDEX Wealth funds" }))[0];
+    if (funds === undefined) throw new Error("no funds table");
+    for (const h of ["1M return", "1Y return", "Dividend yield", "Market session", "Source"])
+      expect(within(funds).getByRole("columnheader", { name: h })).toBeInTheDocument();
+    // Không quỹ nào có lợi suất `ready` → không có cột APY. Không có cột khối lượng nào cho quỹ.
+    expect(within(funds).queryByRole("columnheader", { name: /APY/ })).toBeNull();
+    expect(within(funds).queryByRole("columnheader", { name: /volume|liquidity/i })).toBeNull();
+    const cxmt = await rowOf("CXMT");
+    expect(cxmt.getByText("−13.98%")).toBeInTheDocument();
+    expect(cxmt.getByText("+24.12%")).toBeInTheDocument();
+    expect(cxmt.getByText("0.21%")).toBeInTheDocument();
+    expect(cxmt.getByText("Closed")).toBeInTheDocument();
+    expect(
+      cxmt.getByText(`Price: coin_price_1m, ${formatDateTime("2026-11-28T11:31:58Z")}`),
+    ).toBeInTheDocument();
+    // vBOXX-like: SoDEX trả cổ tức "0" thật → hiện 0.00%, không phải giá trị bịa.
+    expect((await rowOf("UNITREE FUND")).getByText("0.00%")).toBeInTheDocument();
+  });
+
+  it("#614: APY only for a yield fund (yield ready), with the yield source and time", async () => {
+    state.markets = markets({
+      funds: {
+        status: "ok",
+        items: [
+          fund(),
+          fund({ fundId: "Morpho-Earn", name: "soUSDC vault", aum: "5", quote: yieldQuote() }),
+        ],
+      },
+    });
+    show();
+    const vault = await rowOf("soUSDC vault");
+    expect(screen.getAllByRole("columnheader", { name: "APY, 7 days" }).length).toBeGreaterThan(0);
+    expect(vault.getByText("4.24%")).toBeInTheDocument();
+    expect(
+      vault.getByText(`Yield: morpho_graphql, ${formatDateTime("2026-11-28T11:28:03Z")}`),
+    ).toBeInTheDocument();
+    // Quỹ thường cùng bảng: ô APY "Not provided", không bao giờ là số quy đổi biến động giá.
+    const unitree = await rowOf("UNITREE FUND");
+    expect(unitree.queryByText(/%$/, { selector: "b" })).toBeNull();
+  });
+
+  it("#614: no market data (old api or SoDEX unread) → Not provided, never 0", async () => {
+    state.markets = markets({
+      funds: {
+        status: "ok",
+        items: [fund({ quote: null }), fund({ fundId: "x", name: "No Quote", quote: undefined })],
+      },
+    });
+    show();
+    for (const name of ["UNITREE FUND", "No Quote"]) {
+      const row = await rowOf(name);
+      // 1M, 1Y, Dividend, Market session, Source.
+      expect(row.getAllByText("Not provided")).toHaveLength(5);
+      expect(row.queryByText("0.00%")).toBeNull();
+    }
+  });
+
+  it("#614: fund tokens show returns and dividend; stale price is marked", async () => {
+    state.markets = markets({
+      fundTokens: {
+        status: "ok",
+        items: [
+          {
+            ...antSpot({ symbol: "vSCHD_vUSDC", fundId: "vSCHD", fundName: "vSCHD Fund" }),
+            quote: quote({
+              roi1M: "0.66055017",
+              roi1Y: "29.92106529",
+              dividendYield: "2.95",
+              priceStatus: "stale",
+            }),
+          },
+        ],
+      },
+    });
+    show();
+    const schd = await rowOf("vSCHD / vUSDC");
+    expect(schd.getByText("+0.66%")).toBeInTheDocument();
+    expect(schd.getByText("+29.92%")).toBeInTheDocument();
+    expect(schd.getByText("2.95%")).toBeInTheDocument();
+    expect(schd.getByText(/· stale$/)).toBeInTheDocument();
   });
 
   it("shows when the SoDEX Wealth fund data was really read, and nothing when the API doesn't say (#608)", async () => {

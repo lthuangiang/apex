@@ -11,6 +11,7 @@ import {
   tickerVolumeOf,
   usMarketsResponseSchema,
   wealthMeResponseSchema,
+  wealthQuoteView,
   type DepthBookLevel,
 } from "../api/us-market";
 import {
@@ -19,6 +20,8 @@ import {
   wealthFundInfoSchema,
   wealthFundsSchema,
   wealthInFlightSchema,
+  wealthMarketQuoteSchema,
+  wealthMarketsSchema,
   wealthPnlHistorySchema,
   wealthPnlSchema,
   wealthPositionsSchema,
@@ -33,6 +36,7 @@ import {
   fundInfoFixture,
   fundsFixture,
   heldUser,
+  marketsFixture,
   tradingStatusFixtures,
 } from "./wealth-fixtures";
 
@@ -97,6 +101,89 @@ describe("SoDEX Wealth schemas (#589)", () => {
     ).toMatchObject({ nav: null, asOf: null });
     expect(wealthPnlSchema.safeParse({ totalValue: "abc" }).success).toBe(false);
     expect(wealthFundsSchema.safeParse([{ fundId: "", name: "X" }]).success).toBe(false);
+  });
+});
+
+describe("SoDEX Wealth market board (#614)", () => {
+  const quotes = () => wealthMarketsSchema.parse(data(marketsFixture)).quotes;
+  const byId = (id: string) => {
+    const q = quotes().find((x) => x.fundId === id);
+    if (q === undefined) throw new Error(`missing ${id}`);
+    return q;
+  };
+
+  it("parses the real public board; missing fields are null, never 0", () => {
+    expect(quotes()).toHaveLength(6);
+    const qqq = byId("vQQQ");
+    expect(qqq).toMatchObject({
+      roi1M: "-9.03419412",
+      roi1Y: "5.08111357",
+      dividendYield: "0.45",
+      marketStatus: "CLOSED",
+      priceSource: "coin_price_1m",
+      priceStatus: "ready",
+      yieldStatus: null,
+      apy24h: null,
+    });
+    const antb = byId("antb");
+    expect(antb).toMatchObject({
+      roi1M: null,
+      roi1Y: null,
+      dividendYield: null,
+      marketStatus: null,
+    });
+    // vBOXX trả "0" thật cho cổ tức: giữ đúng giá trị SoDEX trả.
+    expect(byId("vBOXX").dividendYield).toBe("0");
+  });
+
+  it("drops dayVolume / dayHigh / dayLow (underlying security, not the SoDEX order book)", () => {
+    const cxmt = byId("CXMT");
+    expect(cxmt).not.toHaveProperty("dayVolume");
+    expect(cxmt).not.toHaveProperty("dayHigh");
+    expect(cxmt).not.toHaveProperty("dayLow");
+    expect(JSON.stringify(quotes())).not.toMatch(/dayVolume/);
+  });
+
+  it("only fundId is required; empty strings become null; bad numbers fail", () => {
+    const q = wealthMarketQuoteSchema.parse({ fundId: "X", roi1Y: "", dividendYield: "" });
+    expect(q).toMatchObject({ price: null, roi1Y: null, dividendYield: null, yieldStatus: null });
+    expect(wealthMarketsSchema.parse({}).quotes).toEqual([]);
+    expect(wealthMarketQuoteSchema.safeParse({ fundId: "X", roi1M: "abc" }).success).toBe(false);
+    expect(wealthMarketQuoteSchema.safeParse({ fundId: "" }).success).toBe(false);
+  });
+
+  it("APY only when yieldStatus is ready", () => {
+    const morpho = wealthQuoteView(byId("Morpho-Earn"));
+    expect(morpho.yield).toEqual({
+      apy24h: "4.25708058",
+      apy7d: "4.24375495",
+      apy1M: "5.12073169",
+      basis: "net_excluding_rewards",
+      source: "morpho_graphql",
+      asOf: "2026-11-29T05:28:03Z",
+    });
+    // apy7d của quỹ thường không có yieldStatus = biến động giá quy đổi: không hiện.
+    const cxmt = wealthQuoteView(byId("CXMT"));
+    expect(byId("CXMT").apy7d).toBe("1102.15172873");
+    expect(cxmt.yield).toBeNull();
+    expect(JSON.stringify(cxmt)).not.toContain("1102.15172873");
+    const stale = wealthQuoteView({ ...byId("Morpho-Earn"), yieldStatus: "stale" });
+    expect(stale.yield).toBeNull();
+  });
+
+  it("view keeps returns, dividend, market status, sources and times; no volume", () => {
+    const v = wealthQuoteView(byId("vSCHD"));
+    expect(v).toMatchObject({
+      roi1M: "0.66055017",
+      roi1Y: "29.92106529",
+      dividendYield: "2.95",
+      marketStatus: "CLOSED",
+      priceSource: "coin_price_1m",
+      priceStatus: "ready",
+    });
+    expect(v.asOf).not.toBeNull();
+    expect(Object.keys(v)).not.toContain("dayVolume");
+    expect(wealthQuoteView({ ...byId("vSCHD"), priceStatus: "unavailable" }).price).toBeNull();
   });
 });
 

@@ -13,6 +13,7 @@ import { loadApiConfig } from "../src/config";
 import {
   createUsMarketService,
   WEALTH_FUNDS_CACHE_MS,
+  WEALTH_MARKETS_CACHE_MS,
   WEALTH_ME_CACHE_MS,
   WEALTH_STALE_MAX_MS,
   WEALTH_TRADING_STATUS_CACHE_MS,
@@ -170,8 +171,10 @@ describe("Wealth weight budget (#608)", () => {
     expect(busy).toBe(0);
     expect(perMinute.every((u) => u.deniedCap === 0 && u.deniedIp === 0)).toBe(true);
     const total = perMinute.reduce((a, u) => a + u.weight, 0);
-    // 10 phút: funds 2 lần (5 phút) + trading-status 4 quỹ × 4 lần (3 phút) + wealth/me 4 lời gọi × 7 lần (90 s).
+    // 10 phút: funds 2 lần (5 phút) + markets 2 lần (5 phút, #614) + trading-status 4 quỹ × 4 lần (3 phút) + wealth/me
+    // 4 lời gọi × 7 lần (90 s).
     expect(s.gateway.counts.get("funds")).toBe(2);
+    expect(s.gateway.counts.get("markets")).toBe(2);
     expect(s.gateway.counts.get("trading-status")).toBe(VAULTS.length * 4);
     expect(s.gateway.counts.get("pnl")).toBe(7);
     expect(total).toBe(s.gateway.total() * 20);
@@ -193,14 +196,16 @@ describe("Wealth weight budget (#608)", () => {
     );
     expect(busy).toBe(0);
     expect(perMinute.every((u) => u.deniedCap === 0 && u.deniedIp === 0)).toBe(true);
-    // Phần cố định (quỹ, trading-status) không nhân theo số người xem.
+    // Phần cố định (quỹ, bảng giá, trading-status) không nhân theo số người xem.
     expect(s.gateway.counts.get("funds")).toBe(2);
+    expect(s.gateway.counts.get("markets")).toBe(2);
     expect(s.gateway.counts.get("trading-status")).toBe(VAULTS.length * 4);
     expect(Math.max(...perMinute.map((u) => u.weight))).toBeLessThan(DEFAULT_CAP);
   });
 
   it("keeps the Wealth cache TTLs and a default cap above the old 400", () => {
     expect(WEALTH_FUNDS_CACHE_MS).toBe(5 * 60_000);
+    expect(WEALTH_MARKETS_CACHE_MS).toBe(5 * 60_000);
     expect(WEALTH_TRADING_STATUS_CACHE_MS).toBeGreaterThanOrEqual(2 * 60_000);
     expect(WEALTH_TRADING_STATUS_CACHE_MS).toBeLessThanOrEqual(5 * 60_000);
     expect(DEFAULT_CAP).toBeGreaterThan(400);
@@ -257,6 +262,39 @@ function controlledReader() {
             : null,
         })),
       ),
+    getMarkets: () =>
+      answer("markets", {
+        quotes: [
+          {
+            fundId: "V1",
+            symbol: null,
+            fundType: null,
+            currency: "USD",
+            price: "10",
+            prevClose: null,
+            changePct: null,
+            roi24h: null,
+            roi1M: "1.5",
+            roi1Y: "12",
+            roi3Y: null,
+            roiYtd: null,
+            roiInception: null,
+            dividendYield: "2.95",
+            apy24h: null,
+            apy7d: "999",
+            apy1M: null,
+            apy1Y: null,
+            marketStatus: "CLOSED",
+            asOf: "2026-11-28T00:00:00Z",
+            priceSource: "coin_price_1m",
+            priceStatus: "ready",
+            yieldBasis: null,
+            yieldSource: null,
+            yieldAsOf: null,
+            yieldStatus: null,
+          },
+        ],
+      }),
     getTradingStatus: (fundId) =>
       answer(`trading-status:${fundId}`, {
         fundId,
@@ -431,5 +469,62 @@ describe("Wealth caches (#608)", () => {
       code: ErrorCode.rateLimited,
       details: { reason: WEALTH_BUSY_REASON },
     });
+  });
+});
+
+describe("Wealth market board cache (#614)", () => {
+  it("one read per 5 min, shared by /markets/us and /wealth/me", async () => {
+    const { c, service, count } = controlledSetup();
+    const m = await service.markets();
+    if (m.funds.status !== "ok") throw new Error("expected funds");
+    expect(m.funds.items.find((f) => f.fundId === "V1")?.quote).toMatchObject({
+      roi1M: "1.5",
+      dividendYield: "2.95",
+      yield: null,
+    });
+    const me = await service.wealthMe("user-a");
+    expect(me.status).toBe("ok");
+    expect(count("markets")).toBe(1);
+    c.advance(WEALTH_MARKETS_CACHE_MS - 1000);
+    await service.markets();
+    await service.wealthMe("user-a");
+    expect(count("markets")).toBe(1);
+    // Qua 5 phút (và qua chu kỳ 30 s của sổ lệnh): đọc lại.
+    c.advance(31_000);
+    await service.markets();
+    expect(count("markets")).toBe(2);
+  });
+
+  it("concurrent reads call /markets once (single-flight)", async () => {
+    const { r, service, count } = controlledSetup();
+    r.gate();
+    const pending = Promise.all([
+      service.markets(),
+      service.wealthMe("user-a"),
+      service.wealthMe("user-a"),
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    r.release();
+    await pending;
+    expect(count("markets")).toBe(1);
+  });
+
+  it("out of budget: keeps the last board with its real read time and marks it stale", async () => {
+    const { c, r, service } = controlledSetup();
+    const first = await service.markets();
+    r.budget.add("markets");
+    // Danh sách quỹ / trading-status vẫn đọc được; chỉ bảng giá hết ngân sách.
+    c.advance(WEALTH_MARKETS_CACHE_MS + 1000);
+    const stale = await service.markets();
+    if (stale.funds.status !== "ok") throw new Error("expected funds");
+    expect(stale.funds.items.find((f) => f.fundId === "V1")?.quote?.roi1M).toBe("1.5");
+    expect(stale.wealthStale).toBe(true);
+    expect(stale.wealthReadAt).toBe(first.readAt);
+
+    // Quá 30 phút: bỏ bản cũ, `quote` null ("Not provided").
+    c.advance(WEALTH_STALE_MAX_MS);
+    const gone = await service.markets();
+    if (gone.funds.status !== "ok") throw new Error("expected funds");
+    expect(gone.funds.items.every((f) => f.quote === null)).toBe(true);
   });
 });

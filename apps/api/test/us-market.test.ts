@@ -4,6 +4,7 @@ import {
   stocksResponseSchema,
   usMarketsResponseSchema,
   WEALTH_BUSY_REASON,
+  wealthMarketQuoteSchema,
   wealthMeResponseSchema,
 } from "@drift/shared";
 import type { WealthReadResult } from "@drift/sodex";
@@ -173,6 +174,41 @@ const wealth: WealthReader = {
         spot: { symbol: "vVOO_vUSDC", symbolId: 39, displayName: "VOO/USDC", quote: null },
       },
     ]);
+  },
+  // #614: dạng chép từ `GET /wealth/markets` thật (2026-11-29); CXMT có `apy7d` mà không có `yieldStatus`.
+  getMarkets: () => {
+    calls.push("markets");
+    if (failing.has("markets")) return np();
+    return ok({
+      quotes: [
+        wealthMarketQuoteSchema.parse({
+          fundId: "CXMT",
+          price: "5.54",
+          prevClose: "4.91",
+          changePct: "12.8094531",
+          roi1M: "-13.97851594",
+          roiInception: "-24.73997915",
+          apy7d: "1102.15172873",
+          dayVolume: "527261104",
+          marketStatus: "CLOSED",
+          asOf: "2026-11-29T05:31:58Z",
+          priceSource: "coin_price_1m",
+          priceStatus: "ready",
+        }),
+        wealthMarketQuoteSchema.parse({
+          fundId: "vVOO",
+          price: "662.1",
+          roi1M: "-2.1",
+          roi1Y: "14.2",
+          dividendYield: "1.2",
+          apy7d: "900.5",
+          marketStatus: "CLOSED",
+          asOf: "2026-11-29T05:31:58Z",
+          priceSource: "coin_price_1m",
+          priceStatus: "ready",
+        }),
+      ],
+    });
   },
   getTradingStatus: (fundId) => {
     calls.push(`trading-status:${fundId}`);
@@ -387,6 +423,39 @@ describe("GET /api/v1/markets/us", () => {
     expect(calls.filter((c) => c === "orderbook:ANT-USD")).toHaveLength(2);
   });
 
+  it("#614: fund rows carry returns, dividend and market status; no APY without yieldStatus; no volume", async () => {
+    const user = new TestClient(env.app);
+    await signIn(env, user, "us-quotes@example.com");
+    const raw: unknown = (await user.request("GET", "/api/v1/markets/us")).json();
+    const body = usMarketsResponseSchema.parse(raw);
+    if (body.funds.status !== "ok" || body.fundTokens.status !== "ok") throw new Error("missing");
+    expect(body.funds.items[0]?.quote).toMatchObject({
+      roi1M: "-13.97851594",
+      roi1Y: null,
+      dividendYield: null,
+      marketStatus: "CLOSED",
+      priceSource: "coin_price_1m",
+      asOf: "2026-11-29T05:31:58Z",
+      yield: null,
+    });
+    expect(body.fundTokens.items[0]?.quote).toMatchObject({ roi1Y: "14.2", dividendYield: "1.2" });
+    expect(body.anthropic.every((r) => r.quote === null)).toBe(true);
+    const text = JSON.stringify(raw);
+    expect(text).not.toContain("1102.15172873");
+    expect(text).not.toContain("dayVolume");
+    expect(text).not.toContain("527261104");
+    expect(calls.filter((c) => c === "markets")).toHaveLength(1);
+
+    // Bảng giá lỗi: dòng quỹ vẫn có, `quote` null (web hiện "Not provided").
+    env.clock.now = new Date(env.clock.now.getTime() + 5 * 60_000);
+    failing.add("markets");
+    const b2 = usMarketsResponseSchema.parse(
+      (await user.request("GET", "/api/v1/markets/us")).json(),
+    );
+    if (b2.funds.status !== "ok") throw new Error("missing");
+    expect(b2.funds.items[0]?.quote).toBeNull();
+  });
+
   it("partial failures → null / not_provided, never zero", async () => {
     failing.add("orderbook:vANT_vUSDC");
     failing.add("funds");
@@ -427,6 +496,8 @@ describe("GET /api/v1/wealth/me", () => {
       fundType: "escrow_vault",
       avgCost: "5",
       pendingRedeemShares: "10",
+      // #614: bảng giá dùng chung gắn vào quỹ đang giữ.
+      quote: expect.objectContaining({ roi1M: "-13.97851594", yield: null }) as unknown,
     });
     // Không yêu cầu `include` → không đọc mua định kỳ / PnL history (#592).
     expect(ra.recurringBuys).toBeUndefined();

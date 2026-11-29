@@ -79,6 +79,7 @@ describe("WealthReadClient allowlist", () => {
       "funds",
       "funds/{f}",
       "funds/{f}/trading-status",
+      "markets",
       "users/{a}/positions",
       "users/{a}/pnl",
       "users/{a}/in-flight",
@@ -117,6 +118,7 @@ describe("WealthReadClient allowlist", () => {
     await c.getFunds();
     await c.getPnl(WALLET.toUpperCase().replace("0X", "0x"));
     await c.getTradingStatus("CXMT");
+    await c.getMarkets();
     await c.getRecurringBuyExecutions(WALLET, "0");
     await c.getPnlHistory(WALLET, { interval: "1d", range: "1M" });
     for (const call of f.calls) {
@@ -131,6 +133,7 @@ describe("WealthReadClient allowlist", () => {
       "/api/v1/wealth/funds",
       `/api/v1/wealth/users/${WALLET}/pnl`,
       "/api/v1/wealth/funds/CXMT/trading-status",
+      "/api/v1/wealth/markets",
       `/api/v1/wealth/users/${WALLET}/recurring-buys/0/executions`,
       `/api/v1/wealth/users/${WALLET}/pnl-history?interval=1d&range=1M`,
     ]);
@@ -171,6 +174,36 @@ describe("WealthReadClient failures → not_provided", () => {
   it("parses ok data", async () => {
     const r = await client(fakeFetch(() => okJson(FUNDS)).fn).getFunds();
     expect(r).toMatchObject({ kind: "ok", data: [{ fundId: "CXMT", aum: null }] });
+  });
+
+  it("#614: market board parses; dayVolume is dropped; one GET counts weight 20", async () => {
+    const store = new MemoryRateLimitStore();
+    const f = fakeFetch(() =>
+      okJson({
+        quotes: [
+          {
+            fundId: "Morpho-Earn",
+            price: "1.0105",
+            apy7d: "4.24",
+            yieldStatus: "ready",
+            yieldSource: "morpho_graphql",
+          },
+          { fundId: "CXMT", price: "5.54", apy7d: "1102.15", roi1M: "", dayVolume: "527261104" },
+        ],
+      }),
+    );
+    const c = client(f.fn, { rateLimit: store, maxWeightPerMinute: 600 });
+    const r = await c.getMarkets();
+    if (r.kind !== "ok") throw new Error("expected ok");
+    expect(r.data.quotes[0]).toMatchObject({ apy7d: "4.24", yieldStatus: "ready" });
+    expect(r.data.quotes[1]).toMatchObject({ roi1M: null, yieldStatus: null });
+    expect(r.data.quotes[1]).not.toHaveProperty("dayVolume");
+    expect(c.drainUsage()).toEqual({
+      weight: WEALTH_READ_WEIGHT,
+      calls: 1,
+      deniedCap: 0,
+      deniedIp: 0,
+    });
   });
 
   it("business error envelope (recurring-buys internal error)", async () => {

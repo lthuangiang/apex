@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 
 import { NotConnected } from "@/components/not-connected";
 import { Card } from "@/components/workspace";
+import { useQuoteColumns } from "@/features/us-market/components/quote-columns";
 // Cùng URL "Open SoDEX Wealth ↗" và cùng query key với dải "Your SoDEX Wealth" của `/markets/us` (#591): một lần đọc.
 import { SODEX_WEALTH_URL } from "@/features/us-market/links";
 import { isWealthBusy, useWealthMe } from "@/features/us-market/queries";
@@ -173,6 +174,8 @@ function fundTypeLabel(t: ReturnType<typeof useTranslations>, h: WealthHolding):
 function Holdings({ w }: { w: WealthOk }) {
   const t = useTranslations("myWealth");
   const te = useTranslations("common.errors");
+  // #614: lợi nhuận / cổ tức / APY / phiên thị trường từ `wealth/markets` (bảng giá dùng chung, cache 5 phút ở api).
+  const quoteColumns = useQuoteColumns(w.holdings, (h) => h.quote);
   return (
     // Vùng có tên là bảng bên trong (DataTable `label`), khung ngoài chỉ là thẻ để không trùng landmark.
     <div className="flex min-w-0 flex-col gap-3 rounded-card border border-border bg-surface p-5">
@@ -245,8 +248,12 @@ function Holdings({ w }: { w: WealthOk }) {
             numeric: true,
             cell: (h) => <Money value={h.pnl24h} signed />,
           },
+          ...quoteColumns,
         ]}
       />
+      {w.holdings.length === 0 ? null : (
+        <p className="m-0 text-xs text-muted">{t("holdings.quoteNote")}</p>
+      )}
     </div>
   );
 }

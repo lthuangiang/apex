@@ -10,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import messages from "../../../../messages/en.json";
 import { ApiError } from "../../../lib/api";
+import { formatDateTime } from "../../../lib/format";
+import { quote, yieldQuote } from "../../us-market/__tests__/fixtures";
 import { PortfolioPage } from "../components/portfolio-page";
 
 // Portfolio › My Wealth (#592, DEC-402): chỉ đọc; trường null → "Not provided", không bao giờ "0"; ví trống → empty
@@ -132,6 +134,7 @@ const full = (): Ok => ({
       pendingRedeemShares: "0",
       pendingDepositShares: "0",
       priced: true,
+      quote: yieldQuote(),
     },
     {
       fundId: "FUND-B",
@@ -147,6 +150,7 @@ const full = (): Ok => ({
       pendingRedeemShares: "10",
       pendingDepositShares: "0",
       priced: true,
+      quote: quote(),
     },
   ],
   inFlight: {
@@ -351,12 +355,49 @@ describe("Portfolio › My Wealth (#592)", () => {
       expect(tile.textContent).not.toMatch(/\$0|(^|\D)0(\.0+)?(\D|$)/);
     }
     const funds = table("Funds you hold");
-    // Tên thiếu → mã quỹ SoDEX trả; 6 ô số → "Not provided".
+    // Tên thiếu → mã quỹ SoDEX trả; 6 ô số + 5 ô số liệu thị trường (#614, không có `quote`) → "Not provided".
     expect(within(funds).getByText("FUND-C")).toBeInTheDocument();
-    expect(within(funds).getAllByText("Not provided")).toHaveLength(6);
+    expect(within(funds).getAllByText("Not provided")).toHaveLength(11);
+    expect(within(funds).queryByText(/(^|\D)0\.00%/)).toBeNull();
     expect(within(funds).queryByText(/\$0/)).toBeNull();
     const activity = screen.getByRole("region", { name: "Activity" });
     expect(within(activity).getByText("Not provided")).toBeInTheDocument();
+  });
+
+  it("#614: holdings show returns, dividend, APY only for the yield fund, session, source and time", async () => {
+    state.wealth = { kind: "ok", body: full() };
+    show();
+    await screen.findByRole("heading", { name: "Funds you hold" });
+    const funds = table("Funds you hold");
+    for (const h of ["1M return", "1Y return", "Dividend yield", "APY, 7 days", "Market session"])
+      expect(within(funds).getByRole("columnheader", { name: h })).toBeInTheDocument();
+    expect(within(funds).queryByRole("columnheader", { name: /volume|liquidity/i })).toBeNull();
+    const row = (name: string) => {
+      const tr = within(funds).getByText(name).closest("tr");
+      if (tr === null) throw new Error(name);
+      return within(tr);
+    };
+    const vault = row("Sample Vault Fund");
+    expect(vault.getByText("4.24%")).toBeInTheDocument();
+    expect(
+      vault.getByText(`Yield: morpho_graphql, ${formatDateTime("2026-11-28T11:28:03Z")}`),
+    ).toBeInTheDocument();
+    const other = row("Sample Redeeming Fund");
+    expect(other.getByText("−13.98%")).toBeInTheDocument();
+    expect(other.getByText("+24.12%")).toBeInTheDocument();
+    expect(other.getByText("0.21%")).toBeInTheDocument();
+    expect(other.getByText("Closed")).toBeInTheDocument();
+    expect(
+      other.getByText(`Price: coin_price_1m, ${formatDateTime("2026-11-28T11:31:58Z")}`),
+    ).toBeInTheDocument();
+    // Quỹ không có lợi suất `ready`: ô APY "Not provided".
+    expect(other.getAllByText("Not provided")).toHaveLength(1);
+    expect(
+      screen.getByText(
+        "Returns, dividend yield and APY as SoDEX reports them. Past results are not a forecast.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/no yield or return figures/)).toBeNull();
   });
 
   it("not connected: invites to connect SoDEX", async () => {

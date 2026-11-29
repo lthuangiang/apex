@@ -196,6 +196,7 @@ describe("fund tokens come from /wealth/funds (#613)", () => {
       funds().then((r) =>
         r.kind === "ok" ? { kind: "ok", data: wealthFundsSchema.parse(r.data) } : r,
       ),
+    getMarkets: np,
     getTradingStatus: np,
     getPositions: np,
     getPnl: np,
