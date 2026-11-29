@@ -102,12 +102,20 @@ export const DEPTH_THIN_DECISION = "Waiting: order book too thin";
 
 const sideWord = (side: "buy" | "sell") => (side === "buy" ? "ask" : "bid");
 
+/**
+ * Nhãn lệnh mua theo kế hoạch của Rebalancing (#615): phần bị cắt ở lại cash cho lần mua sau. Khai báo ở đây để câu
+ * "Order reduced" của engine biết mà không kéo logic chiến lược; `rebalancing` dùng lại hằng này.
+ */
+export const REBAL_BUY_TAG = "rebal:buy:";
+
 export function depthReducedWhy(
   market: string,
   side: "buy" | "sell",
   r: Extract<EntryCapResult, { kind: "reduce" }>,
+  tag?: string,
 ): string {
-  return `${market}: ${side} size cut from ${r.from} to ${r.quantity}. An order that fills at once can take at most 25% of the top 10 ${sideWord(side)} levels (${r.capNotional} of ${r.sideNotional} USD).`;
+  const rest = tag?.startsWith(REBAL_BUY_TAG) === true ? " Rest moves to the next buy." : "";
+  return `${market}: ${side} size cut from ${r.from} to ${r.quantity}. An order that fills at once can take at most 25% of the top 10 ${sideWord(side)} levels (${r.capNotional} of ${r.sideNotional} USD).${rest}`;
 }
 
 export function depthWaitWhy(

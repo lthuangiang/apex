@@ -178,7 +178,7 @@ export function planDepth(input: {
     actions.push({
       type: "log",
       decision: DEPTH_REDUCED_DECISION,
-      why: depthReducedWhy(a.order.market, a.order.side, r),
+      why: depthReducedWhy(a.order.market, a.order.side, r, a.order.tag),
     });
   }
   return { kind: "apply", actions, stripped: waits, clear: [...clear] };
