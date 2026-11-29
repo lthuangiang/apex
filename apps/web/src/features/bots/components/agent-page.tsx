@@ -27,6 +27,7 @@ import { PaperChip } from "@/features/desk/components/paper-chip";
 import { NewsConfigBody, NewsStopBlock } from "@/features/signal-analysis/mainnet/agent-news";
 import { useNewsTrades } from "@/features/signal-analysis/mainnet/api";
 import { signalResearchBotHref } from "@/features/signal-analysis/research/mode-memory";
+import { isStockIndexConfig } from "@/features/stock-index/is-stock-index";
 import { api, ApiError } from "@/lib/api";
 import { useFinancialMutation } from "@/lib/financial-action";
 import { formatDateTime, formatDuration } from "@/lib/format";
@@ -858,7 +859,12 @@ export function AgentPage({ botId }: { botId?: string }) {
               consequences={
                 dialog === "stop"
                   ? [
-                      hasPerps ? t("stopDialog.perpsChoice") : t("stopDialog.stay"),
+                      hasPerps
+                        ? t("stopDialog.perpsChoice")
+                        : // Stock Index (#613): Stop giữ cổ phiếu, không bán (S6 giữ tài sản khi dừng).
+                          isStockIndexConfig(bot.strategy, active?.config)
+                          ? t("stopDialog.stockIndex")
+                          : t("stopDialog.stay"),
                       t("stopDialog.noNew"),
                       t("env"),
                     ]
