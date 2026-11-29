@@ -2916,7 +2916,8 @@
     "signalAnalysis.research.live.batch",
     "usMarket.funds.sourceNote",
     "usMarket.quote",
-    "myWealth.holdings.quoteNote"
+    "myWealth.holdings.quoteNote",
+    "botEdit.rebalancingUnavailable"
   ],
   "beta": {
     "label": "Beta",
@@ -3884,6 +3885,7 @@
     }
   },
   "botEdit": {
+    "rebalancingUnavailable": "Editing this bot isn't available yet. Stop it and create a new one to change its settings.",
     "title": "Edit {name}",
     "sub": "{state} · config v{version} · changes are saved as v{next}",
     "changeable": "Settings you can change",

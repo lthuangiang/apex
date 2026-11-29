@@ -52,6 +52,7 @@ import {
   NoneRunning,
 } from "./bot-selector";
 import { BOTS_KEY, useStateLabel, waitingTooLong } from "./bots-page";
+import { ConfigEdit } from "./config-edit";
 import { ConfigList, useConfigRows } from "./config-view";
 import { DecisionsList } from "./decisions-list";
 import { LiveQuotes } from "./live-quotes";
@@ -661,17 +662,7 @@ export function AgentPage({ botId }: { botId?: string }) {
                 {bot.strategy === Strategy.newsSignal ||
                 bot.state === BotState.stopped ||
                 archived ? null : (
-                  <>
-                    <Link
-                      href={`/bots/${bot.id}/edit`}
-                      className="flex min-h-tap items-center justify-center rounded-control bg-accent-tint text-sm font-bold text-accent-ink no-underline"
-                    >
-                      {t("editBot")}
-                    </Link>
-                    <p className="m-0 text-xs text-muted">
-                      {t("editHint", { next: active.version + 1, version: active.version })}
-                    </p>
-                  </>
+                  <ConfigEdit bot={bot} version={active.version} />
                 )}
               </section>
             )}

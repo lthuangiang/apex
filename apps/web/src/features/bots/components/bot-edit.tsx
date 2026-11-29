@@ -1,6 +1,12 @@
 "use client";
 
-import { botDetailSchema, BotState, Strategy, UserRole } from "@drift/shared";
+import {
+  botDetailSchema,
+  BotState,
+  rebalancingEditBlocked,
+  Strategy,
+  UserRole,
+} from "@drift/shared";
 import { Button, ConfirmDialog } from "@drift/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -129,6 +135,25 @@ export function BotEdit({
     },
   });
 
+  // DEC-408: bot Rebalancing (gồm Stock Index) đã chạy chưa sửa được (S6 chưa giữ token đang giữ khi đổi version). Link
+  // cũ, bản nháp từ Claude hay gõ thẳng URL đều thấy câu này thay cho form; API cũng từ chối.
+  if (bot !== undefined && !archived && rebalancingEditBlocked(bot)) {
+    return (
+      <WorkspaceShell current="bots" isTeam={me.data?.role === UserRole.team}>
+        <div className="flex flex-col gap-5">
+          <Link href={`/agent/${botId}`} className="text-sm font-bold">
+            {tf("back")}
+          </Link>
+          <PageHead title={t("title", { name: bot.name })} subtitle={ts(bot.state)} />
+          <section className="flex flex-col gap-3 rounded-card bg-surface p-5">
+            <p role="status" className="m-0 text-sm text-ink-2">
+              {t("rebalancingUnavailable")}
+            </p>
+          </section>
+        </div>
+      </WorkspaceShell>
+    );
+  }
   if (draftId !== undefined && (claude.isError || (claude.data !== undefined && from === null)))
     return <ClaudeDraftGone />;
   if (

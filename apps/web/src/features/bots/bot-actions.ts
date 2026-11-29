@@ -1,4 +1,10 @@
-import { BotState, ReasonCode, Strategy, type BotSummary } from "@drift/shared";
+import {
+  BotState,
+  ReasonCode,
+  rebalancingEditBlocked,
+  Strategy,
+  type BotSummary,
+} from "@drift/shared";
 
 import { signalResearchBotHref } from "@/features/signal-analysis/research/mode-memory";
 
@@ -26,13 +32,17 @@ export function botActions(
     : { href: `/bots/${b.id}/edit`, label: t("edit") };
   if (b.state === BotState.draft)
     return { primary: news ? edit : { ...edit, label: t("continue") }, more: [] };
+  // DEC-408: bot Rebalancing (gồm Stock Index) đã chạy không sửa được: bỏ Edit khỏi menu (Trading Agent nói lý do).
+  const blocked =
+    b.strategy !== undefined && rebalancingEditBlocked({ strategy: b.strategy, state: b.state });
+  const edits = blocked ? [] : [edit];
   if (b.state === BotState.paused) {
     if (b.reasonCode === ReasonCode.apiKeyUnusable && keyStatus !== "active") {
-      return { primary: { href: "/settings", label: t("renewKey") }, more: [open, edit] };
+      return { primary: { href: "/settings", label: t("renewKey") }, more: [open, ...edits] };
     }
-    return { primary: { ...open, label: t("resume") }, more: [edit] };
+    return { primary: { ...open, label: t("resume") }, more: edits };
   }
-  if (b.state === BotState.running) return { primary: open, more: [edit] };
+  if (b.state === BotState.running) return { primary: open, more: edits };
   if (b.state === BotState.stopped || b.state === BotState.archived) {
     return { primary: { ...open, label: t("view") }, more: [] };
   }
