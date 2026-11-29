@@ -5,6 +5,7 @@ PM đổi tên file theo tag khi người dùng gõ "release" (xem `docs/RELEASE
 ## Cho người dùng (English, dùng được cho GitHub Release)
 
 - Rebalancing and Stock Index bots: a sell order never asks for more tokens than the bot holds. This also applies to bots that are already running.
+- New on SoDEX: US Market lists new spot stocks, perps and Wealth funds from the last 30 days, with when DeskLabs first saw them trading and their order book. DeskLabs can tell you once per new asset in the bell and on Telegram; turn it off in Settings › Notifications.
 
 Not financial advice. Past results are not a forecast.
 
@@ -12,6 +13,8 @@ Not financial advice. Past results are not a forecast.
 
 - **Stock Index bản đầy đủ, phần chiến lược (#615 PR1, PR #626, chưa merge; Refs #612, DEC-410):** Rebalancing S6 thêm field tuỳ chọn `buyPlan` (mua theo lịch, dồn vào mã thiếu tỷ trọng), `rebalanceWhen` `new_money` / `never`, `dipWait` (1,5% / 72 giờ), giá vốn từng mã; S6 có `applyVersion` nên Edit không mua lại khoản đầu tư (chặn Edit / Start again của DEC-408 vẫn giữ; PM gỡ sau khi duyệt, Start again cần định nghĩa "chạy tiếp" trước). Config cũ chạy y hệt (test snapshot). **Đổi hành vi bot đang chạy:** lệnh bán của mọi bot Rebalancing đang chạy giờ không vượt số token đang giữ (trước đây có thể vượt khi bán gần hết một mã). Hết kế hoạch mua: `never` / `new_money` dừng `BUDGET_DONE` ("Buy plan finished"), threshold / schedule chạy tiếp. Câu "Order reduced" của lệnh mua theo kế hoạch thêm "Rest moves to the next buy.". Web chưa có form cho các field này (PR sau).
 
-**Migration (chạy khi deploy):** không có.
+- **Radar tài sản mới (#618, PR #627, chưa merge; Refs #612, DEC-411):** scheduler (mỗi `NEW_LISTINGS_INTERVAL_MIN` phút, mặc định 15) so symbol spot / perps công khai và `GET /wealth/funds` với bảng `new_listings`; lượt đầu mỗi loại chỉ đặt mốc; "Listed" = lần đầu thấy `TRADING` (HALT chỉ ghi lúc thấy). Tài sản mới → một `jobs.notify` `new_listing` / user (nhóm mới `newListings`: in-app bật, Telegram bật, email tắt; tắt được ở Settings), kèm sổ 10 mức nếu đọc được; quá 10 tài sản / lượt thì chỉ ghi bảng. `GET /api/v1/markets/new` + bảng "New on SoDEX" trong US Market (nút "Add to an index" / "Invest" / "Start a bot", empty state). Telegram có hai nút (nút hành động + "Open US Market"). Câu mới ở `_pendingReview` (web, jobs).
 
-**Biến môi trường mới:** không có.
+**Migration (chạy khi deploy):** `0068_new_listings` (#618, chỉ thêm bảng).
+
+**Biến môi trường mới:** `NEW_LISTINGS_ENABLED` (api + scheduler, mặc định `false`: chỉ team nhận tin), `NEW_LISTINGS_INTERVAL_MIN` (scheduler, mặc định `15`); xem `docs/DEPLOY.md` mục 2.27.

@@ -4,7 +4,10 @@
 
 export const TELEGRAM_API_ORIGIN = "https://api.telegram.org";
 
-/** Nút URL duy nhất của mỗi tin (mục 5): chỉ mở app, không có nút hành động. */
+/**
+ * Nút URL của tin (mục 5): chỉ mở link, không có nút callback. Mỗi tin một nút; riêng tin tài sản mới (#618, DEC-411) có
+ * thêm một hàng thứ hai ("Open US Market") như bản phác đã duyệt.
+ */
 export interface UrlButton {
   text: string;
   url: string;
@@ -15,7 +18,7 @@ export interface SendMessage {
   text: string;
   parse_mode: "HTML";
   link_preview_options: { is_disabled: true };
-  reply_markup?: { inline_keyboard: [[UrlButton]] };
+  reply_markup?: { inline_keyboard: [[UrlButton]] | [[UrlButton], [UrlButton]] };
 }
 
 export type BotApiResult =

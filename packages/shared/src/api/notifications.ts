@@ -54,6 +54,9 @@ export const NOTIFICATION_TYPES = [
   // Dữ liệu: `api/wealth-watch.ts`.
   "wealth_request_settled",
   "wealth_recurring_issue",
+  // Radar tài sản mới (#618, DEC-411): scheduler phát mỗi tài sản một lần (market spot / perps bắt đầu giao dịch, quỹ
+  // Wealth mới). Dữ liệu: `api/new-listings.ts`.
+  "new_listing",
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
@@ -86,6 +89,7 @@ export const NOTIFICATION_GROUPS = {
     "rewards_week_points",
   ],
   wealth: ["wealth_request_settled", "wealth_recurring_issue"],
+  newListings: ["new_listing"],
 } as const satisfies Record<string, readonly NotificationType[]>;
 export type NotificationGroup = keyof typeof NOTIFICATION_GROUPS;
 /**
@@ -126,6 +130,9 @@ export const NOTIFICATION_DEFAULTS: Record<
   rewards: { in_app: true, email: false, telegram: true },
   // DEC-402 mục 7 / DEC-404: in-app bật; Telegram bật (chỉ gửi khi đã kết nối); email tắt.
   wealth: { in_app: true, email: false, telegram: true },
+  // #618 / DEC-411 (đề xuất, PM chốt ở PR): như `rewards` / `wealth`: in-app bật; Telegram bật (chỉ gửi khi đã kết nối);
+  // email tắt.
+  newListings: { in_app: true, email: false, telegram: true },
 };
 
 export function groupOf(type: NotificationType): NotificationGroup {

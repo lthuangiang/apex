@@ -19,6 +19,7 @@ import { MY_WEALTH_HREF, SODEX_WEALTH_URL } from "../links";
 import { useUsMarkets, useWealthMe } from "../queries";
 import { anthropicStrategyChips, marketLabel, secondsSince, shortMarketLabel, usd } from "../shape";
 
+import { NewListingsCard } from "./new-listings-card";
 import { BookStatusPill, DepthPair, useAgo, useNow } from "./parts";
 import { useQuoteColumns } from "./quote-columns";
 
@@ -91,6 +92,8 @@ function UsMarketContent() {
           <TokensCard data={markets.data} now={now} />
         </>
       )}
+      {/* #618: radar tài sản mới; đọc riêng (`/markets/new`), không phụ thuộc lần đọc `/markets/us`. */}
+      <NewListingsCard now={now} />
       <p className="m-0 text-xs text-ink-2">{t("page.disclaimer")}</p>
     </div>
   );

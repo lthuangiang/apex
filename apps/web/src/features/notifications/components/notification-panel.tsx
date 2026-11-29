@@ -85,6 +85,8 @@ const ICONS: Record<NotificationItem["type"], { icon: LucideIcon; tone: string }
   // SoDEX Wealth (#594): tin thông tin, không phải sự cố.
   wealth_request_settled: { icon: Landmark, tone: "bg-accent-tint text-accent" },
   wealth_recurring_issue: { icon: Landmark, tone: "bg-warn-bg text-warn" },
+  // Radar tài sản mới (#618): tin thông tin.
+  new_listing: { icon: Sparkles, tone: "bg-accent-tint text-accent" },
 };
 /** Bot dừng đúng kế hoạch hoặc bot tiền ảo: không tô đỏ (DEC-180). */
 const QUIET_TONE = "bg-bg text-ink-2";

@@ -105,6 +105,8 @@ const app = await buildApp({
   // #589 / DEC-402: US Market + SoDEX Wealth (mặc định bật). Wealth đọc qua client chỉ đọc, chung bucket IP.
   // #594 / DEC-404: cảnh báo SoDEX Wealth (mặc định tắt; team vẫn dùng được).
   wealthWatchEnabled: () => config.WEALTH_WATCH_ENABLED,
+  // #618 / DEC-411: radar tài sản mới (mặc định tắt: nhóm thông báo chỉ với team).
+  newListingsEnabled: () => config.NEW_LISTINGS_ENABLED,
   usMarket: {
     enabled: () => config.US_MARKET_ENABLED,
     wealth: wealthReader,

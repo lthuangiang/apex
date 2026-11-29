@@ -180,6 +180,9 @@ export function emailText(
         subject: "DeskLabs: SoDEX Wealth recurring buy",
         text: "Open Portfolio › My Wealth in DeskLabs.",
       };
+    // Radar tài sản mới (#618): email tắt mặc định; người dùng bật thì chỉ câu ngắn, chi tiết trong app.
+    case "new_listing":
+      return { subject: "DeskLabs: new on SoDEX", text: "Open US Market in DeskLabs." };
   }
 }
 

@@ -2291,6 +2291,10 @@
           "wealth": {
             "name": "SoDEX Wealth",
             "body": "Requests that settle or fail, and recurring buys that are skipped or fail."
+          },
+          "newListings": {
+            "name": "New on SoDEX",
+            "body": "New spot stocks, perps and Wealth funds when they start trading on SoDEX."
           }
         }
       },
@@ -2913,7 +2917,20 @@
     "signalAnalysis.research.trace.costUnknown",
     "signalAnalysis.research.context.funnelCountsShort",
     "signalAnalysis.research.trace.countsShort",
-    "signalAnalysis.research.live.batch"
+    "signalAnalysis.research.live.batch",
+    "notifications.panel.newListing.titleNoName",
+    "notifications.panel.newListing.what.spot",
+    "notifications.panel.newListing.perpsMax",
+    "notifications.panel.newListing.depth",
+    "settings.notifications.what.rows.newListings.body",
+    "usMarket.newListings.cols.actions",
+    "usMarket.newListings.what.spot",
+    "usMarket.newListings.perpsMax",
+    "usMarket.newListings.addToIndexOn",
+    "usMarket.newListings.investOn",
+    "usMarket.newListings.startBotOn",
+    "usMarket.newListings.empty",
+    "usMarket.newListings.loadError"
   ],
   "beta": {
     "label": "Beta",
@@ -4483,7 +4500,8 @@
       "rewards_week_snapshot": "Your SoDEX week",
       "rewards_week_points": "Your weekly SoPoints",
       "wealth_request_settled": "SoDEX Wealth request update",
-      "wealth_recurring_issue": "Recurring buy needs a look"
+      "wealth_recurring_issue": "Recurring buy needs a look",
+      "new_listing": "New on SoDEX"
     },
     "paperTypes": {
       "bot_paused": "A fake-money test was paused",
@@ -4602,6 +4620,18 @@
         "shares": "{shares} shares",
         "scheduled": "Scheduled for {date}",
         "source": "SoDEX Wealth"
+      },
+      "newListing": {
+        "title": "New on SoDEX: {asset} ({name})",
+        "titleNoName": "New on SoDEX: {asset}",
+        "what": {
+          "spot_stock": "Spot stock",
+          "spot": "Spot",
+          "perps": "Perps",
+          "fund": "Wealth fund"
+        },
+        "perpsMax": "Perps · max {lev}x",
+        "depth": "Order book, 10 levels: ${bids} / ${asks}"
       }
     },
     "reasonText": {
@@ -10813,6 +10843,36 @@
       "priceFrom": "Price: {source}, {time}",
       "yieldFrom": "Yield: {source}, {time}",
       "stale": "stale"
+    },
+    "newListings": {
+      "title": "New on SoDEX",
+      "subtitle": "DeskLabs watches SoDEX for new spot stocks, perps and Wealth funds, and tells you when one starts trading.",
+      "cols": {
+        "asset": "Asset",
+        "what": "What",
+        "listed": "Listed",
+        "book": "Order book",
+        "actions": "Actions"
+      },
+      "what": {
+        "spot_stock": "Spot stock",
+        "spot": "Spot",
+        "perps": "Perps",
+        "fund": "Wealth fund"
+      },
+      "fundSub": "SoDEX Wealth fund",
+      "perpsMax": "max {lev}x",
+      "nameMax": "{name} · max {lev}x",
+      "today": "Today",
+      "addToIndex": "Add to an index",
+      "addToIndexOn": "Add {asset} to an index",
+      "invest": "Invest",
+      "investOn": "Invest in {fund} on SoDEX (opens in a new tab)",
+      "startBot": "Start a bot",
+      "startBotOn": "Start a bot on {market}",
+      "note": "\"Listed\" is when DeskLabs first saw the market trading on SoDEX.",
+      "empty": "No new assets on SoDEX in the last {days} days.",
+      "loadError": "Couldn’t read new SoDEX listings. Try again in a moment."
     }
   },
   "stockIndex": {
