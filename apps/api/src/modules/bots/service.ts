@@ -40,7 +40,10 @@ import {
   ReasonCode,
   REBALANCING_EDIT_REASON,
   REBALANCING_EDIT_UNAVAILABLE,
+  REBALANCING_START_AGAIN_REASON,
+  REBALANCING_START_AGAIN_UNAVAILABLE,
   rebalancingEditBlocked,
+  rebalancingStartAgainBlocked,
   startOfDay,
   Strategy,
   UserRole,
@@ -1594,8 +1597,10 @@ export async function startBot(
   sessionId?: string,
 ): Promise<BotSummary> {
   // Bot paper chỉ chạy từ AI Desk; luồng Start (2FA + kiểm tra tiền thật) chỉ dành cho bot thật (DEC-105).
-  if ((await ownBot(deps.db, userId, botId)).mode === "paper")
+  const first = await ownBot(deps.db, userId, botId);
+  if (first.mode === "paper")
     throw new AppError(ErrorCode.botStateConflict, "Fake-money tests start from AI Desk.");
+  assertStartAgainAllowed(first);
   // 2FA chỉ hỏi khi người dùng đã bật, và không hỏi lại trong 2 giờ trên cùng phiên (DEC-115).
   await verifyTwoFactor(
     deps,
@@ -1649,7 +1654,10 @@ export async function startBot(
         );
         await assertCopyMarketFree({ db: tx }, locked);
       }
-      if (locked.state === BotState.stopped) await newRunVersion(deps, tx, botId);
+      if (locked.state === BotState.stopped) {
+        assertStartAgainAllowed(locked);
+        await newRunVersion(deps, tx, botId);
+      }
     },
   );
   await audit(deps.db, { userId, action: AuditAction.botStarted, target: botId, ip });
@@ -1856,6 +1864,17 @@ export function assertEditAllowed(b: { strategy: string; state: string }): void 
   if (rebalancingEditBlocked(b))
     throw new AppError(ErrorCode.featureNotReady, REBALANCING_EDIT_UNAVAILABLE, {
       reason: REBALANCING_EDIT_REASON,
+    });
+}
+
+/**
+ * DEC-408 (tạm thời): Start again bot Rebalancing đã dừng bị chặn: `newRunVersion` dựng state mới và bot mua lại cả khoản
+ * đầu tư. Gọi trước 2FA (báo sớm) và lại dưới khoá dòng bot, ngay trước `newRunVersion`. Resume không đi qua đây.
+ */
+export function assertStartAgainAllowed(b: { strategy: string; state: string }): void {
+  if (rebalancingStartAgainBlocked(b))
+    throw new AppError(ErrorCode.featureNotReady, REBALANCING_START_AGAIN_UNAVAILABLE, {
+      reason: REBALANCING_START_AGAIN_REASON,
     });
 }
 

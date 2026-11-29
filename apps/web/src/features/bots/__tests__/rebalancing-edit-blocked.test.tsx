@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import type { BotSummary } from "@drift/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, renderHook, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { NextIntlClientProvider } from "next-intl";
 import type { ReactNode } from "react";
@@ -15,12 +16,15 @@ import messages from "../../../../messages/en.json";
 import { BotEdit } from "../components/bot-edit";
 import { useBotErrorText } from "../components/bot-errors";
 import { ConfigEdit } from "../components/config-edit";
+import { StartAgainButton } from "../components/start-again";
 
 // DEC-408: bot Rebalancing (gồm Stock Index) đã chạy chưa sửa được. Trading Agent khoá "Edit bot" kèm lý do; mở thẳng
 // `/bots/:id/edit` thấy câu thay cho form; lỗi 409 từ API hiện đúng câu đó. Chiến lược khác giữ Edit như cũ.
 
 const SENTENCE =
   "Editing this bot isn't available yet. Stop it and create a new one to change its settings.";
+const START_AGAIN =
+  "Start again isn't available for this bot yet. Your stocks are still in your SoDEX Spot account. To invest more, create a new index.";
 const BOT_ID = "11111111-1111-4111-8111-111111111111";
 const NOW = "2026-11-29T10:00:00.000Z";
 const state = vi.hoisted((): { bot: Record<string, unknown> } => ({ bot: {} }));
@@ -162,5 +166,40 @@ describe("Rebalancing edit blocked (DEC-408)", () => {
         new ApiError("FEATURE_NOT_READY", 409, { reason: "rebalancing_edit_unavailable" }),
       ),
     ).toBe(SENTENCE);
+  });
+
+  it("Start again: disabled for a stopped Rebalancing bot, with the reason as its description", async () => {
+    const onStart = vi.fn();
+    wrap(<StartAgainButton bot={summary("rebalancing", "stopped")} onStart={onStart} />);
+    const btn = screen.getByRole("button", { name: "Start again" });
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveAccessibleDescription(START_AGAIN);
+    const r = await axe.run(document.body, { rules: { "color-contrast": { enabled: false } } });
+    expect(r.violations.map((v) => v.id)).toEqual([]);
+  });
+
+  it("Start again: other strategies keep it", async () => {
+    const onStart = vi.fn();
+    wrap(<StartAgainButton bot={summary("spot_grid", "stopped")} onStart={onStart} />);
+    const btn = screen.getByRole("button", { name: "Start again" });
+    expect(btn).toBeEnabled();
+    expect(screen.queryByText(START_AGAIN)).toBeNull();
+    await userEvent.click(btn);
+    expect(onStart).toHaveBeenCalledOnce();
+  });
+
+  it("maps the Start again 409 to its sentence", () => {
+    const { result } = renderHook(() => useBotErrorText(), {
+      wrapper: ({ children }) => (
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+          {children}
+        </NextIntlClientProvider>
+      ),
+    });
+    expect(
+      result.current(
+        new ApiError("FEATURE_NOT_READY", 409, { reason: "rebalancing_start_again_unavailable" }),
+      ),
+    ).toBe(START_AGAIN);
   });
 });
