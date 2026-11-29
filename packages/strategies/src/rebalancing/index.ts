@@ -125,6 +125,11 @@ export interface RebalancingState {
   buyRound?: { k: number; spent: string; stocks: string[] } | null;
   /** Market có lần đọc sổ gần nhất trả về null (một phía rỗng hoặc đọc lỗi). */
   emptyBooks?: string[];
+  /**
+   * Rebalance đầy đủ của bot có kế hoạch mua chia hai bước (#615): bán trước, mua sau khi lệnh bán xong, bằng tiền thật đã
+   * về (không tính trước tiền bán chưa khớp). `scale` = tỷ lệ "Max trade per rebalance" của lần rebalance đó.
+   */
+  followBuys?: { round: number; scale: string } | null;
   // ── Giá vốn bình quân gia quyền từng mã (#615); thiếu ở bot cũ = "Not available" ──
   cost?: Record<string, string>;
   realized?: Record<string, string>;
@@ -413,6 +418,10 @@ function settle(s: RebalancingState, id: string): RebalancingState {
 
 // ── Kế hoạch mua theo lịch (#615, DEC-410) ─────────────────────────────────────────────────────────────────────────
 
+/** Số lệnh đặt trong các hành động. */
+const places = (actions: readonly StrategyAction[]): number =>
+  actions.filter((a) => a.type === "place").length;
+
 /** Giá trị hiện tại của từng tài sản giao dịch được (theo giá gần nhất) và tỷ trọng mục tiêu dạng phân số. */
 function holdingsOf(c: RebalancingConfig, s: RebalancingState): Holding[] {
   return tradables(c).map((a) => ({
@@ -678,6 +687,9 @@ function sellExcess(
   at: number,
   target: Decimal,
   drift: Decimal,
+  /** Rebalance đầy đủ truyền sẵn tỷ lệ "Max trade per rebalance" và số lần rebalance, và tự ghi câu Decisions. */
+  fixed?: Decimal,
+  fixedRound?: number,
 ): StepResult<RebalancingState> {
   const total = portfolioValue(c, s);
   const cap = total.mul(c.maxTradePct).div(100);
@@ -686,8 +698,8 @@ function sellExcess(
     return { a, x: Decimal.max(0, value.sub(target.mul(a.weightPct).div(100))) };
   });
   const gross = excess.reduce((acc, e) => acc.add(e.x), new Decimal(0));
-  const scale = gross.isZero() ? new Decimal(0) : Decimal.min(1, cap.div(gross));
-  const round = s.round + 1;
+  const scale = fixed ?? (gross.isZero() ? new Decimal(0) : Decimal.min(1, cap.div(gross)));
+  const round = fixedRound ?? s.round + 1;
   const actions: StrategyAction[] = [];
   const pending: RebalancingState["pending"] = {};
   for (const e of excess) {
@@ -720,6 +732,8 @@ function sellExcess(
     });
   }
   if (actions.length === 0) return { actions: [], state: s };
+  if (fixed !== undefined)
+    return { actions, state: { ...s, pending: { ...s.pending, ...pending }, pendingSince: at } };
   actions.push({
     type: "log",
     decision: "Rebalanced",
@@ -738,6 +752,96 @@ function sellExcess(
   };
 }
 
+/**
+ * Phần mua của rebalance đầy đủ (bot có kế hoạch mua): mua tới `w_i · T` (T = giá trị + cash, không gồm reserve), nhân
+ * `scale` của lần rebalance, tổng không quá tiền đang có (đã chừa phí). Lệnh dưới mức tối thiểu thì bỏ, tiền ở lại cash.
+ */
+function planBuys(
+  c: RebalancingConfig,
+  s: RebalancingState,
+  ctx: StepContext,
+  at: number,
+  round: number,
+  scale: Decimal,
+): StepResult<RebalancingState> {
+  const total = portfolioValue(c, s);
+  const want = tradables(c).map((a) => {
+    const value = mul(s.holdings[a.asset] ?? "0", s.prices[a.market ?? ""] ?? "0");
+    return { a, d: Decimal.max(0, total.mul(a.weightPct).div(100).sub(value)).mul(scale) };
+  });
+  const need = want.reduce((acc, w) => acc.add(w.d), new Decimal(0));
+  const budget = spendable(s.cash, ctx);
+  const fit = need.isZero() ? new Decimal(0) : Decimal.min(1, budget.div(need));
+  const actions: StrategyAction[] = [];
+  const pending: RebalancingState["pending"] = {};
+  let left = budget;
+  for (const w of want) {
+    const market = w.a.market ?? "";
+    const rules = ctx.rules[market];
+    if (rules === undefined || !w.d.gt(0)) continue;
+    const price = iocPrice(s, market, "buy", rules);
+    if (price === null) continue;
+    const qty = roundQty(Decimal.min(w.d.mul(fit), left).div(price), rules);
+    if (!meetsMinimum(price, qty, rules)) continue;
+    left = left.sub(dec(price).mul(qty));
+    const id = clOrdId(ctx.botId, ctx.version, `rebal:${String(round)}:${w.a.asset}`);
+    pending[id] = { asset: w.a.asset, side: "buy", qty, filled: "0" };
+    actions.push({
+      type: "place",
+      order: {
+        clOrdID: id,
+        market,
+        engine: "spot",
+        side: "buy",
+        type: "limit",
+        price,
+        quantity: qty,
+        timeInForce: "IOC",
+        reduceOnly: false,
+        tag: `rebal:${w.a.asset}`,
+      },
+    });
+  }
+  if (actions.length === 0) return { actions: [], state: s };
+  return { actions, state: { ...s, pending: { ...s.pending, ...pending }, pendingSince: at } };
+}
+
+/**
+ * Rebalance đầy đủ của bot có kế hoạch mua (#615): như `rebalance` (tổng lệnh ≤ "Max trade per rebalance") nhưng bán
+ * trước rồi mới mua bằng tiền đã về, để tổng mua không bao giờ vượt tiền đã tới kỳ + tiền bán thật (lệnh bán có thể
+ * khớp thiếu). Không có gì để bán thì mua ngay trong bước này.
+ */
+function rebalancePlanned(
+  c: RebalancingConfig,
+  s: RebalancingState,
+  ctx: StepContext,
+  at: number,
+  why: string,
+): StepResult<RebalancingState> {
+  const total = portfolioValue(c, s);
+  const diffs = tradables(c).map((a) => {
+    const value = mul(s.holdings[a.asset] ?? "0", s.prices[a.market ?? ""] ?? "0");
+    return total.mul(a.weightPct).div(100).sub(value);
+  });
+  const gross = diffs.reduce((acc, d) => acc.add(d.abs()), new Decimal(0));
+  const cap = total.mul(c.maxTradePct).div(100);
+  const scale = gross.isZero() ? new Decimal(0) : Decimal.min(1, cap.div(gross));
+  const round = s.round + 1;
+  // Phần bán: đúng phần vượt `w_i · T`, nhân `scale`.
+  const sells = sellExcess(c, s, ctx, at, total, new Decimal(0), scale, round);
+  const log: StrategyAction = { type: "log", decision: "Rebalanced", why };
+  const marks = { round, rebalances: s.rebalances + 1, lastRebalanceAt: at };
+  if (places(sells.actions) > 0) {
+    return {
+      actions: [...sells.actions, log],
+      state: { ...sells.state, ...marks, followBuys: { round, scale: scale.toString() } },
+    };
+  }
+  const buys = planBuys(c, s, ctx, at, round, scale);
+  if (buys.actions.length === 0) return { actions: [], state: s };
+  return { actions: [...buys.actions, log], state: { ...buys.state, ...marks } };
+}
+
 /** Nhịp `timer` của bot có kế hoạch mua, khi không còn lệnh chờ và không mua dần. */
 function planTimer(
   c: RebalancingConfig,
@@ -752,6 +856,12 @@ function planTimer(
   const closed = closeRound(c, s0);
   if (closed.actions.length > 0 || closed.state.phase !== "running") return closed;
   const s = closed.state;
+  const follow = s.followBuys ?? null;
+  if (follow !== null) {
+    // Lệnh bán của lần rebalance đã xong: mua phần thiếu bằng tiền đã về.
+    if (!booksReady(c, s, at)) return { actions: [], state: s };
+    return planBuys(c, { ...s, followBuys: null }, ctx, at, follow.round, dec(follow.scale));
+  }
   if ((s.dip ?? null) !== null) return dipStep(c, s, ctx, at, fresh);
   if (planLeft(c, s)) {
     const next = s.nextBuyAt ?? null;
@@ -772,7 +882,7 @@ function planTimer(
   if (c.rebalanceWhen === "schedule") {
     const due = s.lastRebalanceAt === null || at >= nextScheduled(c, s.lastRebalanceAt);
     if (!due || !booksReady(c, s, at)) return { actions: [], state: s };
-    return rebalance(c, s, ctx, at, "Scheduled rebalance.");
+    return rebalancePlanned(c, s, ctx, at, "Scheduled rebalance.");
   }
   if (c.thresholdPct === undefined || !drift.gt(c.thresholdPct)) return { actions: [], state: s };
   if (!booksReady(c, s, at)) return { actions: [], state: s };
@@ -789,7 +899,7 @@ function planTimer(
     const target = portfolioValue(c, s).add(amount);
     return sellExcess(c, s, ctx, at, target, drift);
   }
-  return rebalance(c, s, ctx, at, `Largest drift ${drift.toDecimalPlaces(2).toString()}%.`);
+  return rebalancePlanned(c, s, ctx, at, `Largest drift ${drift.toDecimalPlaces(2).toString()}%.`);
 }
 
 /** Lịch mua theo kế hoạch còn chờ khi bot lỡ kỳ (pause, engine dừng): không mua bù, tính lại từ `at`. */
