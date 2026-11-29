@@ -25,6 +25,8 @@ export interface SpotStock {
   depth: MarketDepth | null;
   /** Giá trị lệnh tối thiểu của market (quote); null khi không biết. */
   minNotional: string | null;
+  /** Bước khối lượng (base) của market; null khi không biết. */
+  stepSize: string | null;
   /** api: thêm được vào index (chỉ khi sổ đang giao dịch, hai phía có lệnh). */
   addable: boolean;
 }
@@ -83,7 +85,23 @@ export function indexSizeLimit(
   return limit === null ? null : limit.toDecimalPlaces(2, Decimal.ROUND_DOWN).toFixed(2);
 }
 
-/** Mã có số tiền dưới mức lệnh tối thiểu của SoDEX (min notional của market). */
+/** Biên giá của lệnh mua IOC của S6 (ask × (1 + 0,3%), STRATEGIES.md S6 bước 4). */
+const BUY_SLIPPAGE = "1.003";
+
+/**
+ * Giá trị lệnh mua thật sau khi làm tròn khối lượng xuống theo `stepSize` ở giá ≈ giá gần nhất × 1,003 (DEC-407: lệnh
+ * dưới min notional sau làm tròn bị engine bỏ qua). Thiếu giá hoặc bước khối lượng thì dùng chính số tiền.
+ */
+export function roundedBuyNotional(amount: string, s: SpotStock): string {
+  if (s.lastPrice === null || s.stepSize === null) return amount;
+  const price = dec(s.lastPrice).mul(BUY_SLIPPAGE);
+  const step = dec(s.stepSize);
+  if (!price.gt(0) || !step.gt(0)) return amount;
+  const qty = dec(amount).div(price).div(step).floor().mul(step);
+  return qty.mul(price).toFixed();
+}
+
+/** Mã có lệnh mua đầu (sau làm tròn theo `stepSize`) dưới mức lệnh tối thiểu của SoDEX (min notional của market). */
 export function belowMinimum(
   rows: readonly IndexRow[],
   bySymbol: ReadonlyMap<string, SpotStock>,
@@ -94,7 +112,7 @@ export function belowMinimum(
     const s = bySymbol.get(r.symbol);
     const amount = amountFor(total, r.weight);
     if (s?.minNotional == null || amount === null) return [];
-    return dec(amount).lt(dec(s.minNotional))
+    return dec(roundedBuyNotional(amount, s)).lt(dec(s.minNotional))
       ? [{ symbol: r.symbol, ticker: s.ticker, min: s.minNotional }]
       : [];
   });

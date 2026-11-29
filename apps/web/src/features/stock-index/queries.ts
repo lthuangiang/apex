@@ -30,6 +30,7 @@ export function toSpotStock(r: StockRow): SpotStock {
     bookStatus: r.bookStatus,
     depth: r.depth,
     minNotional: r.rules?.minNotional ?? null,
+    stepSize: r.rules?.stepSize ?? null,
     addable: r.addable,
   };
 }
