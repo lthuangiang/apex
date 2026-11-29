@@ -451,7 +451,14 @@ describe("S6 buy plan: the four ways to keep the weights (#615)", () => {
     const c = cfg({ rebalanceWhen: "never" });
     const s = running(c, { holdings: skewed, reserve: "0", buysDone: 5, nextBuyAt: null });
     const out = rebalancing.step(c, s, timer(MON, P0), ctx);
-    expect(out.actions).toEqual([{ type: "stop", reason: ReasonCode.budgetDone, close: false }]);
+    expect(out.actions).toEqual([
+      {
+        type: "log",
+        decision: "Buy plan finished",
+        why: "All 5 buys are done. The bot stops here; your stocks stay in your SoDEX Spot account.",
+      },
+      { type: "stop", reason: ReasonCode.budgetDone, close: false },
+    ]);
     expect(out.state.phase).toBe("halted");
     const mid = running(c, { holdings: skewed, reserve: "200", buysDone: 4, nextBuyAt: MON + DAY });
     expect(rebalancing.step(c, mid, timer(MON, P0), ctx).actions).toEqual([]);
@@ -471,9 +478,66 @@ describe("S6 buy plan: the four ways to keep the weights (#615)", () => {
       ["vAAPL_vUSDC", "buy"],
       ["vMSFT_vUSDC", "buy"],
     ]);
-    // Sau khi hết kế hoạch: không làm gì (không bán).
+    // Hết kế hoạch: dừng BUDGET_DONE như Recurring Buy, không bán gì (cổ phiếu ở lại Spot).
     const done = running(c, { holdings: skewed, reserve: "0", buysDone: 5, nextBuyAt: null });
-    expect(rebalancing.step(c, done, timer(MON, P0), ctx).actions).toEqual([]);
+    const end = rebalancing.step(c, done, timer(MON, P0), ctx);
+    expect(end.actions).toEqual([
+      {
+        type: "log",
+        decision: "Buy plan finished",
+        why: "All 5 buys are done. The bot stops here; your stocks stay in your SoDEX Spot account.",
+      },
+      { type: "stop", reason: ReasonCode.budgetDone, close: false },
+    ]);
+    expect(end.state.phase).toBe("halted");
+    expect(end.state.holdings).toEqual(skewed);
+  });
+
+  it("new money only: the last buy's final fill stops the bot with BUDGET_DONE", () => {
+    const c = cfg({ rebalanceWhen: "new_money" });
+    const s = running(c, { reserve: "200", buysDone: 4, nextBuyAt: MON });
+    const out = rebalancing.step(c, s, timer(MON, P0), ctx);
+    let st = out.state;
+    let last: StrategyAction[] = [];
+    for (const o of places(out.actions)) {
+      const r = rebalancing.step(
+        c,
+        st,
+        {
+          type: "fill",
+          at: MON,
+          clOrdID: o.clOrdID,
+          price: o.price ?? "0",
+          quantity: o.quantity,
+          fee: "0",
+        },
+        ctx,
+      );
+      st = r.state;
+      last = r.actions;
+    }
+    expect(logs(last).map((l) => l.decision)).toEqual(["Buy 5 of 5 done", "Buy plan finished"]);
+    expect(last.at(-1)).toEqual({ type: "stop", reason: ReasonCode.budgetDone, close: false });
+    expect(st.phase).toBe("halted");
+  });
+
+  it("threshold / schedule keep running after the plan to keep the weights", () => {
+    for (const over of [
+      { rebalanceWhen: "threshold", thresholdPct: "5" },
+      { rebalanceWhen: "schedule", schedule: "daily", timeZone: "UTC" },
+    ]) {
+      const c = cfg(over);
+      const balanced = running(c, {
+        holdings: { NVDA: "5", AAPL: "6", MSFT: "10" },
+        reserve: "0",
+        buysDone: 5,
+        nextBuyAt: null,
+        lastRebalanceAt: MON,
+      });
+      const out = rebalancing.step(c, balanced, timer(MON + H, P0), ctx);
+      expect(out.actions).toEqual([]);
+      expect(out.state.phase).toBe("running");
+    }
   });
 
   it("schedule: a full rebalance (sell and buy) at the scheduled time", () => {
@@ -840,13 +904,17 @@ describe("S6 applyVersion: Edit never buys again (#615)", () => {
     const s = bought();
     const v2 = rebalancingSchema.parse({
       ...old,
-      rebalanceWhen: "new_money",
       buyPlan: { ...plan, amountPerBuy: "500", buyCount: 2 },
     });
     const applied = applyRebalancingVersion(v2, s);
     expect(applied).toMatchObject({ reserve: "0", buysDone: 2 });
     if (applied === null) throw new Error("must apply");
+    // Threshold: không mua gì (đã cân bằng). new_money: kế hoạch coi như xong nên dừng BUDGET_DONE, không mua.
     expect(rebalancing.step(v2, applied, timer(MON + 7 * DAY, prices), ctx).actions).toEqual([]);
+    const nm = { ...v2, rebalanceWhen: "new_money" as const };
+    const stop = rebalancing.step(nm, applied, timer(MON + 7 * DAY, prices), ctx).actions;
+    expect(stop.some((a) => a.type === "place")).toBe(false);
+    expect(stop.at(-1)).toEqual({ type: "stop", reason: ReasonCode.budgetDone, close: false });
   });
 
   it("removing the buy plan drops the reserve instead of buying it", () => {
@@ -958,7 +1026,8 @@ describe("S6 buy plan: invariants over a whole plan (#615)", () => {
       expect(s.buysDone).toBe(5);
       expect(s.reserve).toBe("0");
       expect(placedCount).toBeGreaterThan(5);
-      if (mode === "never") expect(s.phase).toBe("halted");
+      // Hết kế hoạch: never / new_money dừng BUDGET_DONE; threshold / schedule chạy tiếp.
+      expect(s.phase).toBe(mode === "never" || mode === "new_money" ? "halted" : "running");
     });
   }
 });

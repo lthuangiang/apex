@@ -531,7 +531,7 @@ function placeBuys(
 
 /**
  * Lần mua đã xong (không còn mã chờ giá bật lên, không còn lệnh của lần đó): ghi "Buy {k} of {n} done" nếu có khớp.
- * `never` mà đã đủ số lần mua thì dừng `BUDGET_DONE` (không bán gì).
+ * `never` / `new_money` mà đã đủ số lần mua thì dừng `BUDGET_DONE` (không bán gì).
  */
 function closeRound(c: RebalancingConfig, s: RebalancingState): StepResult<RebalancingState> {
   const plan = c.buyPlan;
@@ -551,14 +551,21 @@ function closeRound(c: RebalancingConfig, s: RebalancingState): StepResult<Rebal
       });
     state = { ...state, buyRound: null };
   }
+  // Hết kế hoạch mua (#615, PM chốt như Recurring Buy): `never` và `new_money` không còn việc gì để làm nên dừng
+  // `BUDGET_DONE`, giữ cổ phiếu trong Spot. threshold / schedule chạy tiếp để cân bằng.
   const finished =
-    c.rebalanceWhen === "never" &&
+    (c.rebalanceWhen === "never" || c.rebalanceWhen === "new_money") &&
     !planLeft(c, state) &&
     (state.buyRound ?? null) === null &&
     (state.dip ?? null) === null &&
     Object.keys(state.pending).length === 0 &&
     state.phase === "running";
   if (finished) {
+    actions.push({
+      type: "log",
+      decision: "Buy plan finished",
+      why: `All ${String(plan.buyCount)} buys are done. The bot stops here; your stocks stay in your SoDEX Spot account.`,
+    });
     actions.push({ type: "stop", reason: ReasonCode.budgetDone, close: false });
     state = { ...state, phase: "halted" };
   }
