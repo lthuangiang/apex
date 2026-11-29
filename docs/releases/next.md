@@ -4,13 +4,13 @@ PM đổi tên file theo tag khi người dùng gõ "release" (xem `docs/RELEASE
 
 ## Cho người dùng (English, dùng được cho GitHub Release)
 
-Chưa có thay đổi.
+- Rebalancing and Stock Index bots can't be edited or started again after they start for now. Pause and Resume work as before. To change settings or invest more, create a new bot.
 
 Not financial advice. Past results are not a forecast.
 
 ## Kỹ thuật
 
-Chưa có thay đổi.
+- **Chặn tạm Edit và Start again cho bot Rebalancing / Stock Index đã chạy (DEC-408, PR chưa merge; Refs #615, #612):** S6 chưa có `applyVersion`, Edit dựng lại state bằng `initialState` nên bot mua lại cả khoản đầu tư. API từ chối tạo version mới cho bot `rebalancing` không phải draft (Edit, Review this run, AI Desk Apply / Switch back, MCP `draft_bot_change`): 409 `FEATURE_NOT_READY`, `details.reason = "rebalancing_edit_unavailable"`. Web ẩn Edit ở Strategy Lab, khoá nút ở Trading Agent kèm lý do, `/bots/:id/edit` hiện câu thay form. Start again bot đã dừng cũng chặn (`newRunVersion` dựng state mới): 409 `FEATURE_NOT_READY`, `details.reason = "rebalancing_start_again_unavailable"`; Trading Agent khoá nút kèm câu. Pause / Resume giữ nguyên. Không đổi engine. Câu mới ở `_pendingReview`.
 
 - **Dữ liệu thị trường SoDEX Wealth (#614, PR #623, chưa merge; Refs #612):** đọc `GET /api/v1/wealth/markets` (có trong tài liệu SoDEX: Wealth API › Markets › Market board; allowlist GET, weight 20). Cache 5 phút, single-flight, dùng chung cho `/markets/us` (dòng quỹ và token quỹ, trường mới `quote`, optional) và `/wealth/me` (holdings, `quote`); hết ngân sách giữ bản cũ ≤ 30 phút (gộp vào `wealthReadAt` / `wealthStale`). APY chỉ khi SoDEX ghi `yieldStatus = "ready"` (quỹ lợi suất); `apy7d` của quỹ thường bị bỏ; `dayVolume` không đọc. Web US Market + My Wealth: cột 1M / 1Y return, Dividend yield, APY (khi có), Market session, Source (nguồn + thời điểm); bỏ câu "DeskLabs shows no yield or return figures". Câu mới ở `_pendingReview`. Thêm khoảng **4 weight / phút** (công thức `docs/DEPLOY.md` mục 2.24).
 

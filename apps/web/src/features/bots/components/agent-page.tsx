@@ -7,6 +7,7 @@ import {
   botListSchema,
   botSummarySchema,
   BotState,
+  rebalancingStartAgainBlocked,
   Strategy,
   UserRole,
   type BotDetail,
@@ -52,12 +53,14 @@ import {
   NoneRunning,
 } from "./bot-selector";
 import { BOTS_KEY, useStateLabel, waitingTooLong } from "./bots-page";
+import { ConfigEdit } from "./config-edit";
 import { ConfigList, useConfigRows } from "./config-view";
 import { DecisionsList } from "./decisions-list";
 import { LiveQuotes } from "./live-quotes";
 import { MmAnalyticsCard } from "./mm-analytics";
 import { MmMarkoutCard } from "./mm-markout";
 import { ReviewCard } from "./review-card";
+import { StartAgainButton } from "./start-again";
 import { StrategyAnalytics } from "./strategy-analytics";
 import { VmCostBreakdown } from "./vm-cost-breakdown";
 import { VolumeDashboard } from "./volume-dashboard";
@@ -233,7 +236,8 @@ export function AgentPage({ botId }: { botId?: string }) {
           {t("resume")}
         </Button>
       ) : null}
-      {can(BotCommand.start) ? (
+      {/* DEC-408: Start again bot Rebalancing đã dừng chưa có; khối "This bot has stopped" nói lý do. */}
+      {can(BotCommand.start) && !(bot !== undefined && rebalancingStartAgainBlocked(bot)) ? (
         <Button
           className="w-full lg:w-auto"
           onClick={() => {
@@ -661,17 +665,7 @@ export function AgentPage({ botId }: { botId?: string }) {
                 {bot.strategy === Strategy.newsSignal ||
                 bot.state === BotState.stopped ||
                 archived ? null : (
-                  <>
-                    <Link
-                      href={`/bots/${bot.id}/edit`}
-                      className="flex min-h-tap items-center justify-center rounded-control bg-accent-tint text-sm font-bold text-accent-ink no-underline"
-                    >
-                      {t("editBot")}
-                    </Link>
-                    <p className="m-0 text-xs text-muted">
-                      {t("editHint", { next: active.version + 1, version: active.version })}
-                    </p>
-                  </>
+                  <ConfigEdit bot={bot} version={active.version} />
                 )}
               </section>
             )}
@@ -747,13 +741,12 @@ export function AgentPage({ botId }: { botId?: string }) {
                   )}
                 </div>
                 <div className="flex w-full flex-col gap-2 sm:flex-row lg:w-auto">
-                  <Button
-                    onClick={() => {
+                  <StartAgainButton
+                    bot={bot}
+                    onStart={() => {
                       setDialog("start");
                     }}
-                  >
-                    {t("finished.startAgain")}
-                  </Button>
+                  />
                   <Button
                     variant="secondary"
                     pending={act.isPending}

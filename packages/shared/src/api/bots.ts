@@ -18,6 +18,32 @@ export const LAUNCHED_STRATEGIES = [
   Strategy.twap,
 ] as const;
 
+/**
+ * DEC-408 (hotfix, tạm thời): bot Rebalancing (gồm Stock Index) đã chạy không sửa được. S6 chưa có `applyVersion`, engine
+ * áp version mới bằng `initialState(config)` nên bot quên token đang giữ và mua lại cả khoản đầu tư. Chỉ bot draft (chưa
+ * chạy lần nào) sửa được. Gỡ khi #615 thêm `applyVersion` giữ holdings / cash / fees / pending.
+ */
+export const REBALANCING_EDIT_UNAVAILABLE =
+  "Editing this bot isn't available yet. Stop it and create a new one to change its settings.";
+/** `details.reason` của lỗi 409 `FEATURE_NOT_READY` khi chặn sửa bot Rebalancing (DEC-408). */
+export const REBALANCING_EDIT_REASON = "rebalancing_edit_unavailable";
+/** Bot này đang bị chặn sửa (tạo version mới) theo DEC-408. */
+export function rebalancingEditBlocked(b: { strategy: string; state: string }): boolean {
+  return b.strategy === Strategy.rebalancing && b.state !== BotState.draft;
+}
+/**
+ * DEC-408: Start again (DEC-86) bot Rebalancing đã dừng cũng tạo version mới với state mới (`newRunVersion`), nên bot
+ * mua lại cả khoản đầu tư dù token cũ vẫn nằm trong tài khoản. Chặn tới khi #615 định nghĩa hành vi "chạy tiếp".
+ */
+export const REBALANCING_START_AGAIN_UNAVAILABLE =
+  "Start again isn't available for this bot yet. Your stocks are still in your SoDEX Spot account. To invest more, create a new index.";
+/** `details.reason` của lỗi 409 `FEATURE_NOT_READY` khi chặn Start again bot Rebalancing (DEC-408). */
+export const REBALANCING_START_AGAIN_REASON = "rebalancing_start_again_unavailable";
+/** Bot này đang bị chặn Start again theo DEC-408. Pause / Resume không bị chặn (Resume giữ state, DEC-240). */
+export function rebalancingStartAgainBlocked(b: { strategy: string; state: string }): boolean {
+  return b.strategy === Strategy.rebalancing && b.state === BotState.stopped;
+}
+
 /** Bot khối lượng (Volume Maker, Volume Farm): chỉ tạo được khi admin bật cho tài khoản (DEC-80); api kiểm tra. */
 export const VOLUME_STRATEGIES = [Strategy.volumeMaker, Strategy.volumeFarm] as const;
 /**

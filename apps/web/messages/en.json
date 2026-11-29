@@ -2916,7 +2916,9 @@
     "signalAnalysis.research.live.batch",
     "usMarket.funds.sourceNote",
     "usMarket.quote",
-    "myWealth.holdings.quoteNote"
+    "myWealth.holdings.quoteNote",
+    "botEdit.rebalancingUnavailable",
+    "agent.finished.rebalancingUnavailable"
   ],
   "beta": {
     "label": "Beta",
@@ -3403,6 +3405,7 @@
       "title": "This bot has stopped",
       "body": "Start it again with the same settings, archive it to move it out of My bots, or export its data to analyse the run.",
       "startAgain": "Start again",
+      "rebalancingUnavailable": "Start again isn't available for this bot yet. Your stocks are still in your SoDEX Spot account. To invest more, create a new index.",
       "archive": "Archive"
     },
     "archived": {
@@ -3884,6 +3887,7 @@
     }
   },
   "botEdit": {
+    "rebalancingUnavailable": "Editing this bot isn't available yet. Stop it and create a new one to change its settings.",
     "title": "Edit {name}",
     "sub": "{state} · config v{version} · changes are saved as v{next}",
     "changeable": "Settings you can change",
