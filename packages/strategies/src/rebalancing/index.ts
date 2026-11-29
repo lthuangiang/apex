@@ -42,12 +42,7 @@ import {
   unsoldWhy,
 } from "./sell";
 
-export {
-  SELL_MAX_MS,
-  SELL_STOP_TAG,
-  type SellStop,
-  sellStopActive,
-} from "./sell";
+export { SELL_MAX_MS, SELL_STOP_TAG, type SellStop, sellStopActive } from "./sell";
 
 // S6 Rebalancing (STRATEGIES.md, DEC-36): lúc start mua từng tài sản tới tỷ trọng mục tiêu; `timer`
 // mỗi 5 phút tính lại tỷ trọng theo giá quote. Lệnh limit IOC tại ask (mua) / bid (bán) ± 0,3%; tổng các lệnh của một
@@ -1098,7 +1093,13 @@ function withBooks(s0: RebalancingState, e: StrategyEvent): RebalancingState {
 function bookFill(
   s: RebalancingState,
   e: Extract<StrategyEvent, { type: "fill" }>,
-): { state: RebalancingState; ended: boolean; order: RebalOrder; value: Decimal; fee: string } | null {
+): {
+  state: RebalancingState;
+  ended: boolean;
+  order: RebalOrder;
+  value: Decimal;
+  fee: string;
+} | null {
   const live = s.pending[e.clOrdID];
   const p = live ?? s.recent?.[e.clOrdID];
   if (p === undefined) return null;
@@ -1142,9 +1143,7 @@ function bookFill(
       ...s.holdings,
       [p.asset]: (p.side === "buy" ? add : sub)(s.holdings[p.asset] ?? "0", q).toString(),
     },
-    cash: (p.side === "buy" ? dec(s.cash).sub(value) : dec(s.cash).add(value))
-      .sub(fee)
-      .toString(),
+    cash: (p.side === "buy" ? dec(s.cash).sub(value) : dec(s.cash).add(value)).sub(fee).toString(),
     fees: add(s.fees, fee).toString(),
     ...costs,
     ...round,
@@ -1392,7 +1391,10 @@ function stepSelling(
     if (booked === null) return { actions: [], state: s };
     const proceeds =
       booked.order.close === true
-        ? booked.value.sub(booked.fee).add(dec(booked.state.sell?.proceeds ?? "0")).toString()
+        ? booked.value
+            .sub(booked.fee)
+            .add(dec(booked.state.sell?.proceeds ?? "0"))
+            .toString()
         : null;
     const state: RebalancingState =
       proceeds === null || booked.state.sell == null

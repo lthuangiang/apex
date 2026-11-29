@@ -34,6 +34,7 @@ import {
   Decimal,
   ErrorCode,
   isBuilderAccount,
+  isStockIndexConfig,
   meetsMinHold,
   leverageConflict,
   leverageSpecsOf,
@@ -773,6 +774,9 @@ export function summary(
     waiting: b.state === BotState.running ? waitingView(b.strategy, config, state) : null,
     mode: b.mode,
     stopDetail,
+    // "Sell and stop" đang chạy (DEC-409): web hiện "Selling…" theo trạng thái backend (quy tắc 6). closeOnStop của bot
+    // Spot chỉ bật được bằng lựa chọn đó (stopBot), và chỉ có nghĩa khi bot đang `stopping`.
+    selling: b.state === BotState.stopping && b.closeOnStop && b.strategy === Strategy.rebalancing,
     summary: botSummaryLine(b.strategy, config),
     createdAt: iso(b.createdAt),
     updatedAt: iso(b.updatedAt),
@@ -1722,8 +1726,9 @@ export async function stopBot(
 ): Promise<BotSummary> {
   const own = await ownBot(deps.db, userId, botId);
   // Dừng bot chỉ giảm rủi ro nên không hỏi 2FA (DEC-115, thay phần Stop của C12).
-  // Chỉ bot có chân Perps mới có vị thế để đóng; bot Spot luôn giữ tài sản (DOMAIN.md 7.2).
-  const close = closePosition && own.engine !== "spot";
+  // Bot có chân Perps: đóng vị thế (DEC-81). Bot Spot giữ tài sản (DOMAIN.md 7.2), trừ bot Stock Index với "Sell and stop"
+  // (DEC-409): engine bán dần cổ phiếu rồi mới dừng. Bot Rebalancing khác (và mọi bot Spot khác) vẫn giữ tài sản.
+  const close = closePosition && (own.engine !== "spot" || (await isStockIndexBot(deps.db, own)));
   // Người dùng tự Stop: xoá reason code cũ (ví dụ pause vì max loss), để sự kiện "Stopped" ghi STOPPED_BY_USER. Emergency
   // halt và chiến lược dừng tự đặt reason code của chúng (DEC-275).
   const b = await command(deps, userId, botId, BotCommand.stop, {
@@ -1738,6 +1743,17 @@ export async function stopBot(
     ip,
   });
   return summary(b, null, null);
+}
+
+/** Bot Stock Index (DEC-409): Rebalancing mà version đang chạy chỉ gồm cổ phiếu token spot. */
+async function isStockIndexBot(db: Db, own: typeof bots.$inferSelect): Promise<boolean> {
+  if (own.strategy !== Strategy.rebalancing || own.activeVersionId === null) return false;
+  const [v] = await db
+    .select({ config: botVersions.config })
+    .from(botVersions)
+    .where(eq(botVersions.id, own.activeVersionId))
+    .limit(1);
+  return isStockIndexConfig(own.strategy, v?.config);
 }
 
 /** Archive (DEC-84): bot đã dừng rời My bots, lịch sử giữ nguyên, xem lại ở bộ lọc Archived. */

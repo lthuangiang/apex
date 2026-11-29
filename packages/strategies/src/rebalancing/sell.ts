@@ -92,7 +92,9 @@ export function sellSize(
   fallbackPrice: string | null,
 ): SellSize {
   if (book === null || !dec(book.bid).gt(0)) {
-    return isDust(holding, fallbackPrice, rules) ? { kind: "dust" } : { kind: "wait", reason: "no_bids" };
+    return isDust(holding, fallbackPrice, rules)
+      ? { kind: "dust" }
+      : { kind: "wait", reason: "no_bids" };
   }
   const price = sellPrice(book.bid, rules);
   const h = Decimal.max(0, dec(holding));

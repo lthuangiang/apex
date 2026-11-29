@@ -6412,7 +6412,10 @@ describe("Stock Index Sell and stop (DEC-409)", () => {
   async function runtimeState(botId: string) {
     const { eq } = await import("drizzle-orm");
     const [rt] = await db.select().from(botRuntime).where(eq(botRuntime.botId, botId));
-    return rt?.state as { sell?: { status: string; outcome?: string }; holdings: Record<string, string> };
+    return rt?.state as {
+      sell?: { status: string; outcome?: string };
+      holdings: Record<string, string>;
+    };
   }
 
   async function decisions(botId: string) {
@@ -6456,7 +6459,8 @@ describe("Stock Index Sell and stop (DEC-409)", () => {
     expect((await runtimeState(botId)).sell).toMatchObject({ status: "done", outcome: "sold" });
     for (let i = 0; i < 10 && (await botState(botId))?.state !== "stopped"; i += 1) {
       await e.tick();
-      if ((await botState(botId))?.state !== "stopped") await new Promise((r) => setTimeout(r, 100));
+      if ((await botState(botId))?.state !== "stopped")
+        await new Promise((r) => setTimeout(r, 100));
     }
     const b = await botState(botId);
     expect(b?.state).toBe("stopped");
@@ -6475,7 +6479,10 @@ describe("Stock Index Sell and stop (DEC-409)", () => {
     const gw = new FakeGateway();
     const { botId } = await seedStopping({ NVDA: "1" }, true);
     // Sổ NVDA rỗng suốt 24 giờ.
-    const e = engineWith(gw, "sell-stop-24h", () => ({ vNVDA_vUSDC: null, vAAPL_vUSDC: deep("50") }));
+    const e = engineWith(gw, "sell-stop-24h", () => ({
+      vNVDA_vUSDC: null,
+      vAAPL_vUSDC: deep("50"),
+    }));
     for (let i = 0; i < 10 && (await runtimeState(botId)).sell === undefined; i += 1) {
       await e.tick();
       if ((await runtimeState(botId)).sell === undefined)
@@ -6488,7 +6495,8 @@ describe("Stock Index Sell and stop (DEC-409)", () => {
     clock += 24 * 3_600_000;
     for (let i = 0; i < 10 && (await botState(botId))?.state !== "stopped"; i += 1) {
       await e.tick();
-      if ((await botState(botId))?.state !== "stopped") await new Promise((r) => setTimeout(r, 100));
+      if ((await botState(botId))?.state !== "stopped")
+        await new Promise((r) => setTimeout(r, 100));
     }
     const b = await botState(botId);
     expect(b?.state).toBe("stopped");
@@ -6513,7 +6521,8 @@ describe("Stock Index Sell and stop (DEC-409)", () => {
     }));
     for (let i = 0; i < 10 && (await botState(botId))?.state !== "stopped"; i += 1) {
       await e.tick();
-      if ((await botState(botId))?.state !== "stopped") await new Promise((r) => setTimeout(r, 100));
+      if ((await botState(botId))?.state !== "stopped")
+        await new Promise((r) => setTimeout(r, 100));
     }
     expect((await botState(botId))?.state).toBe("stopped");
     expect(gw.received).toEqual([]);
@@ -6538,7 +6547,8 @@ describe("Stock Index Sell and stop (DEC-409)", () => {
     const e = engineWith(gw, "sell-stop-crypto", () => ({ vBTC_vUSDC: deep("100") }));
     for (let i = 0; i < 10 && (await botState(botId))?.state !== "stopped"; i += 1) {
       await e.tick();
-      if ((await botState(botId))?.state !== "stopped") await new Promise((r) => setTimeout(r, 100));
+      if ((await botState(botId))?.state !== "stopped")
+        await new Promise((r) => setTimeout(r, 100));
     }
     expect((await botState(botId))?.state).toBe("stopped");
     expect(gw.received).toEqual([]);

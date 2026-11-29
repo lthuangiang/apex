@@ -124,7 +124,8 @@ export function AgentPage({ botId }: { botId?: string }) {
   const errorText = useBotErrorText();
   const missing = useSodexMissing();
   const [dialog, setDialog] = useState<"start" | "stop" | null>(null);
-  // Stop bot có chân Perps: người dùng phải chọn đóng hay giữ vị thế (DEC-81).
+  // Stop bot có chân Perps: người dùng phải chọn đóng hay giữ vị thế (DEC-81). Bot Stock Index: "close" = "Sell and stop"
+  // (bán dần cổ phiếu rồi dừng, DEC-409), "keep" = Stop giữ cổ phiếu.
   const [closeChoice, setCloseChoice] = useState<"close" | "keep" | null>(null);
   const [code, setCode] = useState("");
   const twoFactorNeeded = useTwoFactorNeeded();
@@ -200,6 +201,10 @@ export function AgentPage({ botId }: { botId?: string }) {
   const can = (cmd: (typeof BotCommand)[keyof typeof BotCommand]) =>
     bot !== undefined && applyCommand(bot.state, cmd) !== null;
   const active = d?.versions.find((v) => v.status === "active");
+  // Bot Stock Index (DEC-409): hộp Stop có hai lựa chọn, Stop (giữ cổ phiếu) hoặc Sell and stop.
+  const stockIndex = bot !== undefined && isStockIndexConfig(bot.strategy, active?.config);
+  // Hộp Stop bắt người dùng chọn: đóng / giữ vị thế Perps, hoặc giữ / bán cổ phiếu.
+  const stopChoice = hasPerps || stockIndex;
   const configRows = useConfigRows(bot?.strategy ?? "", bot?.market ?? "", active?.config ?? {});
   const redirecting = bot?.state === BotState.draft;
   const archived = bot?.state === BotState.archived;
@@ -267,7 +272,9 @@ export function AgentPage({ botId }: { botId?: string }) {
             : b.state === BotState.archived
               ? t("stateSub.archived", { time })
               : b.state === BotState.stopping
-                ? t("stateSub.stopping", { time, n: dd.openOrders })
+                ? b.selling
+                  ? t("stateSub.selling", { time })
+                  : t("stateSub.stopping", { time, n: dd.openOrders })
                 : t("sent", { time });
     const lastError = dd.events.find((e) => e.type === "error");
     // Runtime = từ sự kiện "Running" gần nhất tới giờ, chỉ khi đang chạy (dữ liệu thật, không ước tính). Server
@@ -854,9 +861,9 @@ export function AgentPage({ botId }: { botId?: string }) {
                   ? [
                       hasPerps
                         ? t("stopDialog.perpsChoice")
-                        : // Stock Index (#613): Stop giữ cổ phiếu, không bán (S6 giữ tài sản khi dừng).
-                          isStockIndexConfig(bot.strategy, active?.config)
-                          ? t("stopDialog.stockIndex")
+                        : // Stock Index: chọn giữ cổ phiếu (#613) hoặc Sell and stop (DEC-409) ở dưới.
+                          stockIndex
+                          ? t("stopDialog.stockIndexChoice")
                           : t("stopDialog.stay"),
                       t("stopDialog.noNew"),
                       t("env"),
@@ -867,10 +874,12 @@ export function AgentPage({ botId }: { botId?: string }) {
                       t("env"),
                     ]
               }
-              confirmDisabled={dialog === "stop" && hasPerps && closeChoice === null}
+              confirmDisabled={dialog === "stop" && stopChoice && closeChoice === null}
               confirmLabel={
                 dialog === "stop"
-                  ? t("stopDialog.cta", { count: d.openOrders })
+                  ? stockIndex && closeChoice === "close"
+                    ? t("stopDialog.sellCta")
+                    : t("stopDialog.cta", { count: d.openOrders })
                   : t("startDialog.cta")
               }
               cancelLabel={dialog === "stop" ? t("stopDialog.cancel") : t("startDialog.cancel")}
@@ -895,39 +904,52 @@ export function AgentPage({ botId }: { botId?: string }) {
                 if (dialog !== null) act.mutate(dialog);
               }}
             >
-              {dialog === "stop" && hasPerps ? (
+              {dialog === "stop" && stopChoice ? (
                 <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
                   <legend className="mb-1 text-sm font-semibold text-ink">
-                    {t("stopDialog.positionLegend")}
+                    {stockIndex ? t("stopDialog.stocksLegend") : t("stopDialog.positionLegend")}
                   </legend>
-                  {(["close", "keep"] as const).map((v) => (
-                    <div
-                      key={v}
-                      className={`flex items-start gap-2.5 rounded-[14px] border px-3.5 py-3 text-sm ${closeChoice === v ? "border-accent bg-accent-tint" : "border-border"}`}
-                    >
-                      <input
-                        id={`stop-position-${v}`}
-                        type="radio"
-                        name="stop-position"
-                        value={v}
-                        checked={closeChoice === v}
-                        disabled={act.isPending}
-                        onChange={() => {
-                          setCloseChoice(v);
-                        }}
-                        aria-describedby={`stop-position-${v}-body`}
-                        className="mt-0.5"
-                      />
-                      <span className="flex flex-col gap-0.5">
-                        <label htmlFor={`stop-position-${v}`} className="cursor-pointer font-bold">
-                          {t(`stopDialog.${v}Title`)}
-                        </label>
-                        <span id={`stop-position-${v}-body`} className="text-xs text-ink-2">
-                          {t(`stopDialog.${v}Body`)}
+                  {(stockIndex ? (["keep", "close"] as const) : (["close", "keep"] as const)).map(
+                    (v) => (
+                      <div
+                        key={v}
+                        className={`flex items-start gap-2.5 rounded-[14px] border px-3.5 py-3 text-sm ${closeChoice === v ? "border-accent bg-accent-tint" : "border-border"}`}
+                      >
+                        <input
+                          id={`stop-position-${v}`}
+                          type="radio"
+                          name="stop-position"
+                          value={v}
+                          checked={closeChoice === v}
+                          disabled={act.isPending}
+                          onChange={() => {
+                            setCloseChoice(v);
+                          }}
+                          aria-describedby={`stop-position-${v}-body`}
+                          className="mt-0.5"
+                        />
+                        <span className="flex flex-col gap-0.5">
+                          <label
+                            htmlFor={`stop-position-${v}`}
+                            className="cursor-pointer font-bold"
+                          >
+                            {stockIndex
+                              ? t(
+                                  v === "close"
+                                    ? "stopDialog.sellTitle"
+                                    : "stopDialog.stockKeepTitle",
+                                )
+                              : t(`stopDialog.${v}Title`)}
+                          </label>
+                          <span id={`stop-position-${v}-body`} className="text-xs text-ink-2">
+                            {stockIndex
+                              ? t(v === "close" ? "stopDialog.sellBody" : "stopDialog.stockIndex")
+                              : t(`stopDialog.${v}Body`)}
+                          </span>
                         </span>
-                      </span>
-                    </div>
-                  ))}
+                      </div>
+                    ),
+                  )}
                 </fieldset>
               ) : null}
             </ConfirmDialog>

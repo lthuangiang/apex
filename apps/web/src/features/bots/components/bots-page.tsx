@@ -139,12 +139,13 @@ export function useStateLabel() {
   const waiting = useWaitingText();
   return (
     b: Pick<BotSummary, "state" | "reasonCode" | "needsAttention"> &
-      Partial<Pick<BotSummary, "waiting" | "strategy" | "stopDetail" | "mode">>,
+      Partial<Pick<BotSummary, "waiting" | "strategy" | "stopDetail" | "mode" | "selling">>,
     /** Config / khối lượng của bot khi nơi gọi có, để nhãn lý do dừng cụ thể hơn (stop-reason.ts). */
     extra?: Pick<StopReasonInput, "config" | "volume">,
   ) => ({
     state: b.state,
-    label: t(b.state),
+    // "Sell and stop" của Stock Index (DEC-409): bot `stopping` trong lúc bán dần → "Selling…" (backend báo, quy tắc 6).
+    label: b.state === BotState.stopping && b.selling === true ? t("selling") : t(b.state),
     ...(b.state === BotState.running && b.waiting != null ? { detail: waiting(b.waiting) } : {}),
     ...(b.reasonCode === null
       ? {}
