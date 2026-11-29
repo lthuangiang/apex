@@ -1,7 +1,7 @@
 # Thứ tự theo CODING_STANDARDS C15: install → lint → typecheck → unit → integration → build → e2e.
 # Mọi bước vẫn chạy trên mọi PR, nhưng tách thành các job song song (repo public: phút Actions miễn phí)
 # thay vì nối tiếp trên một runner 2 vCPU (~15.5 phút):
-#   lint    ESLint có kiểm tra kiểu, có cache ESLint (PR dùng cache; push lên main lint lại toàn bộ).
+#   lint    ESLint có kiểm tra kiểu, theo package qua turbo, cache Turbo theo package (#609).
 #   static  format:check + typecheck.
 #   test    unit + integration (Testcontainers), chia 3 shard theo package cho cân thời gian.
 #   ui      Playwright a11y trên Storybook + build.
@@ -30,20 +30,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      # Cache ESLint theo nội dung file. Lint có kiểm tra kiểu: file không đổi nhưng kiểu nó import đổi thì
-      # cache không biết, nên push lên main bỏ cache và lint lại toàn bộ (rồi lưu cache mới cho các PR sau).
+      # #609: lint theo package qua turbo (`pnpm lint` = `turbo run lint lint:root`), mỗi package một tiến trình eslint
+      # nên tiến trình không còn giữ chương trình TypeScript của cả repo. Cache Turbo theo package, kể cả khi push lên
+      # main: hash lint của một package gồm file của nó, file của mọi package nó dùng (bắc cầu qua task `transit`,
+      # turbo.json), eslint.config.mjs, tsconfig gốc / base và pnpm-lock.yaml. Vì vậy đổi kiểu ở @drift/shared thì
+      # lint lại mọi package dùng shared; đổi config eslint hoặc lockfile thì lint lại tất cả; chỉ package không đổi
+      # (cả nó lẫn dependency) mới lấy cache.
       - uses: actions/cache@v4
         with:
-          path: node_modules/.cache/eslint
-          key: eslint-${{ hashFiles('pnpm-lock.yaml', 'eslint.config.mjs', 'tsconfig.base.json') }}-${{ github.sha }}
-          restore-keys: eslint-${{ hashFiles('pnpm-lock.yaml', 'eslint.config.mjs', 'tsconfig.base.json') }}-
-      - if: github.event_name == 'push'
-        run: rm -rf node_modules/.cache/eslint
-      # ESLint có kiểm tra kiểu trên cả repo: mặc định ~4 GB heap không còn đủ (#98 hết bộ nhớ). 6 GB cũng hết khi
-      # lint lại toàn bộ trên main sau gói US Market (2026-11-28, hai lần liên tiếp); runner có 16 GB nên nâng lên 10 GB.
-      - run: pnpm lint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/
+          path: .turbo/cache
+          key: turbo-lint-${{ github.sha }}
+          restore-keys: turbo-lint-
+      # Runner 2 vCPU / 16 GB: tối đa 2 package cùng lúc. Heap 6 GB mỗi tiến trình: đỉnh RSS đo trên CI (cold, #609)
+      # là 4.1 GB (web); trước đây một tiến trình cho cả repo vượt 6 GB và phải dùng 10 GB (#607).
+      - run: pnpm lint --concurrency=2
         env:
-          NODE_OPTIONS: --max-old-space-size=10240
+          NODE_OPTIONS: --max-old-space-size=6144
 
   static:
     runs-on: ubuntu-latest

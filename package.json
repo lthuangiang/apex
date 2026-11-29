@@ -9,7 +9,8 @@
   "scripts": {
     "dev": "turbo run dev",
     "build": "turbo run build",
-    "lint": "eslint . --max-warnings 0",
+    "lint": "turbo run lint lint:root",
+    "lint:root": "eslint . --max-warnings 0 --ignore-pattern \"apps/**\" --ignore-pattern \"packages/**\" --ignore-pattern \"e2e/**\"",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "turbo run typecheck",

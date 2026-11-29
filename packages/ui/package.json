@@ -10,6 +10,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint . --max-warnings 0",
     "test": "vitest run",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build --quiet -o storybook-static",

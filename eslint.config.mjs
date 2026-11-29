@@ -1,10 +1,32 @@
 // @ts-check
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
 import js from "@eslint/js";
 import prettier from "eslint-config-prettier";
 import importPlugin from "eslint-plugin-import";
 import jsxA11y from "eslint-plugin-jsx-a11y";
 import globals from "globals";
 import { config, configs as tsConfigs } from "typescript-eslint";
+
+// #609: lint chạy theo package, cwd là thư mục package chứ không phải gốc repo. Resolver typescript glob `project`
+// theo cwd (và không nhận glob tuyệt đối), nên liệt kê sẵn tsconfig của {apps,packages}/* bằng đường dẫn tuyệt đối.
+const ROOT = import.meta.dirname;
+const RESOLVER_PROJECTS = [
+  join(ROOT, "tsconfig.json"),
+  ...["apps", "packages"].flatMap((dir) =>
+    readdirSync(join(ROOT, dir), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => join(ROOT, dir, entry.name, "tsconfig.json"))
+      .filter((file) => existsSync(file)),
+  ),
+];
+
+// #609: vòng import dài nhất (số bước import) mà `import/no-cycle` dò. Vòng hay gặp là hai module gọi lẫn nhau hoặc
+// barrel `index.ts` ↔ file con (2–3 bước); 8 bước vẫn đủ cho chuỗi barrel lồng nhau (page → feature/index →
+// component → hook → lib/index → …). Đo ở web: giới hạn này gần như không giảm bộ nhớ (maxDepth 2: 4.7 GB, 8: 4.9 GB
+// RSS trên macOS), vì luật vẫn phải đọc export của mọi file được import; nó chỉ chặn việc duyệt cây import quá sâu.
+const MAX_CYCLE_DEPTH = 8;
 
 export default config(
   {
@@ -40,7 +62,7 @@ export default config(
     settings: {
       "import/resolver": {
         typescript: {
-          project: ["tsconfig.json", "{apps,packages}/*/tsconfig.json"],
+          project: RESOLVER_PROJECTS,
           noWarnOnMultipleProjects: true,
         },
       },
@@ -51,7 +73,9 @@ export default config(
       "@typescript-eslint/switch-exhaustiveness-check": "error",
       "@typescript-eslint/only-throw-error": "error",
       // C16: sắp xếp import, cấm import vòng.
-      "import/no-cycle": "error",
+      // #609: không đi vào node_modules (`ignoreExternal`) và chỉ dò vòng dài tối đa MAX_CYCLE_DEPTH bước import, để
+      // lint web không giữ đồ thị import của cả dependency trong bộ nhớ. Xem lý do chọn số ở MAX_CYCLE_DEPTH.
+      "import/no-cycle": ["error", { maxDepth: MAX_CYCLE_DEPTH, ignoreExternal: true }],
       "import/order": [
         "error",
         {

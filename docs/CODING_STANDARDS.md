@@ -148,6 +148,7 @@ UI không hiển thị `message` thô của server cho người dùng; UI map `c
 
 ## C16. Lint và format
 - ESLint với `typescript-eslint` (strict + stylistic), `eslint-plugin-import` (sắp xếp import, cấm import vòng), `eslint-plugin-jsx-a11y`.
+- Lint chạy theo package (#609): mỗi app / package có script `lint` dùng chung `eslint.config.mjs` gốc; `pnpm lint` = `turbo run lint lint:root` (`lint:root` lint file ở gốc repo). Cache Turbo theo package; hash gồm file của package, của mọi package nó dùng (task `transit`), `eslint.config.mjs`, tsconfig gốc và `pnpm-lock.yaml`. `import/no-cycle` dò vòng tối đa 8 bước, bỏ qua `node_modules`.
 - Prettier: `printWidth 100`, `singleQuote false`, `trailingComma all`.
 - `lint-staged` + `husky` chạy lint và format cho file đã stage. Tạm bỏ cho tới khi repo dùng git (DEC-18).
 - Không tắt rule bằng comment khi không có lý do; nếu bắt buộc thì ghi lý do ngay trên dòng đó.

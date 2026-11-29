@@ -8,6 +8,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint . --max-warnings 0",
     "test": "vitest run",
     "test:smoke": "SODEX_SMOKE=1 vitest run"
   },
