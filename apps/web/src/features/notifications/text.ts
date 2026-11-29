@@ -8,7 +8,11 @@ import {
   rewardsDrawWonDataSchema,
   rewardsWeekPointsDataSchema,
   rewardsWeekSnapshotDataSchema,
+  formatListingUsd,
   formatWealthAmount,
+  newListingDataSchema,
+  newListingShortLabel,
+  newListingWhat,
   wealthRecurringIssueDataSchema,
   wealthRequestSettledDataSchema,
 } from "@drift/shared";
@@ -299,6 +303,33 @@ export function useNotificationText(): (n: NotificationItem) => NotificationText
             t("panel.wealth.scheduled", { date: x.scheduledDate }),
             ...(amount === null ? [] : [t("panel.wealth.usd", { amount })]),
             t("panel.wealth.source"),
+          ].join(" · "),
+        };
+      }
+      // Radar tài sản mới (#618, DEC-411): tên tài sản, loại, sổ lệnh 10 mức lúc phát hiện nếu có (không ghi 0).
+      case "new_listing": {
+        const d = newListingDataSchema.safeParse(n.data);
+        if (!d.success) return { title: t("types.new_listing"), body: null };
+        const x = d.data;
+        const asset =
+          x.kind === "fund" ? (x.name ?? x.symbol) : newListingShortLabel(x.kind, x.symbol);
+        const kind = newListingWhat(x.kind, x.symbol);
+        const what =
+          kind === "perps" && x.maxLeverage !== null
+            ? t("panel.newListing.perpsMax", { lev: x.maxLeverage })
+            : t(`panel.newListing.what.${kind}`);
+        const bids = x.depth === null ? null : formatListingUsd(x.depth.bidsNotional);
+        const asks = x.depth === null ? null : formatListingUsd(x.depth.asksNotional);
+        return {
+          title:
+            x.kind !== "fund" && x.name !== null
+              ? t("panel.newListing.title", { asset, name: x.name })
+              : t("panel.newListing.titleNoName", { asset }),
+          body: [
+            what,
+            ...(bids === null || asks === null
+              ? []
+              : [t("panel.newListing.depth", { bids, asks })]),
           ].join(" · "),
         };
       }

@@ -139,6 +139,8 @@ export interface AppDeps {
   usMarket?: { enabled: () => boolean; wealth: WealthReader; rest?: UsMarketRest };
   /** #594 / DEC-404: `WEALTH_WATCH_ENABLED` (cảnh báo SoDEX Wealth). Thiếu = tắt (team vẫn dùng được khi US Market bật). */
   wealthWatchEnabled?: () => boolean;
+  /** #618 / DEC-411: `NEW_LISTINGS_ENABLED` (nhóm thông báo `newListings`). Thiếu = tắt (team vẫn thấy khi US Market bật). */
+  newListingsEnabled?: () => boolean;
   /**
    * #590 (DEC-402 bổ sung 2026-11-28): market áp giới hạn theo sổ lệnh lúc tạo / sửa bot (`DEPTH_CAP_MARKETS`). Thiếu =
    * danh sách mặc định. Trả về web qua `/features.depthCapMarkets`.
@@ -194,6 +196,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const wealthSwitches: WealthWatchSwitches = {
     usMarket: deps.usMarket?.enabled ?? (() => false),
     enabled: deps.wealthWatchEnabled ?? (() => false),
+  };
+  // #618: cùng quy tắc "US Market bật và (công tắc hoặc role team)" cho nhóm thông báo radar tài sản mới.
+  const newListingsSwitches: WealthWatchSwitches = {
+    usMarket: deps.usMarket?.enabled ?? (() => false),
+    enabled: deps.newListingsEnabled ?? (() => false),
   };
   app.get("/api/v1/features", async (request) => {
     const on = request.auth === null ? false : await volumeBotsOn(deps.db, request.auth.userId);
@@ -288,6 +295,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     rewardsVisible: (userId: string) => rewardsVisibleTo(deps.db, deps.rewardsEnabled, userId),
     // #594: nhóm thông báo SoDEX Wealth chỉ với user dùng được cảnh báo Wealth (cùng điều kiện với /features).
     wealthVisible: (userId: string) => wealthAlertsVisibleTo(deps.db, wealthSwitches, userId),
+    // #618: nhóm thông báo radar tài sản mới.
+    newListingsVisible: (userId: string) =>
+      wealthAlertsVisibleTo(deps.db, newListingsSwitches, userId),
   };
   registerAccountRoutes(app, accountDeps);
   const recoDeps = { db: deps.db, reco: deps.reco, rest: deps.sodex.rest, now };

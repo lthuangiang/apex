@@ -1121,6 +1121,39 @@ export const wealthWatch = pgTable(
   (t) => [index("wealth_watch_next_check_idx").on(t.nextCheckAt)],
 );
 
+/**
+ * Radar tài sản mới trên SoDEX (#618, DEC-411): mọi market spot / perps và quỹ SoDEX Wealth DeskLabs từng thấy (dữ liệu
+ * công khai, không user, không địa chỉ). Scheduler ghi; api đọc cho bảng "New on SoDEX".
+ */
+export const newListings = pgTable(
+  "new_listings",
+  {
+    /** `spot:<symbol>`, `perps:<symbol>`, `fund:<fundId>` (`newListingKey`). */
+    key: text("key").primaryKey(),
+    /** `spot` | `perps` | `fund`. */
+    kind: text("kind").notNull(),
+    /** Tên market SoDEX hoặc `fundId`. */
+    symbol: text("symbol").notNull(),
+    /** Tên quỹ do SoDEX trả (quỹ); null với market. */
+    name: text("name"),
+    /** `status` của symbol (`TRADING` / `HALT`) hoặc `fundStatus` của quỹ, lần đọc gần nhất. */
+    status: text("status"),
+    maxLeverage: integer("max_leverage"),
+    /** Có từ lượt đặt mốc đầu tiên của loại này: không bao giờ báo, không hiện trong bảng. */
+    baseline: boolean("baseline").notNull().default(false),
+    firstSeenAt: tstz("first_seen_at").notNull(),
+    /** Lần đầu DeskLabs thấy market `TRADING` (quỹ: lần đầu thấy); null = chưa từng giao dịch (hoặc dòng mốc). */
+    firstSeenTradingAt: tstz("first_seen_trading_at"),
+    /** Đã ghi thông báo (hoặc bỏ qua vì chặn tràn); null = chưa. Chống gửi lại. */
+    notifiedAt: tstz("notified_at"),
+    lastSeenAt: tstz("last_seen_at").notNull(),
+    /** Còn trong danh sách SoDEX ở lần đọc gần nhất của loại này. */
+    present: boolean("present").notNull().default(true),
+    ...timestamps,
+  },
+  (t) => [index("new_listings_first_trading_idx").on(t.firstSeenTradingAt)],
+);
+
 /** Số dư tài khoản builder của DRIFT theo ngày và engine (đối soát builder revenue). */
 export const builderBalanceSnapshots = pgTable(
   "builder_balance_snapshots",

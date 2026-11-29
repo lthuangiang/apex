@@ -191,6 +191,28 @@
       "shares": "Shares: {shares}",
       "scheduled": "Scheduled for {date}",
       "source": "As reported by SoDEX Wealth."
+    },
+    "newListing": {
+      "update": "🆕 <b>New on SoDEX</b>",
+      "title": "🆕 <b>New on SoDEX: {asset} ({name})</b>",
+      "titleNoName": "🆕 <b>New on SoDEX: {asset}</b>",
+      "what": {
+        "spot_stock": "Spot stock",
+        "spot": "Spot",
+        "perps": "Perps",
+        "fund": "Wealth fund"
+      },
+      "perpsMax": "Perps · max {lev}x",
+      "started": "{what} · started trading today",
+      "fundListed": "{what} · listed today",
+      "depth": "Order book, 10 levels: ${bids} / ${asks}",
+      "merged": "🆕 <b>{n} new on SoDEX</b>",
+      "buttons": {
+        "add_to_index": "Add to an index",
+        "invest": "Invest",
+        "start_bot": "Start a bot",
+        "usMarket": "Open US Market"
+      }
     }
   },
   "copySkip": {
@@ -251,5 +273,12 @@
     "adaptive_dca": "AI Adaptive DCA",
     "copy_trade": "Copy Trade"
   },
-  "_pendingReview": []
+  "_pendingReview": [
+    "telegram.newListing.update",
+    "telegram.newListing.titleNoName",
+    "telegram.newListing.what.spot",
+    "telegram.newListing.perpsMax",
+    "telegram.newListing.fundListed",
+    "telegram.newListing.merged"
+  ]
 }

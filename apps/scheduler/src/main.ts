@@ -45,6 +45,8 @@ import { computeDailyStats, utcDate } from "./market-stats";
 import { checkMcpAlerts, redisAlertStore } from "./mcp-alerts";
 import { purgeMcp } from "./mcp-purge";
 import { fitMmModelDaily } from "./mm-model";
+import { parseNewListingsInterval } from "./new-listings/interval";
+import { runNewListingsTick } from "./new-listings/job";
 import { parseRewardsWatchInterval } from "./rewards-watch/interval";
 import {
   purgeRewardsWatch,
@@ -131,6 +133,16 @@ const env = z
      * `/wealth/me` dùng chung một trần; job chỉ lấy khi trần còn trên 50%.
      */
     WEALTH_READ_MAX_WEIGHT_PER_MIN: z.coerce.number().int().positive().default(600).catch(600),
+    /**
+     * #618 / DEC-411: radar tài sản mới. Job luôn ghi bảng `new_listings`; tắt (mặc định) thì chỉ gửi tin cho role team.
+     * Cùng giá trị với api (nhóm thông báo `newListings` trong Settings).
+     */
+    NEW_LISTINGS_ENABLED: z
+      .enum(["true", "false"])
+      .default("false")
+      .catch("false")
+      .transform((v) => v === "true"),
+    // #618: `NEW_LISTINGS_INTERVAL_MIN` (phút, 5–60) đọc riêng qua `parseNewListingsInterval` để log warn khi sai.
   })
   .parse(process.env);
 const log = pino({ level: env.LOG_LEVEL, base: { service: "scheduler" } });
@@ -147,6 +159,13 @@ if (wealthInterval.invalid !== null)
   log.warn(
     { received: wealthInterval.invalid.received, using: wealthInterval.minutes },
     "WEALTH_WATCH_INTERVAL_MIN invalid (expected an integer 5-60), using default",
+  );
+// #618: chu kỳ job radar tài sản mới (phút, 5–60, mặc định 15). Sai giá trị thì dùng mặc định.
+const newListingsInterval = parseNewListingsInterval(process.env.NEW_LISTINGS_INTERVAL_MIN);
+if (newListingsInterval.invalid !== null)
+  log.warn(
+    { received: newListingsInterval.invalid.received, using: newListingsInterval.minutes },
+    "NEW_LISTINGS_INTERVAL_MIN invalid (expected an integer 5-60), using default",
   );
 // #558 (DEC-398): cert mTLS của scheduler cho signer (giải mã phiên rewards). Thiếu cert (prod chưa tạo lại cert) thì
 // job rewards tắt, log một lần, scheduler vẫn chạy mọi việc khác.
@@ -573,6 +592,34 @@ async function wealthTick() {
   }
 }
 let wealthTimer: ReturnType<typeof setInterval> | null = null;
+// #618 (DEC-411): radar tài sản mới. REST nền (`rest`, bucket IP chung, dự trữ 30%) + client Wealth của job Wealth (trần
+// chung, chỉ lấy khi còn > 50%). Hai lượt không chạy chồng.
+let newListingsRunning = false;
+async function newListingsTick() {
+  if (newListingsRunning) return;
+  newListingsRunning = true;
+  try {
+    const r = await runNewListingsTick({
+      db,
+      now: () => new Date(),
+      rest: {
+        getSpotSymbols: () => rest.getSpotSymbols(),
+        getPerpsSymbols: () => rest.getPerpsSymbols(),
+        getOrderbook: (...a) => rest.getOrderbook(...a),
+      },
+      wealth: wealthReader,
+      enabled: env.NEW_LISTINGS_ENABLED,
+      log: log.child({ job: "new-listings" }),
+    });
+    // Chỉ số đếm (không user, không địa chỉ).
+    if (r.baselined.length > 0 || r.notices > 0 || r.flood)
+      log.info({ ...r, enabled: env.NEW_LISTINGS_ENABLED }, "new listings checked");
+    else if (r.skipped.length > 0) log.debug({ skipped: r.skipped }, "new listings: kinds skipped");
+  } finally {
+    newListingsRunning = false;
+  }
+}
+let newListingsTimer: ReturnType<typeof setInterval> | null = null;
 let signalTimer: ReturnType<typeof setInterval> | null = null;
 let watchTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -628,6 +675,13 @@ const stopLeader = runAsLeader(new Lease(redis, "lease:scheduler"), {
         log.error({ err: error }, "wealth watch tick failed");
       });
     }, WEALTH_TICK_MS);
+    const runNewListings = () => {
+      void newListingsTick().catch((error: unknown) => {
+        log.error({ err: error }, "new listings tick failed");
+      });
+    };
+    runNewListings();
+    newListingsTimer = setInterval(runNewListings, newListingsInterval.minutes * 60_000);
     riskTimer = setInterval(() => {
       // Theo dõi MCP (DEC-225): mỗi phút, cửa sổ 5 phút.
       void checkMcpAlerts(db, mcpAlertStore, Date.now())
@@ -719,6 +773,8 @@ const stopLeader = runAsLeader(new Lease(redis, "lease:scheduler"), {
     rewardsTimer = null;
     if (wealthTimer !== null) clearInterval(wealthTimer);
     wealthTimer = null;
+    if (newListingsTimer !== null) clearInterval(newListingsTimer);
+    newListingsTimer = null;
     timer = null;
     riskTimer = null;
   },

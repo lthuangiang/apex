@@ -111,6 +111,8 @@ export interface AccountDeps extends TwoFactorDeps {
   rewardsVisible?: (userId: string) => Promise<boolean>;
   /** #594: user có dùng được cảnh báo SoDEX Wealth không (cùng điều kiện với /features.wealthAlerts). */
   wealthVisible?: (userId: string) => Promise<boolean>;
+  /** #618: nhóm `newListings` chỉ hiện khi US Market bật và (`NEW_LISTINGS_ENABLED` hoặc role team). */
+  newListingsVisible?: (userId: string) => Promise<boolean>;
 }
 
 /**
@@ -663,6 +665,7 @@ export async function notificationSettingsOf(deps: AccountDeps, userId: string) 
   const team = u?.role === UserRole.team;
   const rewards = (await deps.rewardsVisible?.(userId)) === true;
   const wealth = (await deps.wealthVisible?.(userId)) === true;
+  const listings = (await deps.newListingsVisible?.(userId)) === true;
   return {
     // Nhóm hệ thống không có trong bảng Settings (DEC-183); nhóm `teamOps` chỉ hiện với role team (DEC-184); nhóm
     // `rewards` chỉ hiện với user thấy SoDEX rewards (#558, cùng điều kiện với /features.sodexRewards).
@@ -672,6 +675,8 @@ export async function notificationSettingsOf(deps: AccountDeps, userId: string) 
       .filter((group) => rewards || group !== "rewards")
       // #594: nhóm `wealth` chỉ với user dùng được cảnh báo SoDEX Wealth.
       .filter((group) => wealth || group !== "wealth")
+      // #618: nhóm `newListings` chỉ khi radar tài sản mới gửi tin cho user này.
+      .filter((group) => listings || group !== "newListings")
       .map((group) => {
         const alwaysOn = ALWAYS_ON_GROUPS.includes(group);
         const val = (c: NotificationChannel) =>
@@ -707,6 +712,8 @@ export async function setNotification(
     throw new AppError(ErrorCode.forbidden, "SoDEX rewards notifications are not available yet.");
   if (group === "wealth" && (await deps.wealthVisible?.(userId)) !== true)
     throw new AppError(ErrorCode.forbidden, "SoDEX Wealth notifications are not available yet.");
+  if (group === "newListings" && (await deps.newListingsVisible?.(userId)) !== true)
+    throw new AppError(ErrorCode.forbidden, "New listing notifications are not available yet.");
   if (TELEGRAM_ONLY_GROUPS.includes(group) && channel !== "telegram")
     throw new AppError(
       ErrorCode.validationFailed,

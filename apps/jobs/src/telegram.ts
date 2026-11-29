@@ -1,5 +1,5 @@
 import { bots, notifications, telegramLinks, users, type Db } from "@drift/db";
-import { DeferError, isBlockedResult, type BotApi } from "@drift/runtime";
+import { DeferError, isBlockedResult, type BotApi, type SendMessage } from "@drift/runtime";
 import {
   groupOf,
   NOTIFICATION_GROUPS,
@@ -11,7 +11,7 @@ import { and, asc, desc, eq, inArray, lte } from "drizzle-orm";
 import { z } from "zod";
 
 import { attachStoppedRuns } from "./stopped-run";
-import { renderTelegram, type RenderRow } from "./telegram-render";
+import { renderTelegram, type Rendered, type RenderRow } from "./telegram-render";
 
 // Worker gửi tin Telegram (docs/NOTIFICATIONS.md mục 6, DEC-170). `jobs.notify` ghi bản `channel = telegram`
 // (`delivery_status = queued`) và đẩy `jobs.telegram_alert` (Bot problems, ưu tiên) hoặc `jobs.telegram`.
@@ -69,6 +69,16 @@ export async function reserveSend(
   const global = await counter.incr(`tg:rl:all:${String(sec)}`, 2_000);
   if (global > (urgent ? ALERT_GLOBAL_PER_SEC : NORMAL_GLOBAL_PER_SEC)) return wait;
   return 0;
+}
+
+/**
+ * Bàn phím của tin: một nút như mọi tin trước #618; chỉ tin có `extra` (tài sản mới, DEC-411) thêm hàng thứ hai. Test
+ * `telegram-reply-markup.test.ts` khẳng định các loại tin hiện có vẫn đúng một nút.
+ */
+export function replyMarkup(msg: Rendered): NonNullable<SendMessage["reply_markup"]> {
+  return {
+    inline_keyboard: msg.extra === undefined ? [[msg.button]] : [[msg.button], [msg.extra]],
+  };
 }
 
 export async function handleTelegram(
@@ -187,7 +197,7 @@ export async function handleTelegram(
       text: msg.text,
       parse_mode: "HTML",
       link_preview_options: { is_disabled: true },
-      reply_markup: { inline_keyboard: [[msg.button]] },
+      reply_markup: replyMarkup(msg),
     });
     const ids = rows.map((r) => r.id);
     const sentAt = deps.now();

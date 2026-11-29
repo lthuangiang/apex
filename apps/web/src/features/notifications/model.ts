@@ -1,5 +1,6 @@
 import {
   groupOf,
+  NEW_LISTINGS_HREF,
   ReasonCode,
   REWARDS_TOAST_TYPES,
   rewardsBoxReceivedDataSchema,
@@ -143,6 +144,9 @@ export function targetOf(n: Pick<NotificationItem, "type" | "data">, aiDesk: boo
     case "wealth_request_settled":
     case "wealth_recurring_issue":
       return "/portfolio?tab=wealth";
+    // Radar tài sản mới (#618): bảng "New on SoDEX" trong US Market.
+    case "new_listing":
+      return NEW_LISTINGS_HREF;
   }
 }
 

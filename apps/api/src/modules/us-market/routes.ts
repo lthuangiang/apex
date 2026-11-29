@@ -32,6 +32,13 @@ export function registerUsMarketRoutes(app: FastifyInstance, options: UsMarketRo
     return options.service.stocks();
   });
 
+  // Radar tài sản mới (#618, DEC-411): tài sản DeskLabs thấy mới trên SoDEX trong N ngày, sổ lệnh hiện tại nếu có.
+  app.get("/api/v1/markets/new", async (request) => {
+    ensureEnabled();
+    requireAuth(request);
+    return options.service.newListings();
+  });
+
   // Theo master wallet của tài khoản đang đăng nhập (sodex_accounts connected); không nhận địa chỉ từ ngoài.
   // `?include=recurringBuys,pnlHistory` mới đọc hai phần đó (#592). Hết ngân sách weight → 429 kèm `retryAfterMs`.
   app.get("/api/v1/wealth/me", async (request) => {

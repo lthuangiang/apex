@@ -117,6 +117,8 @@ export const SETTINGS_GROUP_ORDER: readonly NotificationGroup[] = [
   "copyTrading",
   // #594: chỉ hiện khi api trả nhóm này (user dùng được cảnh báo SoDEX Wealth).
   "wealth",
+  // #618: radar tài sản mới.
+  "newListings",
   // Chỉ role team thấy (API chỉ trả nhóm này cho team, DEC-184).
   "teamOps",
 ];

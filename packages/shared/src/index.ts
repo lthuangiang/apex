@@ -67,3 +67,4 @@ export * from "./api/us-market";
 export * from "./api/stock-index";
 export * from "./stock-tokens";
 export * from "./api/wealth-watch";
+export * from "./api/new-listings";

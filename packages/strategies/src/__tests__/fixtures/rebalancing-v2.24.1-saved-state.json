@@ -1,0 +1,1698 @@
+[
+  {
+    "name": "threshold-pending-orders",
+    "saved": {
+      "phase": "running",
+      "prices": {
+        "vNVDA_vUSDC": "120",
+        "vAAPL_vUSDC": "300"
+      },
+      "holdings": {
+        "NVDA": "2.40205",
+        "AAPL": "1.4225"
+      },
+      "cash": "130.59384716649999999",
+      "fees": "0.43448583350000001",
+      "pending": {
+        "d2hcdis-1-shk96nxd2lyo-0": {
+          "asset": "AAPL",
+          "side": "sell",
+          "qty": "0.5805",
+          "filled": "0"
+        },
+        "d2hcdis-1-22f13ohqc57q1-0": {
+          "asset": "NVDA",
+          "side": "buy",
+          "qty": "1.8204",
+          "filled": "0"
+        }
+      },
+      "rebalances": 2,
+      "lastRebalanceAt": 1796007660000,
+      "round": 3,
+      "building": null,
+      "books": {
+        "vNVDA_vUSDC": {
+          "bid": "119",
+          "ask": "120",
+          "bidNotional": "50000",
+          "askNotional": "50000"
+        },
+        "vAAPL_vUSDC": {
+          "bid": "299",
+          "ask": "300",
+          "bidNotional": "50000",
+          "askNotional": "50000"
+        }
+      },
+      "booksAt": 1796007660000,
+      "pendingSince": 1796007660000,
+      "recent": {
+        "d2hcdis-1-wyskirrbc0xi-0": {
+          "asset": "AAPL",
+          "side": "buy",
+          "qty": "0.7519",
+          "filled": "0.7519"
+        },
+        "d2hcdis-1-2j504s8qzemz3-0": {
+          "asset": "NVDA",
+          "side": "buy",
+          "qty": "1.8361",
+          "filled": "0.91805"
+        },
+        "d2hcdis-1-2edzg88xio9a9-0": {
+          "asset": "AAPL",
+          "side": "buy",
+          "qty": "0.6706",
+          "filled": "0.6706"
+        },
+        "d2hcdis-1-33qzzw09tejxg-0": {
+          "asset": "NVDA",
+          "side": "buy",
+          "qty": "1.484",
+          "filled": "1.484"
+        }
+      }
+    },
+    "placed": 6,
+    "golden": [
+      {
+        "event": "timer",
+        "at": 1796007720000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.40205",
+            "AAPL": "1.4225"
+          },
+          "cash": "130.59384716649999999",
+          "fees": "0.43448583350000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 2,
+          "lastRebalanceAt": 1796007660000,
+          "round": 3,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "timer",
+        "at": 1796007800000,
+        "actions": [
+          {
+            "type": "place",
+            "order": {
+              "clOrdID": "d2hcdis-1-w9j5u1hp4a7n-0",
+              "market": "vAAPL_vUSDC",
+              "engine": "spot",
+              "side": "sell",
+              "type": "limit",
+              "price": "298.11",
+              "quantity": "0.5805",
+              "timeInForce": "IOC",
+              "reduceOnly": false,
+              "tag": "rebal:AAPL"
+            }
+          },
+          {
+            "type": "place",
+            "order": {
+              "clOrdID": "d2hcdis-1-2hobl1a73mppa-0",
+              "market": "vNVDA_vUSDC",
+              "engine": "spot",
+              "side": "buy",
+              "type": "limit",
+              "price": "120.36",
+              "quantity": "1.8204",
+              "timeInForce": "IOC",
+              "reduceOnly": false,
+              "tag": "rebal:NVDA"
+            }
+          },
+          {
+            "type": "log",
+            "decision": "Rebalanced",
+            "why": "Largest drift 25.91%."
+          }
+        ],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.40205",
+            "AAPL": "1.4225"
+          },
+          "cash": "130.59384716649999999",
+          "fees": "0.43448583350000001",
+          "pending": {
+            "d2hcdis-1-w9j5u1hp4a7n-0": {
+              "asset": "AAPL",
+              "side": "sell",
+              "qty": "0.5805",
+              "filled": "0"
+            },
+            "d2hcdis-1-2hobl1a73mppa-0": {
+              "asset": "NVDA",
+              "side": "buy",
+              "qty": "1.8204",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1796007800000,
+          "rebalances": 3,
+          "lastRebalanceAt": 1796007800000,
+          "round": 4,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "orderReject",
+        "at": 1796007800000,
+        "actions": [
+          {
+            "type": "pause",
+            "reason": "ORDER_REJECTED"
+          }
+        ],
+        "state": {
+          "phase": "halted",
+          "holdings": {
+            "NVDA": "2.40205",
+            "AAPL": "1.4225"
+          },
+          "cash": "130.59384716649999999",
+          "fees": "0.43448583350000001",
+          "pending": {
+            "d2hcdis-1-w9j5u1hp4a7n-0": {
+              "asset": "AAPL",
+              "side": "sell",
+              "qty": "0.5805",
+              "filled": "0"
+            },
+            "d2hcdis-1-2hobl1a73mppa-0": {
+              "asset": "NVDA",
+              "side": "buy",
+              "qty": "1.8204",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1796007800000,
+          "rebalances": 3,
+          "lastRebalanceAt": 1796007800000,
+          "round": 4,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "fill",
+        "at": 1796007800000,
+        "actions": [],
+        "state": {
+          "phase": "halted",
+          "holdings": {
+            "NVDA": "4.22245",
+            "AAPL": "1.4225"
+          },
+          "cash": "-88.61904850550000001",
+          "fees": "0.54403750550000001",
+          "pending": {
+            "d2hcdis-1-w9j5u1hp4a7n-0": {
+              "asset": "AAPL",
+              "side": "sell",
+              "qty": "0.5805",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1796007800000,
+          "rebalances": 3,
+          "lastRebalanceAt": 1796007800000,
+          "round": 4,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1796011200000,
+        "actions": [],
+        "state": {
+          "phase": "halted",
+          "holdings": {
+            "NVDA": "4.22245",
+            "AAPL": "1.4225"
+          },
+          "cash": "-88.61904850550000001",
+          "fees": "0.54403750550000001",
+          "pending": {
+            "d2hcdis-1-w9j5u1hp4a7n-0": {
+              "asset": "AAPL",
+              "side": "sell",
+              "qty": "0.5805",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1796007800000,
+          "rebalances": 3,
+          "lastRebalanceAt": 1796007800000,
+          "round": 4,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1796011200001,
+        "actions": [],
+        "state": {
+          "phase": "halted",
+          "holdings": {
+            "NVDA": "4.22245",
+            "AAPL": "1.4225"
+          },
+          "cash": "-88.61904850550000001",
+          "fees": "0.54403750550000001",
+          "pending": {
+            "d2hcdis-1-w9j5u1hp4a7n-0": {
+              "asset": "AAPL",
+              "side": "sell",
+              "qty": "0.5805",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1796007800000,
+          "rebalances": 3,
+          "lastRebalanceAt": 1796007800000,
+          "round": 4,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "timer",
+        "at": 1796011260000,
+        "actions": [],
+        "state": {
+          "phase": "halted",
+          "holdings": {
+            "NVDA": "4.22245",
+            "AAPL": "1.4225"
+          },
+          "cash": "-88.61904850550000001",
+          "fees": "0.54403750550000001",
+          "pending": {
+            "d2hcdis-1-w9j5u1hp4a7n-0": {
+              "asset": "AAPL",
+              "side": "sell",
+              "qty": "0.5805",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1796007800000,
+          "rebalances": 3,
+          "lastRebalanceAt": 1796007800000,
+          "round": 4,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "resumed",
+        "at": 1796014800000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "4.22245",
+            "AAPL": "1.4225"
+          },
+          "cash": "-88.61904850550000001",
+          "fees": "0.54403750550000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 3,
+          "lastRebalanceAt": 1796007800000,
+          "round": 4,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "timer",
+        "at": 1796014860000,
+        "actions": [
+          {
+            "type": "place",
+            "order": {
+              "clOrdID": "d2hcdis-1-3270x7n32ina3-0",
+              "market": "vNVDA_vUSDC",
+              "engine": "spot",
+              "side": "sell",
+              "type": "limit",
+              "price": "203.39",
+              "quantity": "1.3301",
+              "timeInForce": "IOC",
+              "reduceOnly": false,
+              "tag": "rebal:NVDA"
+            }
+          },
+          {
+            "type": "place",
+            "order": {
+              "clOrdID": "d2hcdis-1-2zt7ym0ihi442-0",
+              "market": "vAAPL_vUSDC",
+              "engine": "spot",
+              "side": "buy",
+              "type": "limit",
+              "price": "151.45",
+              "quantity": "0.5462",
+              "timeInForce": "IOC",
+              "reduceOnly": false,
+              "tag": "rebal:AAPL"
+            }
+          },
+          {
+            "type": "log",
+            "decision": "Rebalanced",
+            "why": "Largest drift 27.28%."
+          }
+        ],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "4.22245",
+            "AAPL": "1.4225"
+          },
+          "cash": "-88.61904850550000001",
+          "fees": "0.54403750550000001",
+          "pending": {
+            "d2hcdis-1-3270x7n32ina3-0": {
+              "asset": "NVDA",
+              "side": "sell",
+              "qty": "1.3301",
+              "filled": "0"
+            },
+            "d2hcdis-1-2zt7ym0ihi442-0": {
+              "asset": "AAPL",
+              "side": "buy",
+              "qty": "0.5462",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1796014860000,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "fill",
+        "at": 1796014860000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.4225"
+          },
+          "cash": "181.77472597499999999",
+          "fees": "0.67930202500000001",
+          "pending": {
+            "d2hcdis-1-2zt7ym0ihi442-0": {
+              "asset": "AAPL",
+              "side": "buy",
+              "qty": "0.5462",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1796014860000,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "fill",
+        "at": 1796014860000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1796018400000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1796018400001,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "timer",
+        "at": 1796018460000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1796022000000,
+        "actions": [
+          {
+            "type": "stop",
+            "reason": "STOP_LOSS",
+            "close": false
+          }
+        ],
+        "state": {
+          "phase": "halted",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1796022000001,
+        "actions": [],
+        "state": {
+          "phase": "halted",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      }
+    ],
+    "end": {
+      "phase": "halted",
+      "holdings": {
+        "NVDA": "2.89235",
+        "AAPL": "1.9687"
+      },
+      "cash": "99.01137497999999999",
+      "fees": "0.72066302000000001",
+      "pending": {},
+      "pendingSince": null,
+      "rebalances": 4,
+      "lastRebalanceAt": 1796014860000,
+      "round": 5,
+      "building": null,
+      "resumes": 1
+    }
+  },
+  {
+    "name": "threshold-paused",
+    "saved": {
+      "phase": "halted",
+      "prices": {
+        "vNVDA_vUSDC": "120",
+        "vAAPL_vUSDC": "300"
+      },
+      "holdings": {
+        "NVDA": "4.22245",
+        "AAPL": "1.4225"
+      },
+      "cash": "-88.61904850550000001",
+      "fees": "0.54403750550000001",
+      "pending": {
+        "d2hcdis-1-w9j5u1hp4a7n-0": {
+          "asset": "AAPL",
+          "side": "sell",
+          "qty": "0.5805",
+          "filled": "0"
+        }
+      },
+      "rebalances": 3,
+      "lastRebalanceAt": 1796007800000,
+      "round": 4,
+      "building": null,
+      "books": {
+        "vNVDA_vUSDC": {
+          "bid": "119",
+          "ask": "120",
+          "bidNotional": "50000",
+          "askNotional": "50000"
+        },
+        "vAAPL_vUSDC": {
+          "bid": "299",
+          "ask": "300",
+          "bidNotional": "50000",
+          "askNotional": "50000"
+        }
+      },
+      "booksAt": 1796007800000,
+      "pendingSince": 1796007800000,
+      "recent": {
+        "d2hcdis-1-wyskirrbc0xi-0": {
+          "asset": "AAPL",
+          "side": "buy",
+          "qty": "0.7519",
+          "filled": "0.7519"
+        },
+        "d2hcdis-1-2j504s8qzemz3-0": {
+          "asset": "NVDA",
+          "side": "buy",
+          "qty": "1.8361",
+          "filled": "0.91805"
+        },
+        "d2hcdis-1-2edzg88xio9a9-0": {
+          "asset": "AAPL",
+          "side": "buy",
+          "qty": "0.6706",
+          "filled": "0.6706"
+        },
+        "d2hcdis-1-33qzzw09tejxg-0": {
+          "asset": "NVDA",
+          "side": "buy",
+          "qty": "1.484",
+          "filled": "1.484"
+        },
+        "d2hcdis-1-shk96nxd2lyo-0": {
+          "asset": "AAPL",
+          "side": "sell",
+          "qty": "0.5805",
+          "filled": "0"
+        },
+        "d2hcdis-1-22f13ohqc57q1-0": {
+          "asset": "NVDA",
+          "side": "buy",
+          "qty": "1.8204",
+          "filled": "0"
+        },
+        "d2hcdis-1-2hobl1a73mppa-0": {
+          "asset": "NVDA",
+          "side": "buy",
+          "qty": "1.8204",
+          "filled": "1.8204"
+        }
+      }
+    },
+    "placed": 8,
+    "golden": [
+      {
+        "event": "resumed",
+        "at": 1796014800000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "4.22245",
+            "AAPL": "1.4225"
+          },
+          "cash": "-88.61904850550000001",
+          "fees": "0.54403750550000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 3,
+          "lastRebalanceAt": 1796007800000,
+          "round": 4,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "timer",
+        "at": 1796014860000,
+        "actions": [
+          {
+            "type": "place",
+            "order": {
+              "clOrdID": "d2hcdis-1-3270x7n32ina3-0",
+              "market": "vNVDA_vUSDC",
+              "engine": "spot",
+              "side": "sell",
+              "type": "limit",
+              "price": "203.39",
+              "quantity": "1.3301",
+              "timeInForce": "IOC",
+              "reduceOnly": false,
+              "tag": "rebal:NVDA"
+            }
+          },
+          {
+            "type": "place",
+            "order": {
+              "clOrdID": "d2hcdis-1-2zt7ym0ihi442-0",
+              "market": "vAAPL_vUSDC",
+              "engine": "spot",
+              "side": "buy",
+              "type": "limit",
+              "price": "151.45",
+              "quantity": "0.5462",
+              "timeInForce": "IOC",
+              "reduceOnly": false,
+              "tag": "rebal:AAPL"
+            }
+          },
+          {
+            "type": "log",
+            "decision": "Rebalanced",
+            "why": "Largest drift 27.28%."
+          }
+        ],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "4.22245",
+            "AAPL": "1.4225"
+          },
+          "cash": "-88.61904850550000001",
+          "fees": "0.54403750550000001",
+          "pending": {
+            "d2hcdis-1-3270x7n32ina3-0": {
+              "asset": "NVDA",
+              "side": "sell",
+              "qty": "1.3301",
+              "filled": "0"
+            },
+            "d2hcdis-1-2zt7ym0ihi442-0": {
+              "asset": "AAPL",
+              "side": "buy",
+              "qty": "0.5462",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1796014860000,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "fill",
+        "at": 1796014860000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.4225"
+          },
+          "cash": "181.77472597499999999",
+          "fees": "0.67930202500000001",
+          "pending": {
+            "d2hcdis-1-2zt7ym0ihi442-0": {
+              "asset": "AAPL",
+              "side": "buy",
+              "qty": "0.5462",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1796014860000,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "fill",
+        "at": 1796014860000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1796018400000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1796018400001,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "timer",
+        "at": 1796018460000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1796022000000,
+        "actions": [
+          {
+            "type": "stop",
+            "reason": "STOP_LOSS",
+            "close": false
+          }
+        ],
+        "state": {
+          "phase": "halted",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1796022000001,
+        "actions": [],
+        "state": {
+          "phase": "halted",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      }
+    ],
+    "end": {
+      "phase": "halted",
+      "holdings": {
+        "NVDA": "2.89235",
+        "AAPL": "1.9687"
+      },
+      "cash": "99.01137497999999999",
+      "fees": "0.72066302000000001",
+      "pending": {},
+      "pendingSince": null,
+      "rebalances": 4,
+      "lastRebalanceAt": 1796014860000,
+      "round": 5,
+      "building": null,
+      "resumes": 1
+    }
+  },
+  {
+    "name": "threshold-resumed",
+    "saved": {
+      "phase": "running",
+      "prices": {
+        "vNVDA_vUSDC": "205",
+        "vAAPL_vUSDC": "151"
+      },
+      "holdings": {
+        "NVDA": "4.22245",
+        "AAPL": "1.4225"
+      },
+      "cash": "-88.61904850550000001",
+      "fees": "0.54403750550000001",
+      "pending": {},
+      "rebalances": 3,
+      "lastRebalanceAt": 1796007800000,
+      "round": 4,
+      "building": null,
+      "books": {
+        "vNVDA_vUSDC": {
+          "bid": "119",
+          "ask": "120",
+          "bidNotional": "50000",
+          "askNotional": "50000"
+        },
+        "vAAPL_vUSDC": {
+          "bid": "299",
+          "ask": "300",
+          "bidNotional": "50000",
+          "askNotional": "50000"
+        }
+      },
+      "booksAt": 1796007800000,
+      "pendingSince": null,
+      "recent": {
+        "d2hcdis-1-wyskirrbc0xi-0": {
+          "asset": "AAPL",
+          "side": "buy",
+          "qty": "0.7519",
+          "filled": "0.7519"
+        },
+        "d2hcdis-1-2j504s8qzemz3-0": {
+          "asset": "NVDA",
+          "side": "buy",
+          "qty": "1.8361",
+          "filled": "0.91805"
+        },
+        "d2hcdis-1-2edzg88xio9a9-0": {
+          "asset": "AAPL",
+          "side": "buy",
+          "qty": "0.6706",
+          "filled": "0.6706"
+        },
+        "d2hcdis-1-33qzzw09tejxg-0": {
+          "asset": "NVDA",
+          "side": "buy",
+          "qty": "1.484",
+          "filled": "1.484"
+        },
+        "d2hcdis-1-shk96nxd2lyo-0": {
+          "asset": "AAPL",
+          "side": "sell",
+          "qty": "0.5805",
+          "filled": "0"
+        },
+        "d2hcdis-1-22f13ohqc57q1-0": {
+          "asset": "NVDA",
+          "side": "buy",
+          "qty": "1.8204",
+          "filled": "0"
+        },
+        "d2hcdis-1-2hobl1a73mppa-0": {
+          "asset": "NVDA",
+          "side": "buy",
+          "qty": "1.8204",
+          "filled": "1.8204"
+        },
+        "d2hcdis-1-w9j5u1hp4a7n-0": {
+          "asset": "AAPL",
+          "side": "sell",
+          "qty": "0.5805",
+          "filled": "0"
+        }
+      },
+      "resumes": 1
+    },
+    "placed": 8,
+    "golden": [
+      {
+        "event": "timer",
+        "at": 1796014860000,
+        "actions": [
+          {
+            "type": "place",
+            "order": {
+              "clOrdID": "d2hcdis-1-3270x7n32ina3-0",
+              "market": "vNVDA_vUSDC",
+              "engine": "spot",
+              "side": "sell",
+              "type": "limit",
+              "price": "203.39",
+              "quantity": "1.3301",
+              "timeInForce": "IOC",
+              "reduceOnly": false,
+              "tag": "rebal:NVDA"
+            }
+          },
+          {
+            "type": "place",
+            "order": {
+              "clOrdID": "d2hcdis-1-2zt7ym0ihi442-0",
+              "market": "vAAPL_vUSDC",
+              "engine": "spot",
+              "side": "buy",
+              "type": "limit",
+              "price": "151.45",
+              "quantity": "0.5462",
+              "timeInForce": "IOC",
+              "reduceOnly": false,
+              "tag": "rebal:AAPL"
+            }
+          },
+          {
+            "type": "log",
+            "decision": "Rebalanced",
+            "why": "Largest drift 27.28%."
+          }
+        ],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "4.22245",
+            "AAPL": "1.4225"
+          },
+          "cash": "-88.61904850550000001",
+          "fees": "0.54403750550000001",
+          "pending": {
+            "d2hcdis-1-3270x7n32ina3-0": {
+              "asset": "NVDA",
+              "side": "sell",
+              "qty": "1.3301",
+              "filled": "0"
+            },
+            "d2hcdis-1-2zt7ym0ihi442-0": {
+              "asset": "AAPL",
+              "side": "buy",
+              "qty": "0.5462",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1796014860000,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "fill",
+        "at": 1796014860000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.4225"
+          },
+          "cash": "181.77472597499999999",
+          "fees": "0.67930202500000001",
+          "pending": {
+            "d2hcdis-1-2zt7ym0ihi442-0": {
+              "asset": "AAPL",
+              "side": "buy",
+              "qty": "0.5462",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1796014860000,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "fill",
+        "at": 1796014860000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1796018400000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1796018400001,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "timer",
+        "at": 1796018460000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1796022000000,
+        "actions": [
+          {
+            "type": "stop",
+            "reason": "STOP_LOSS",
+            "close": false
+          }
+        ],
+        "state": {
+          "phase": "halted",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1796022000001,
+        "actions": [],
+        "state": {
+          "phase": "halted",
+          "holdings": {
+            "NVDA": "2.89235",
+            "AAPL": "1.9687"
+          },
+          "cash": "99.01137497999999999",
+          "fees": "0.72066302000000001",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 4,
+          "lastRebalanceAt": 1796014860000,
+          "round": 5,
+          "building": null,
+          "resumes": 1
+        }
+      }
+    ],
+    "end": {
+      "phase": "halted",
+      "holdings": {
+        "NVDA": "2.89235",
+        "AAPL": "1.9687"
+      },
+      "cash": "99.01137497999999999",
+      "fees": "0.72066302000000001",
+      "pending": {},
+      "pendingSince": null,
+      "rebalances": 4,
+      "lastRebalanceAt": 1796014860000,
+      "round": 5,
+      "building": null,
+      "resumes": 1
+    }
+  },
+  {
+    "name": "schedule-mid-week",
+    "saved": {
+      "phase": "running",
+      "prices": {
+        "vNVDA_vUSDC": "200",
+        "vAAPL_vUSDC": "200"
+      },
+      "holdings": {
+        "NVDA": "3.3233",
+        "AAPL": "1.3595"
+      },
+      "cash": "99.57416007400000003",
+      "fees": "0.44998792599999997",
+      "pending": {},
+      "rebalances": 0,
+      "lastRebalanceAt": 1796000460000,
+      "round": 1,
+      "building": null,
+      "books": {
+        "vNVDA_vUSDC": {
+          "bid": "199",
+          "ask": "200",
+          "bidNotional": "50000",
+          "askNotional": "50000"
+        },
+        "vAAPL_vUSDC": {
+          "bid": "199",
+          "ask": "200",
+          "bidNotional": "50000",
+          "askNotional": "50000"
+        }
+      },
+      "booksAt": 1796086860000,
+      "pendingSince": null,
+      "recent": {
+        "d2hcdis-1-wyskirrbc0xi-0": {
+          "asset": "AAPL",
+          "side": "buy",
+          "qty": "1.3595",
+          "filled": "1.3595"
+        },
+        "d2hcdis-1-2j504s8qzemz3-0": {
+          "asset": "NVDA",
+          "side": "buy",
+          "qty": "3.3233",
+          "filled": "3.3233"
+        }
+      }
+    },
+    "placed": 2,
+    "golden": [
+      {
+        "event": "tick",
+        "at": 1796605200000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "3.3233",
+            "AAPL": "1.3595"
+          },
+          "cash": "99.57416007400000003",
+          "fees": "0.44998792599999997",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 0,
+          "lastRebalanceAt": 1796000460000,
+          "round": 1,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1796605200001,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "3.3233",
+            "AAPL": "1.3595"
+          },
+          "cash": "99.57416007400000003",
+          "fees": "0.44998792599999997",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 0,
+          "lastRebalanceAt": 1796000460000,
+          "round": 1,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "timer",
+        "at": 1796605260000,
+        "actions": [
+          {
+            "type": "place",
+            "order": {
+              "clOrdID": "d2hcdis-1-33qzzw09tejxg-0",
+              "market": "vNVDA_vUSDC",
+              "engine": "spot",
+              "side": "sell",
+              "type": "limit",
+              "price": "208.38",
+              "quantity": "0.3091",
+              "timeInForce": "IOC",
+              "reduceOnly": false,
+              "tag": "rebal:NVDA"
+            }
+          },
+          {
+            "type": "place",
+            "order": {
+              "clOrdID": "d2hcdis-1-2edzg88xio9a9-0",
+              "market": "vAAPL_vUSDC",
+              "engine": "spot",
+              "side": "buy",
+              "type": "limit",
+              "price": "190.57",
+              "quantity": "0.3065",
+              "timeInForce": "IOC",
+              "reduceOnly": false,
+              "tag": "rebal:AAPL"
+            }
+          },
+          {
+            "type": "log",
+            "decision": "Rebalanced",
+            "why": "Scheduled rebalance."
+          }
+        ],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "3.3233",
+            "AAPL": "1.3595"
+          },
+          "cash": "99.57416007400000003",
+          "fees": "0.44998792599999997",
+          "pending": {
+            "d2hcdis-1-33qzzw09tejxg-0": {
+              "asset": "NVDA",
+              "side": "sell",
+              "qty": "0.3091",
+              "filled": "0"
+            },
+            "d2hcdis-1-2edzg88xio9a9-0": {
+              "asset": "AAPL",
+              "side": "buy",
+              "qty": "0.3065",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1796605260000,
+          "rebalances": 1,
+          "lastRebalanceAt": 1796605260000,
+          "round": 2,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "fill",
+        "at": 1796605260000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "3.0142",
+            "AAPL": "1.3595"
+          },
+          "cash": "163.95221294500000003",
+          "fees": "0.48219305499999997",
+          "pending": {
+            "d2hcdis-1-2edzg88xio9a9-0": {
+              "asset": "AAPL",
+              "side": "buy",
+              "qty": "0.3065",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1796605260000,
+          "rebalances": 1,
+          "lastRebalanceAt": 1796605260000,
+          "round": 2,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "fill",
+        "at": 1796605260000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "3.0142",
+            "AAPL": "1.666"
+          },
+          "cash": "105.51330309250000003",
+          "fees": "0.51139790749999997",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 1,
+          "lastRebalanceAt": 1796605260000,
+          "round": 2,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "timer",
+        "at": 1796605380000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "3.0142",
+            "AAPL": "1.666"
+          },
+          "cash": "105.51330309250000003",
+          "fees": "0.51139790749999997",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 1,
+          "lastRebalanceAt": 1796605260000,
+          "round": 2,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1797210000000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "3.0142",
+            "AAPL": "1.666"
+          },
+          "cash": "105.51330309250000003",
+          "fees": "0.51139790749999997",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 1,
+          "lastRebalanceAt": 1796605260000,
+          "round": 2,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "tick",
+        "at": 1797210000001,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "3.0142",
+            "AAPL": "1.666"
+          },
+          "cash": "105.51330309250000003",
+          "fees": "0.51139790749999997",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 1,
+          "lastRebalanceAt": 1796605260000,
+          "round": 2,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "timer",
+        "at": 1797210060000,
+        "actions": [
+          {
+            "type": "place",
+            "order": {
+              "clOrdID": "d2hcdis-1-shk96nxd2lyo-0",
+              "market": "vAAPL_vUSDC",
+              "engine": "spot",
+              "side": "sell",
+              "type": "limit",
+              "price": "213.36",
+              "quantity": "0.2215",
+              "timeInForce": "IOC",
+              "reduceOnly": false,
+              "tag": "rebal:AAPL"
+            }
+          },
+          {
+            "type": "place",
+            "order": {
+              "clOrdID": "d2hcdis-1-22f13ohqc57q1-0",
+              "market": "vNVDA_vUSDC",
+              "engine": "spot",
+              "side": "buy",
+              "type": "limit",
+              "price": "190.57",
+              "quantity": "0.2578",
+              "timeInForce": "IOC",
+              "reduceOnly": false,
+              "tag": "rebal:NVDA"
+            }
+          },
+          {
+            "type": "log",
+            "decision": "Rebalanced",
+            "why": "Scheduled rebalance."
+          }
+        ],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "3.0142",
+            "AAPL": "1.666"
+          },
+          "cash": "105.51330309250000003",
+          "fees": "0.51139790749999997",
+          "pending": {
+            "d2hcdis-1-shk96nxd2lyo-0": {
+              "asset": "AAPL",
+              "side": "sell",
+              "qty": "0.2215",
+              "filled": "0"
+            },
+            "d2hcdis-1-22f13ohqc57q1-0": {
+              "asset": "NVDA",
+              "side": "buy",
+              "qty": "0.2578",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1797210060000,
+          "rebalances": 2,
+          "lastRebalanceAt": 1797210060000,
+          "round": 3,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "fill",
+        "at": 1797210060000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "3.0142",
+            "AAPL": "1.4445"
+          },
+          "cash": "152.748913472500000026",
+          "fees": "0.535027527499999974",
+          "pending": {
+            "d2hcdis-1-22f13ohqc57q1-0": {
+              "asset": "NVDA",
+              "side": "buy",
+              "qty": "0.2578",
+              "filled": "0"
+            }
+          },
+          "pendingSince": 1797210060000,
+          "rebalances": 2,
+          "lastRebalanceAt": 1797210060000,
+          "round": 3,
+          "building": null,
+          "resumes": 0
+        }
+      },
+      {
+        "event": "fill",
+        "at": 1797210060000,
+        "actions": [],
+        "state": {
+          "phase": "running",
+          "holdings": {
+            "NVDA": "3.272",
+            "AAPL": "1.4445"
+          },
+          "cash": "103.59540299950000003",
+          "fees": "0.55959200049999997",
+          "pending": {},
+          "pendingSince": null,
+          "rebalances": 2,
+          "lastRebalanceAt": 1797210060000,
+          "round": 3,
+          "building": null,
+          "resumes": 0
+        }
+      }
+    ],
+    "end": {
+      "phase": "running",
+      "holdings": {
+        "NVDA": "3.272",
+        "AAPL": "1.4445"
+      },
+      "cash": "103.59540299950000003",
+      "fees": "0.55959200049999997",
+      "pending": {},
+      "pendingSince": null,
+      "rebalances": 2,
+      "lastRebalanceAt": 1797210060000,
+      "round": 3,
+      "building": null,
+      "resumes": 0
+    }
+  }
+]

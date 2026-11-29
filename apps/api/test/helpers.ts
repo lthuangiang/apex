@@ -77,6 +77,8 @@ export async function startTestEnv(
     usMarket?: AppDeps["usMarket"];
     /** #594: `WEALTH_WATCH_ENABLED`. Thiếu = tắt (team vẫn dùng được khi US Market bật). */
     wealthWatchEnabled?: () => boolean;
+    /** #618: `NEW_LISTINGS_ENABLED`. Thiếu = tắt (team vẫn thấy nhóm khi US Market bật). */
+    newListingsEnabled?: () => boolean;
   } = {},
 ): Promise<TestEnv> {
   const container = await new PostgreSqlContainer(POSTGRES_IMAGE).start();
@@ -169,6 +171,9 @@ export async function startTestEnv(
     ...(options.wealthWatchEnabled === undefined
       ? {}
       : { wealthWatchEnabled: options.wealthWatchEnabled }),
+    ...(options.newListingsEnabled === undefined
+      ? {}
+      : { newListingsEnabled: options.newListingsEnabled }),
     deskLlm: options.deskLlm ?? null,
     logStream: new Writable({
       write(chunk: Buffer, _enc, done) {
