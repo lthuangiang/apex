@@ -426,7 +426,7 @@ describe("GET /api/v1/markets/us", () => {
   it("#614: fund rows carry returns, dividend and market status; no APY without yieldStatus; no volume", async () => {
     const user = new TestClient(env.app);
     await signIn(env, user, "us-quotes@example.com");
-    const raw = (await user.request("GET", "/api/v1/markets/us")).json();
+    const raw: unknown = (await user.request("GET", "/api/v1/markets/us")).json();
     const body = usMarketsResponseSchema.parse(raw);
     if (body.funds.status !== "ok" || body.fundTokens.status !== "ok") throw new Error("missing");
     expect(body.funds.items[0]?.quote).toMatchObject({

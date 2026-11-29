@@ -7,9 +7,9 @@ import type { ReactNode } from "react";
 
 import { NotConnected } from "@/components/not-connected";
 import { Card } from "@/components/workspace";
+import { useQuoteColumns } from "@/features/us-market/components/quote-columns";
 // Cùng URL "Open SoDEX Wealth ↗" và cùng query key với dải "Your SoDEX Wealth" của `/markets/us` (#591): một lần đọc.
 import { SODEX_WEALTH_URL } from "@/features/us-market/links";
-import { useQuoteColumns } from "@/features/us-market/components/quote-columns";
 import { isWealthBusy, useWealthMe } from "@/features/us-market/queries";
 import { formatAmount, formatDateTime, formatMoney } from "@/lib/format";
 
