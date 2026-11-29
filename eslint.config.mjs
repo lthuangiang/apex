@@ -22,9 +22,10 @@ const RESOLVER_PROJECTS = [
   ),
 ];
 
-// #609: vòng import dài nhất (số bước import) mà `import/no-cycle` dò. Không giới hạn thì luật duyệt toàn bộ cây import
-// mà nó đi tới, tốn khoảng 2 GB riêng ở web. Vòng hay gặp là hai module gọi lẫn nhau hoặc barrel `index.ts` ↔ file
-// con (2–3 bước); 8 bước vẫn đủ cho chuỗi barrel lồng nhau (page → feature/index → component → hook → lib/index → …).
+// #609: vòng import dài nhất (số bước import) mà `import/no-cycle` dò. Vòng hay gặp là hai module gọi lẫn nhau hoặc
+// barrel `index.ts` ↔ file con (2–3 bước); 8 bước vẫn đủ cho chuỗi barrel lồng nhau (page → feature/index →
+// component → hook → lib/index → …). Đo ở web: giới hạn này gần như không giảm bộ nhớ (maxDepth 2: 4.7 GB, 8: 4.9 GB
+// RSS trên macOS), vì luật vẫn phải đọc export của mọi file được import; nó chỉ chặn việc duyệt cây import quá sâu.
 const MAX_CYCLE_DEPTH = 8;
 
 export default config(

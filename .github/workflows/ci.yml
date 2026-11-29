@@ -41,12 +41,9 @@ jobs:
           path: .turbo/cache
           key: turbo-lint-${{ github.sha }}
           restore-keys: turbo-lint-
-      # Runner 2 vCPU / 16 GB: tối đa 2 package cùng lúc. Heap mỗi tiến trình 6 GB (web đo được TODO GB).
+      # Runner 2 vCPU / 16 GB: tối đa 2 package cùng lúc. Heap 6 GB mỗi tiến trình: đỉnh RSS đo trên CI (cold, #609)
+      # là 4.1 GB (web); trước đây một tiến trình cho cả repo vượt 6 GB và phải dùng 10 GB (#607).
       - run: pnpm lint --concurrency=2
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
-      # TẠM (#609, bỏ trước khi ready): đo thời gian lint cold và đỉnh RSS của tiến trình lớn nhất.
-      - run: /usr/bin/time -v pnpm lint --concurrency=2 --force
         env:
           NODE_OPTIONS: --max-old-space-size=6144
 
