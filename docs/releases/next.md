@@ -10,6 +10,8 @@ Not financial advice. Past results are not a forecast.
 
 ## Kỹ thuật
 
+- **Stock Index bản đầu, phần api (#613, PR #622, chưa merge; DEC-407):** route mới `GET /api/v1/markets/stocks` (sau `US_MARKET_ENABLED`): cổ phiếu token đang có trên spot SoDEX (bỏ crypto, token quỹ, perps) kèm giá, trạng thái sổ, sổ 10 mức, nhãn Thin / Very thin, vị thế tối đa, `addable`, luật lệnh; cache 30 s. `DEFAULT_DEPTH_CAP_MARKETS` thêm các cặp cổ phiếu token spot (`vNVDA_vUSDC`, `vAAPL_vUSDC`…): bot trên các mã này bị giới hạn theo sổ lệnh như ANT / token quỹ. Không đổi engine; bot Stock Index là bot Rebalancing (S6). VPS đặt `DEPTH_CAP_MARKETS` riêng thì phải thêm tay (hoặc đặt `default`).
+
 - **Hotfix ngân sách đọc SoDEX Wealth (#608, PR #610, chưa merge):** sau v2.23.0, `GET /api/v1/wealth/me` trả 429 `sodex_wealth_budget` ngay khi mở trang. Danh sách quỹ cache 5 phút, `trading-status` 3 phút (tách khỏi chu kỳ 30 s của sổ lệnh Anthropic); `/wealth/me` dùng chung danh sách quỹ; lời gọi đồng thời cùng khoá chỉ gửi một lần. Hết ngân sách: `/markets/us` giữ bản Wealth cũ (≤ 30 phút) kèm `wealthReadAt` / `wealthStale` (trường mới, optional), web hiện "Fund data read … ago" (câu mới, ở `_pendingReview`); `/wealth/me` giữ bản cũ ≤ 30 phút. Một người mở US Market + My Wealth: khoảng 253 → 84 weight / phút. Log `wealth: weight used last minute` mỗi phút (api + scheduler). Công thức trần ở `docs/DEPLOY.md` mục 2.24.
 
 **Migration (chạy khi deploy):** không có.
