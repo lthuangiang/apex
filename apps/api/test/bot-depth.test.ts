@@ -174,7 +174,7 @@ describe("only markets in DEPTH_CAP_MARKETS (#590)", () => {
     const client = await connectedUser("depth-features@example.com");
     const f = featuresSchema.parse((await client.request("GET", "/api/v1/features")).json());
     expect(f.depthCapMarkets).toEqual([...DEFAULT_DEPTH_CAP_MARKETS]);
-    expect(f.depthCapMarkets?.slice(0, 10)).toEqual([
+    expect(f.depthCapMarkets.slice(0, 10)).toEqual([
       "ANT-USD",
       "vANT_vUSDC",
       "vVOO_vUSDC",
