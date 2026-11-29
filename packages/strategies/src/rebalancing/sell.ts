@@ -80,8 +80,8 @@ export type SellSize =
 
 /**
  * Cỡ một lần bán của một mã: `min(holding, 25% × bidNotional 10 mức / bid)`, làm tròn xuống theo lot, ở giá
- * `bid × (1 − 0,3%)`. Không bao giờ quá số đang giữ. Nếu phần còn lại sau lần này sẽ thành phần lẻ không bán được, bớt lần
- * này đi đúng một khối lượng tối thiểu để lần sau bán nốt (khi lần này vẫn đạt tối thiểu).
+ * `bid × (1 − 0,3%)`. Không bao giờ quá số đang giữ. Lần này bị trần cắt mà phần còn lại sẽ thành phần lẻ không bán được
+ * thì bớt lần này đi đúng một khối lượng tối thiểu để lần sau bán nốt (khi lần này vẫn đạt tối thiểu).
  * - `dust`: số đang giữ dưới mức tối thiểu (ở giá bán) → mã này xong, phần lẻ giữ lại.
  * - `wait`: `no_bids` khi không có sổ (rỗng / HALT / đọc lỗi), `thin` khi 25% phía mua nhỏ hơn mức tối thiểu.
  */
@@ -98,8 +98,10 @@ export function sellSize(
   const h = Decimal.max(0, dec(holding));
   if (isDust(h.toString(), price, rules)) return { kind: "dust" };
   const cap = dec(book.bidNotional).mul(SELL_DEPTH_SHARE).div(book.bid);
+  const all = dec(roundQty(h, rules));
   let qty = dec(roundQty(Decimal.min(h, cap), rules));
-  const rest = h.sub(qty);
+  // Chỉ khi lần này bị trần cắt: phần dưới một lot (không bao giờ bán được) không tính.
+  const rest = all.sub(qty);
   if (rest.gt(0) && isDust(rest.toString(), price, rules)) {
     const alt = dec(roundQty(h.sub(minSellable(price, rules)), rules));
     if (alt.gt(0) && meetsMinimum(price, alt, rules)) qty = alt;

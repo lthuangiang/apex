@@ -58,6 +58,10 @@ export {
   REBAL_BUY_TAG,
   REBALANCE_CHECK_MS,
   type RebalancingState,
+  SELL_MAX_MS,
+  SELL_STOP_TAG,
+  type SellStop,
+  sellStopActive,
 } from "./rebalancing";
 export { sliceIntervalMs } from "./twap";
 export {
