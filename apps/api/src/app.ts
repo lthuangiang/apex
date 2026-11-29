@@ -352,6 +352,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       rest: um?.rest ?? deps.sodex.rest,
       wealth: um?.wealth ?? {
         getFunds: notProvided,
+        getMarkets: notProvided,
         getTradingStatus: notProvided,
         getPositions: notProvided,
         getPnl: notProvided,

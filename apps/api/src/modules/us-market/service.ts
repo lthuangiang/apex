@@ -15,9 +15,12 @@ import {
   type UsMarketsResponse,
   type WealthFund,
   type WealthFundRow,
+  type WealthMarketQuote,
+  type WealthQuote,
   type WealthMeInclude,
   type WealthMeResponse,
   type WealthTradingStatus,
+  wealthQuoteView,
 } from "@drift/shared";
 import {
   SymbolStatus,
@@ -45,6 +48,7 @@ export type UsMarketRest = Pick<
 export type WealthReader = Pick<
   WealthReadClient,
   | "getFunds"
+  | "getMarkets"
   | "getTradingStatus"
   | "getPositions"
   | "getPnl"
@@ -81,6 +85,12 @@ export const WEALTH_ME_CACHE_MS = 90_000;
  * NAV / quy mô không đổi theo giây. `/wealth/me` dùng chung bản này.
  */
 export const WEALTH_FUNDS_CACHE_MS = 5 * 60_000;
+/**
+ * #614: bảng giá Wealth (`GET /markets`: lợi nhuận, cổ tức, APY, trạng thái thị trường) cache 5 phút, một lời gọi cho mọi
+ * quỹ, dùng chung giữa `/markets/us` và `/wealth/me` (không theo địa chỉ, không theo số người xem). Giá phiên của chứng
+ * khoán gốc đổi theo phút nhưng lợi nhuận 1 tháng / 1 năm, cổ tức, APY thì không; giá chính của dòng vẫn lấy nguồn cũ.
+ */
+export const WEALTH_MARKETS_CACHE_MS = 5 * 60_000;
 /** #608: trạng thái nhận lệnh của từng quỹ (`trading-status`) cache 3 phút (trong khoảng 2–5 phút PM chốt). */
 export const WEALTH_TRADING_STATUS_CACHE_MS = 3 * 60_000;
 /**
@@ -227,6 +237,7 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
   const clock = () => deps.now().getTime();
   const fundsCache = wealthCache<WealthFund[]>(WEALTH_FUNDS_CACHE_MS, clock);
   const statusCache = wealthCache<WealthTradingStatus>(WEALTH_TRADING_STATUS_CACHE_MS, clock);
+  const quotesCache = wealthCache<WealthMarketQuote[]>(WEALTH_MARKETS_CACHE_MS, clock);
   const baseCache = addressCache<WealthBase>(
     meTtl,
     WEALTH_ME_CACHE_MAX,
@@ -249,6 +260,19 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
       warnRead("funds", r);
       return r;
     });
+  const quotes = () =>
+    quotesCache("all", async () => {
+      const r = await deps.wealth.getMarkets();
+      warnRead("markets", r);
+      return r.kind === "ok" ? { kind: "ok" as const, data: r.data.quotes } : r;
+    });
+  /** fundId → số liệu hiển thị (APY chỉ khi `yieldStatus = ready`); không đọc được → map rỗng (mọi dòng `quote: null`). */
+  const quoteMap = (read: CachedRead<WealthMarketQuote[]>): Map<string, WealthQuote> =>
+    new Map(
+      read.result.kind === "ok"
+        ? read.result.data.map((q) => [q.fundId, wealthQuoteView(q)] as const)
+        : [],
+    );
   const tradingStatus = (fundId: string) =>
     statusCache(fundId, async () => {
       const r = await deps.wealth.getTradingStatus(fundId);
@@ -316,6 +340,7 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
 
   async function fundRow(
     fund: WealthFund,
+    quoteOf: ReadonlyMap<string, WealthQuote>,
   ): Promise<{ row: WealthFundRow; readAt: number | null; stale: boolean }> {
     const cached = await tradingStatus(fund.fundId);
     const ts = cached.result;
@@ -341,6 +366,7 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
                   ? null
                   : new Date(ts.data.nextChannelAt * 1000).toISOString(),
             },
+      quote: quoteOf.get(fund.fundId) ?? null,
     };
     return { row, readAt: cached.readAt, stale: cached.stale };
   }
@@ -348,24 +374,28 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
   async function loadMarkets(): Promise<UsMarketsResponse> {
     const readAt = deps.now();
     const nowMs = readAt.getTime();
-    const [fundRead, spotSymbols, perpsSymbols, spotTickers, perpsTickers] = await Promise.all([
-      funds(),
-      readRest("symbols:spot", deps.rest.getSpotSymbols()),
-      readRest("symbols:perps", deps.rest.getPerpsSymbols()),
-      readRest("tickers:spot", deps.rest.getTickers("spot")),
-      readRest("tickers:perps", deps.rest.getTickers("perps")),
-    ]);
+    const [fundRead, quoteRead, spotSymbols, perpsSymbols, spotTickers, perpsTickers] =
+      await Promise.all([
+        funds(),
+        quotes(),
+        readRest("symbols:spot", deps.rest.getSpotSymbols()),
+        readRest("symbols:perps", deps.rest.getPerpsSymbols()),
+        readRest("tickers:spot", deps.rest.getTickers("spot")),
+        readRest("tickers:perps", deps.rest.getTickers("perps")),
+      ]);
     const pick = (engine: UsMarketEngine) =>
       engine === "spot"
         ? { symbols: spotSymbols, tickers: spotTickers }
         : { symbols: perpsSymbols, tickers: perpsTickers };
 
-    const anthropic = await Promise.all(
-      US_MARKET_ANTHROPIC.map((m) => {
-        const src = pick(m.engine);
-        return marketRow({ ...m, fundId: null, fundName: null }, src.symbols, src.tickers, nowMs);
-      }),
-    );
+    const anthropic = (
+      await Promise.all(
+        US_MARKET_ANTHROPIC.map((m) => {
+          const src = pick(m.engine);
+          return marketRow({ ...m, fundId: null, fundName: null }, src.symbols, src.tickers, nowMs);
+        }),
+      )
+    ).map((r) => ({ ...r, quote: null }));
     const fundList = fundRead.result;
     if (fundList.kind !== "ok")
       return {
@@ -374,23 +404,25 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
         fundTokens: { status: "not_provided" },
         funds: { status: "not_provided" },
       };
+    const quoteOf = quoteMap(quoteRead);
     const tokenFunds = fundList.data.filter((f) => f.spot != null);
     const vaultFunds = fundList.data.filter((f) => f.spot == null);
     const [tokens, vaults] = await Promise.all([
       Promise.all(
-        tokenFunds.map((f) =>
-          marketRow(
+        tokenFunds.map(async (f) => ({
+          ...(await marketRow(
             { engine: "spot", symbol: f.spot?.symbol ?? "", fundId: f.fundId, fundName: f.name },
             spotSymbols,
             spotTickers,
             nowMs,
-          ),
-        ),
+          )),
+          quote: quoteOf.get(f.fundId) ?? null,
+        })),
       ),
-      Promise.all(vaultFunds.map((f) => fundRow(f))),
+      Promise.all(vaultFunds.map((f) => fundRow(f, quoteOf))),
     ]);
-    // Thời điểm đọc thật của phần Wealth = lần cũ nhất trong danh sách quỹ và các `trading-status` đọc được.
-    const readTimes = [fundRead.readAt, ...vaults.map((v) => v.readAt)].filter(
+    // Thời điểm đọc thật của phần Wealth = lần cũ nhất trong danh sách quỹ, bảng giá (#614) và các `trading-status`.
+    const readTimes = [fundRead.readAt, quoteRead.readAt, ...vaults.map((v) => v.readAt)].filter(
       (t): t is number => t !== null,
     );
     return {
@@ -401,7 +433,7 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
       ...(readTimes.length === 0
         ? {}
         : { wealthReadAt: new Date(Math.min(...readTimes)).toISOString() }),
-      wealthStale: fundRead.stale || vaults.some((v) => v.stale),
+      wealthStale: fundRead.stale || quoteRead.stale || vaults.some((v) => v.stale),
     };
   }
 
@@ -582,14 +614,18 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
     const key = address.toLowerCase();
     const wantRecurring = include.includes("recurringBuys");
     const wantHistory = include.includes("pnlHistory");
-    const [base, recurringBuys, pnlHistory] = await Promise.all([
+    const [base, quoteRead, recurringBuys, pnlHistory] = await Promise.all([
       baseCache(key, () => loadBase(key)),
+      // #614: bảng giá dùng chung (5 phút), gắn vào từng quỹ sau cache theo địa chỉ để không cũ theo nhịp 90 s.
+      quotes(),
       wantRecurring ? recurringCache(key, () => loadRecurringBuys(key)) : undefined,
       wantHistory ? historyCache(key, () => loadPnlHistory(key)) : undefined,
     ]);
+    const quoteOf = quoteMap(quoteRead);
     return {
       status: "ok",
       ...base,
+      holdings: base.holdings.map((h) => ({ ...h, quote: quoteOf.get(h.fundId) ?? null })),
       ...(recurringBuys === undefined ? {} : { recurringBuys }),
       ...(pnlHistory === undefined ? {} : { pnlHistory }),
     };

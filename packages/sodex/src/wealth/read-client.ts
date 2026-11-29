@@ -7,6 +7,7 @@ import {
   wealthFundInfoSchema,
   wealthFundsSchema,
   wealthInFlightSchema,
+  wealthMarketsSchema,
   wealthPnlHistorySchema,
   wealthPnlSchema,
   wealthPositionsSchema,
@@ -30,6 +31,8 @@ export const WEALTH_READ_ENDPOINTS = {
   funds: "funds",
   fund: "funds/{f}",
   tradingStatus: "funds/{f}/trading-status",
+  /** #614: bảng giá (docs.sodex.com › Wealth API › Markets › Market board). */
+  markets: "markets",
   positions: "users/{a}/positions",
   pnl: "users/{a}/pnl",
   inFlight: "users/{a}/in-flight",
@@ -193,6 +196,11 @@ export class WealthReadClient {
     fundId: string,
   ): Promise<WealthReadResult<z.output<typeof wealthTradingStatusSchema>>> {
     return this.#read("tradingStatus", { f: fundId }, {}, wealthTradingStatusSchema);
+  }
+
+  /** #614: `GET /markets`, bảng giá / lợi nhuận / cổ tức / APY của mọi quỹ (một lời gọi, không theo địa chỉ). */
+  getMarkets(): Promise<WealthReadResult<z.output<typeof wealthMarketsSchema>>> {
+    return this.#read("markets", {}, {}, wealthMarketsSchema);
   }
 
   getPositions(address: string): Promise<WealthReadResult<z.output<typeof wealthPositionsSchema>>> {

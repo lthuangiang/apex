@@ -13,6 +13,7 @@ import { signIn, startTestEnv, TestClient, type TestEnv } from "./helpers";
 const np = () => Promise.resolve({ kind: "not_provided" as const, reason: "network" as const });
 const wealth: WealthReader = {
   getFunds: np,
+  getMarkets: np,
   getTradingStatus: np,
   getPositions: np,
   getPnl: np,

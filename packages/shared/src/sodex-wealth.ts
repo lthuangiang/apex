@@ -311,5 +311,51 @@ export const wealthTvlSchema = z.object({
 });
 export type WealthTvl = z.infer<typeof wealthTvlSchema>;
 
+/**
+ * `GET /markets` (#614, tài liệu docs.sodex.com › Wealth API › Markets › Market board): bảng giá của các quỹ niêm yết.
+ * Tài liệu: chỉ `fundId` và `price` luôn có, trường khác bị bỏ khi không áp dụng cho dòng đó. Số là chuỗi thập phân.
+ * Lợi nhuận / cổ tức / APY là **phần trăm** (đọc ngày 2026-11-29: `changePct` = (price − prevClose) / prevClose × 100).
+ * `apy7d` có cả ở dòng quỹ thường không có `yieldStatus`: đó là biến động giá quy đổi theo năm, không phải lợi suất; chỉ
+ * dùng APY khi `yieldStatus = "ready"` (xem `wealthQuoteView` ở `api/us-market.ts`). `dayHigh` / `dayLow` / `dayVolume`
+ * là của chứng khoán gốc, không phải sổ lệnh SoDEX: cố ý không parse (zod bỏ), không bao giờ dùng làm thanh khoản.
+ */
+export const wealthMarketQuoteSchema = z.object({
+  fundId: z.string().min(1),
+  symbol: optStr,
+  /** Tài liệu: `escrow_vault`, `clob`, `bridged_vault`; thấy thêm `ssi-v2`, và nhiều dòng không có. */
+  fundType: optStr,
+  currency: optStr,
+  price: wealthDecimalSchema,
+  prevClose: wealthDecimalSchema,
+  changePct: wealthDecimalSchema,
+  roi24h: wealthDecimalSchema,
+  roi1M: wealthDecimalSchema,
+  roi1Y: wealthDecimalSchema,
+  roi3Y: wealthDecimalSchema,
+  roiYtd: wealthDecimalSchema,
+  roiInception: wealthDecimalSchema,
+  dividendYield: wealthDecimalSchema,
+  apy24h: wealthDecimalSchema,
+  apy7d: wealthDecimalSchema,
+  apy1M: wealthDecimalSchema,
+  apy1Y: wealthDecimalSchema,
+  /** Trạng thái phiên của chứng khoán gốc; thấy `CLOSED`. Để chuỗi tự do. */
+  marketStatus: optStr,
+  asOf: optStr,
+  priceSource: optStr,
+  /** `ready`, `stale`, `unavailable`. */
+  priceStatus: optStr,
+  yieldBasis: optStr,
+  yieldSource: optStr,
+  yieldAsOf: optStr,
+  /** `ready`, `stale`, `unavailable`. */
+  yieldStatus: optStr,
+});
+export type WealthMarketQuote = z.infer<typeof wealthMarketQuoteSchema>;
+export const wealthMarketsSchema = z.object({
+  quotes: z.array(wealthMarketQuoteSchema).default([]),
+});
+export type WealthMarkets = z.infer<typeof wealthMarketsSchema>;
+
 export const WEALTH_PNL_HISTORY_INTERVALS = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
 export const WEALTH_PNL_HISTORY_RANGES = ["1W", "1M", "3M", "1Y", "All"] as const;

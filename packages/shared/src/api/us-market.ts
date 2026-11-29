@@ -10,6 +10,7 @@ import {
 } from "../depth";
 import { dec, Decimal } from "../money";
 import { decimalStringSchema, isoDateTimeSchema } from "../schemas";
+import type { WealthMarketQuote } from "../sodex-wealth";
 
 export * from "../depth";
 
@@ -98,6 +99,79 @@ export function providedSection<T extends z.ZodType>(item: T) {
   ]);
 }
 
+/** Trạng thái `ready` của `priceStatus` / `yieldStatus` (tài liệu: `ready`, `stale`, `unavailable`). */
+export const WEALTH_QUOTE_READY = "ready";
+
+/** Lợi suất của quỹ lợi suất (bridged vault), chỉ khi `yieldStatus = "ready"`. Phần trăm, như SoDEX trả. */
+export const wealthQuoteYieldSchema = z.object({
+  apy24h: decimalStringSchema.nullable(),
+  apy7d: decimalStringSchema.nullable(),
+  apy1M: decimalStringSchema.nullable(),
+  /** Cơ sở tính (`net_excluding_rewards`…), nguyên văn SoDEX. */
+  basis: z.string().nullable(),
+  source: z.string().nullable(),
+  asOf: z.string().nullable(),
+});
+
+/**
+ * Số liệu thị trường của một quỹ Wealth (#614, từ `GET /wealth/markets`). Mọi số là phần trăm SoDEX trả (trừ giá);
+ * null = SoDEX không trả → web hiện "Not provided", không bao giờ "0". Không có khối lượng phiên (`dayVolume` là của
+ * chứng khoán gốc, không phải sổ lệnh SoDEX).
+ */
+export const wealthQuoteSchema = z.object({
+  /** null khi `priceStatus = "unavailable"`. */
+  price: decimalStringSchema.nullable(),
+  changePct: decimalStringSchema.nullable(),
+  roi1M: decimalStringSchema.nullable(),
+  roi1Y: decimalStringSchema.nullable(),
+  roi3Y: decimalStringSchema.nullable(),
+  roiYtd: decimalStringSchema.nullable(),
+  roiInception: decimalStringSchema.nullable(),
+  dividendYield: decimalStringSchema.nullable(),
+  /** null trừ khi `yieldStatus = "ready"` (quỹ lợi suất). */
+  yield: wealthQuoteYieldSchema.nullable(),
+  /** Phiên của chứng khoán gốc (`CLOSED`…), nguyên văn. */
+  marketStatus: z.string().nullable(),
+  priceSource: z.string().nullable(),
+  priceStatus: z.string().nullable(),
+  /** Thời điểm giá (SoDEX `asOf`). */
+  asOf: z.string().nullable(),
+});
+export type WealthQuote = z.infer<typeof wealthQuoteSchema>;
+
+/**
+ * Dòng `GET /wealth/markets` → số liệu hiển thị. APY chỉ khi `yieldStatus = "ready"`: dòng quỹ thường cũng có `apy7d`
+ * nhưng đó là biến động giá quy đổi theo năm (không có `yieldStatus`), không phải lợi suất, nên bỏ. Giá bỏ khi
+ * `priceStatus = "unavailable"`.
+ */
+export function wealthQuoteView(q: WealthMarketQuote): WealthQuote {
+  return {
+    price: q.priceStatus === "unavailable" ? null : q.price,
+    changePct: q.changePct,
+    roi1M: q.roi1M,
+    roi1Y: q.roi1Y,
+    roi3Y: q.roi3Y,
+    roiYtd: q.roiYtd,
+    roiInception: q.roiInception,
+    dividendYield: q.dividendYield,
+    yield:
+      q.yieldStatus === WEALTH_QUOTE_READY
+        ? {
+            apy24h: q.apy24h,
+            apy7d: q.apy7d,
+            apy1M: q.apy1M,
+            basis: q.yieldBasis,
+            source: q.yieldSource,
+            asOf: q.yieldAsOf,
+          }
+        : null,
+    marketStatus: q.marketStatus,
+    priceSource: q.priceSource,
+    priceStatus: q.priceStatus,
+    asOf: q.asOf,
+  };
+}
+
 export const usMarketRowSchema = z.object({
   /** Tên symbol SoDEX (`ANT-USD`, `vANT_vUSDC`, `vVOO_vUSDC`). */
   symbol: z.string(),
@@ -116,6 +190,8 @@ export const usMarketRowSchema = z.object({
   /** null = không đọc được sổ lệnh / symbol. */
   bookStatus: z.enum(BOOK_STATUSES).nullable(),
   depth: marketDepthSchema.nullable(),
+  /** #614: số liệu thị trường của token quỹ (`wealth/markets`); null = không đọc được / không có dòng; thiếu = api cũ. */
+  quote: wealthQuoteSchema.nullable().optional(),
 });
 export type UsMarketRow = z.infer<typeof usMarketRowSchema>;
 
@@ -141,6 +217,8 @@ export const wealthFundRowSchema = z.object({
   spotSymbol: z.string().nullable(),
   /** null = không đọc được `trading-status`. */
   requests: wealthFundRequestsSchema.nullable(),
+  /** #614: số liệu thị trường (`wealth/markets`); null = không đọc được / không có dòng; thiếu = api cũ. */
+  quote: wealthQuoteSchema.nullable().optional(),
 });
 export type WealthFundRow = z.infer<typeof wealthFundRowSchema>;
 
@@ -154,7 +232,7 @@ export const usMarketsResponseSchema = z.object({
   /** Quỹ SoDEX Wealth không phải token sổ lệnh (vault / index). */
   funds: providedSection(wealthFundRowSchema),
   /**
-   * #608: lúc đọc thật phần dữ liệu Wealth (danh sách quỹ / `trading-status`, lần cũ nhất). Phần Wealth cache dài hơn
+   * #608: lúc đọc thật phần dữ liệu Wealth (danh sách quỹ / `trading-status` / `markets` (#614), lần cũ nhất). Phần Wealth cache dài hơn
    * sổ lệnh (5 phút / 3 phút), nên có thể cũ hơn `readAt`. Thiếu khi phần Wealth `not_provided` (và ở bản api cũ).
    */
   wealthReadAt: isoDateTimeSchema.optional(),
@@ -196,6 +274,8 @@ export const wealthHoldingSchema = z.object({
   pendingRedeemShares: nDec,
   pendingDepositShares: nDec,
   priced: z.boolean().nullable(),
+  /** #614: số liệu thị trường của quỹ (`wealth/markets`, cache dùng chung); null = không đọc được; thiếu = api cũ. */
+  quote: wealthQuoteSchema.nullable().optional(),
 });
 export type WealthHolding = z.infer<typeof wealthHoldingSchema>;
 
