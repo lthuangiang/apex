@@ -79,7 +79,35 @@ export type WealthReadResult<T> =
       status?: number;
       /** Chỉ với `budget`: bao lâu nữa bucket đủ token cho một lời gọi (ms). */
       retryAfterMs?: number;
+      /** #608, chỉ với `budget`: bucket nào chặn (`cap` = trần riêng Wealth, `ip` = bucket IP chung dưới mức dự trữ). */
+      limit?: "cap" | "ip";
     };
+
+/** #608: weight Wealth đã gửi và số lần bị chặn kể từ lần `drainUsage()` trước (để log mỗi phút, không địa chỉ). */
+export interface WealthUsage {
+  /** Weight đã lấy được token (lời gọi thật sự gửi tới SoDEX). */
+  weight: number;
+  calls: number;
+  deniedCap: number;
+  deniedIp: number;
+}
+
+/**
+ * #608: một dòng log mỗi phút khi có dùng hoặc bị chặn; null khi không có gì. `pctOfCap` = weight / trần riêng (nếu có),
+ * làm tròn số nguyên.
+ */
+export function wealthUsageLine(
+  usage: WealthUsage,
+  maxWeightPerMinute: number | undefined,
+): (WealthUsage & { cap: number | null; pctOfCap: number | null }) | null {
+  if (usage.weight === 0 && usage.deniedCap === 0 && usage.deniedIp === 0) return null;
+  const cap = maxWeightPerMinute ?? null;
+  return {
+    ...usage,
+    cap,
+    pctOfCap: cap === null ? null : Math.round((usage.weight / cap) * 100),
+  };
+}
 
 export type WealthFetch = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -128,6 +156,7 @@ export class WealthReadClient {
   readonly #capBucket: BucketSpec | null;
   readonly #fetch: WealthFetch;
   readonly #timeoutMs: number;
+  #usage: WealthUsage = { weight: 0, calls: 0, deniedCap: 0, deniedIp: 0 };
 
   constructor(options: WealthReadClientOptions) {
     this.#origin = gatewayOrigin(options.gateway);
@@ -228,22 +257,38 @@ export class WealthReadClient {
     return this.#read("tvl", { a: address }, {}, wealthTvlSchema);
   }
 
-  /** null = lấy được token; số = chờ bao lâu (ms) mới đủ. */
-  async #take(): Promise<number | null> {
+  /** #608: trả số đếm từ lần gọi trước rồi đặt lại (process gọi mỗi phút để log). */
+  drainUsage(): WealthUsage {
+    const usage = this.#usage;
+    this.#usage = { weight: 0, calls: 0, deniedCap: 0, deniedIp: 0 };
+    return usage;
+  }
+
+  /** null = lấy được token; còn lại = bucket nào chặn và chờ bao lâu (ms) mới đủ. */
+  async #take(): Promise<{ limit: "cap" | "ip"; retryAfterMs: number } | null> {
     if (this.#capBucket !== null) {
       const cap = await this.#rateLimit.take(
         `sodex:wealth:${this.#egressKey}`,
         this.#capBucket,
         WEALTH_READ_WEIGHT,
       );
-      if (!cap.allowed) return Math.max(0, cap.retryAfterMs);
+      if (!cap.allowed) {
+        this.#usage.deniedCap += 1;
+        return { limit: "cap", retryAfterMs: Math.max(0, cap.retryAfterMs) };
+      }
     }
     const ip = await this.#rateLimit.take(
       `sodex:ip:${this.#egressKey}`,
       this.#ipBucket,
       WEALTH_READ_WEIGHT,
     );
-    return ip.allowed ? null : Math.max(0, ip.retryAfterMs);
+    if (!ip.allowed) {
+      this.#usage.deniedIp += 1;
+      return { limit: "ip", retryAfterMs: Math.max(0, ip.retryAfterMs) };
+    }
+    this.#usage.weight += WEALTH_READ_WEIGHT;
+    this.#usage.calls += 1;
+    return null;
   }
 
   #path(endpoint: WealthReadEndpoint, params: Params): string | null {
@@ -272,7 +317,13 @@ export class WealthReadClient {
     const path = this.#path(endpoint, params);
     if (path === null) return { kind: "not_provided", reason: "invalid_param" };
     const wait = await this.#take();
-    if (wait !== null) return { kind: "not_provided", reason: "budget", retryAfterMs: wait };
+    if (wait !== null)
+      return {
+        kind: "not_provided",
+        reason: "budget",
+        retryAfterMs: wait.retryAfterMs,
+        limit: wait.limit,
+      };
 
     const url = new URL(`/api/v1/wealth/${path}`, this.#origin);
     for (const [k, v] of Object.entries(query)) if (v !== undefined) url.searchParams.set(k, v);

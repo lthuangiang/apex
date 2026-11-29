@@ -10,8 +10,8 @@ Not financial advice. Past results are not a forecast.
 
 ## Kỹ thuật
 
-Chưa có thay đổi.
+- **Hotfix ngân sách đọc SoDEX Wealth (#608, PR #610, chưa merge):** sau v2.23.0, `GET /api/v1/wealth/me` trả 429 `sodex_wealth_budget` ngay khi mở trang. Danh sách quỹ cache 5 phút, `trading-status` 3 phút (tách khỏi chu kỳ 30 s của sổ lệnh Anthropic); `/wealth/me` dùng chung danh sách quỹ; lời gọi đồng thời cùng khoá chỉ gửi một lần. Hết ngân sách: `/markets/us` giữ bản Wealth cũ (≤ 30 phút) kèm `wealthReadAt` / `wealthStale` (trường mới, optional), web hiện "Fund data read … ago" (câu mới, ở `_pendingReview`); `/wealth/me` giữ bản cũ ≤ 30 phút. Một người mở US Market + My Wealth: khoảng 253 → 84 weight / phút. Log `wealth: weight used last minute` mỗi phút (api + scheduler). Công thức trần ở `docs/DEPLOY.md` mục 2.24.
 
 **Migration (chạy khi deploy):** không có.
 
-**Biến môi trường mới:** không có.
+**Biến môi trường mới:** không có. **Đổi mặc định:** `WEALTH_READ_MAX_WEIGHT_PER_MIN` 400 → **600** (api + scheduler, cùng giá trị; #608). VPS đã đặt giá trị riêng trong `.env` thì giá trị đó vẫn thắng; muốn đỡ ngay trước khi lên bản này có thể đặt `WEALTH_READ_MAX_WEIGHT_PER_MIN=600` rồi `docker compose up -d api scheduler`.

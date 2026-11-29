@@ -9,6 +9,7 @@ import {
   SignedWriteClient,
   SodexRestClient,
   WealthReadClient,
+  wealthUsageLine,
 } from "@drift/sodex";
 import { Redis } from "ioredis";
 import { z } from "zod";
@@ -63,6 +64,14 @@ const prices = async (markets: readonly string[]) => {
   return out;
 };
 
+// #589 / DEC-402: client chỉ đọc SoDEX Wealth, chung bucket IP (dự trữ 50% cho giao dịch) + trần riêng.
+const wealthReader = new WealthReadClient({
+  rateLimit,
+  egressKey: config.SODEX_EGRESS_KEY,
+  ipBucket: ipBucket(config.sodex.restWeightPerMinute),
+  maxWeightPerMinute: config.WEALTH_READ_MAX_WEIGHT_PER_MIN,
+});
+
 const app = await buildApp({
   rateLimiter: redisRateLimiter(redis),
   rateLimits: {
@@ -98,12 +107,7 @@ const app = await buildApp({
   wealthWatchEnabled: () => config.WEALTH_WATCH_ENABLED,
   usMarket: {
     enabled: () => config.US_MARKET_ENABLED,
-    wealth: new WealthReadClient({
-      rateLimit,
-      egressKey: config.SODEX_EGRESS_KEY,
-      ipBucket: ipBucket(config.sodex.restWeightPerMinute),
-      maxWeightPerMinute: config.WEALTH_READ_MAX_WEIGHT_PER_MIN,
-    }),
+    wealth: wealthReader,
   },
   reco: httpRecoClient(config.RECO_URL),
   // `none`: tab Liquidation map ẩn (IMP-05, DEC-92).
@@ -150,6 +154,11 @@ const app = await buildApp({
 });
 
 appLog.current = app.log;
+// #608: mỗi phút một dòng weight Wealth đã dùng (khi > 0 hoặc có lần bị chặn), kèm % trần. Không địa chỉ ví.
+setInterval(() => {
+  const line = wealthUsageLine(wealthReader.drainUsage(), config.WEALTH_READ_MAX_WEIGHT_PER_MIN);
+  if (line !== null) app.log.info(line, "wealth: weight used last minute");
+}, 60_000).unref();
 
 const shutdown = async () => {
   await app.close();

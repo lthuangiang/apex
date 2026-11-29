@@ -27,6 +27,7 @@ import {
   RewardsReadClient,
   SodexRestClient,
   WealthReadClient,
+  wealthUsageLine,
 } from "@drift/sodex";
 import { connect, RequestError, TimeoutError, type NatsConnection } from "@nats-io/transport-node";
 import { count, eq } from "drizzle-orm";
@@ -129,7 +130,7 @@ const env = z
      * #594: trần Wealth chung (weight / phút, bucket `rl:sodex:wealth:<egress>`). Đặt CÙNG giá trị với api để job và
      * `/wealth/me` dùng chung một trần; job chỉ lấy khi trần còn trên 50%.
      */
-    WEALTH_READ_MAX_WEIGHT_PER_MIN: z.coerce.number().int().positive().default(400).catch(400),
+    WEALTH_READ_MAX_WEIGHT_PER_MIN: z.coerce.number().int().positive().default(600).catch(600),
   })
   .parse(process.env);
 const log = pino({ level: env.LOG_LEVEL, base: { service: "scheduler" } });
@@ -525,17 +526,23 @@ let rewardsTimer: ReturnType<typeof setInterval> | null = null;
 // #594 (DEC-404): job cảnh báo SoDEX Wealth. Luôn chạy; công tắc `WEALTH_WATCH_ENABLED` tắt thì chỉ đọc cho role team.
 // Dữ liệu công khai, không token; dùng chung trần Wealth với api, dự trữ 50% cho người đang xem.
 const WEALTH_TICK_MS = 30_000;
+const wealthReader = new WealthReadClient({
+  rateLimit: new RedisRateLimitStore(redis),
+  egressKey: env.SODEX_EGRESS_KEY,
+  ipBucket: ipBucket(loadSodexConfig(process.env).restWeightPerMinute),
+  maxWeightPerMinute: env.WEALTH_READ_MAX_WEIGHT_PER_MIN,
+  capReserve: 0.5,
+});
+// #608: mỗi phút một dòng weight Wealth job đã dùng (khi > 0 hoặc có lần bị chặn), kèm % trần chung. Không địa chỉ ví.
+setInterval(() => {
+  const line = wealthUsageLine(wealthReader.drainUsage(), env.WEALTH_READ_MAX_WEIGHT_PER_MIN);
+  if (line !== null) log.info({ job: "wealth-watch", ...line }, "wealth: weight used last minute");
+}, 60_000).unref();
 const wealthJob: WealthWatchJobDeps = {
   db,
   now: () => new Date(),
   log: log.child({ job: "wealth-watch" }),
-  reader: new WealthReadClient({
-    rateLimit: new RedisRateLimitStore(redis),
-    egressKey: env.SODEX_EGRESS_KEY,
-    ipBucket: ipBucket(loadSodexConfig(process.env).restWeightPerMinute),
-    maxWeightPerMinute: env.WEALTH_READ_MAX_WEIGHT_PER_MIN,
-    capReserve: 0.5,
-  }),
+  reader: wealthReader,
   enabled: env.WEALTH_WATCH_ENABLED,
   intervalMs: wealthInterval.minutes * 60_000,
   batch: 20,
