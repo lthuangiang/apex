@@ -2,12 +2,14 @@ import {
   add,
   dec,
   Decimal,
+  decimalStringSchema,
   ENTRY_DEPTH_SHARE,
   mul,
   ReasonCode,
   RoundMode,
   sub,
 } from "@drift/shared";
+import { z } from "zod";
 
 import { REBAL_BUY_TAG } from "../common/depth-cap";
 import { clOrdId, without } from "../core/ids";
@@ -951,12 +953,7 @@ export function applyRebalancingVersion(
 ): RebalancingState | null {
   // Đang "Sell and stop" (bot `stopping`): không áp version; engine bỏ version chờ khi bot dừng.
   if (Object.keys(s.pending).length > 0 || (s.sell ?? null) !== null) return null;
-  const nothingBought =
-    s.phase === "waiting_prices" &&
-    Object.values(s.holdings).every((h) => dec(h).isZero()) &&
-    (s.building ?? null) === null &&
-    (s.buysDone ?? 0) === 0;
-  if (nothingBought)
+  if (nothingBoughtYet(s))
     return {
       ...initial(c),
       prices: s.prices,
@@ -1004,6 +1001,71 @@ export function applyRebalancingVersion(
     // Tắt "Wait for a dip" khi đang chờ: mua phần còn chờ ngay ở nhịp kế.
     dip: dip === null ? null : c.dipWait === true ? dip : { ...dip, until: dip.since },
   };
+}
+
+/** Bot chưa mua được gì (đang chờ giá lúc start): version mới / lần chạy mới khởi tạo lại như bot mới. */
+function nothingBoughtYet(s: {
+  phase: string;
+  holdings: Record<string, string>;
+  building?: unknown;
+  buysDone?: number | undefined;
+}): boolean {
+  return (
+    s.phase === "waiting_prices" &&
+    Object.values(s.holdings).every((h) => dec(h).isZero()) &&
+    (s.building ?? null) === null &&
+    (s.buysDone ?? 0) === 0
+  );
+}
+
+const savedRunSchema = z.object({
+  phase: z.enum(["waiting_prices", "running", "halted"]),
+  holdings: z.record(z.string(), decimalStringSchema),
+  cash: decimalStringSchema,
+  pending: z.record(z.string(), z.unknown()),
+  building: z.unknown().optional(),
+  buysDone: z.number().int().nonnegative().optional(),
+  /** "Sell and stop" (DEC-409, #615 PR2) ghi `sell` vào state khi bắt đầu bán. */
+  sell: z.unknown().optional(),
+});
+
+/**
+ * Start again bot S6 đã dừng (DEC-412): state cuối của lần chạy trước có cho chạy tiếp được không. Hàm thuần, api dùng để
+ * từ chối trước khi tạo version mới, không đoán:
+ * - `continue`: còn giữ cổ phiếu, không còn lệnh chờ → chạy tiếp như Resume (`continueRebalancingRun`);
+ * - `fresh`: chưa mua được gì → lần chạy mới như bot mới (không có gì để mua lại);
+ * - `sold`: đã "Sell and stop" (state có `sell`) hoặc không còn giữ mã nào sau khi đã mua;
+ * - `unknown`: state thiếu / không đọc được, hoặc còn lệnh IOC chờ (chưa biết đã khớp bao nhiêu).
+ */
+export function checkRebalancingRun(saved: unknown): "continue" | "fresh" | "sold" | "unknown" {
+  const r = savedRunSchema.safeParse(saved);
+  if (!r.success) return "unknown";
+  const s = r.data;
+  if (s.sell !== undefined) return "sold";
+  if (Object.keys(s.pending).length > 0) return "unknown";
+  if (nothingBoughtYet(s)) return "fresh";
+  if (Object.values(s.holdings).every((h) => dec(h).isZero())) return "sold";
+  return "continue";
+}
+
+/**
+ * Start again (DEC-86) của bot S6 = chạy tiếp như Resume (DEC-412, DEC-410 mục 10). Gieo state của lần chạy mới từ state
+ * cuối của lần trước: lệnh IOC còn ghi chờ coi như đã xong (fill trễ vẫn nhận qua `recent`, như `resume()`), rồi áp config
+ * của version mới bằng `applyRebalancingVersion` (giữ số dư, phí, giá vốn, mốc rebalance, tiến độ kế hoạch mua; KHÔNG mua
+ * lại khoản đầu tư). State trả về ở `halted` để sự kiện `resumed` của engine (kèm giá mới nhất) chạy tiếp đúng đường
+ * Resume (DEC-240); bot chưa mua gì thì khởi tạo lại như bot mới. Phần mua sau rebalance của lần trước (`followBuys`) bỏ:
+ * quyết định cũ, giá cũ.
+ */
+export function continueRebalancingRun(
+  c: RebalancingConfig,
+  last: RebalancingState,
+): RebalancingState {
+  let st: RebalancingState = last;
+  for (const id of Object.keys(last.pending)) st = settle(st, id);
+  st = { ...st, pendingSince: null };
+  const applied = applyRebalancingVersion(c, st) ?? st;
+  if (applied.phase === "waiting_prices") return applied;
+  return { ...applied, phase: "halted", followBuys: null };
 }
 
 /** Đủ giá và sổ lệnh của mọi market: mua lần đầu (All now hoặc phần 1 của Over N hours). */
@@ -1534,4 +1596,5 @@ export const rebalancing: StrategyModule<RebalancingConfig, RebalancingState> = 
   initialState: initial,
   step: stepRebalancing,
   applyVersion: (c, s) => applyRebalancingVersion(c, s),
+  continueRun: (c, s) => continueRebalancingRun(c, s),
 };

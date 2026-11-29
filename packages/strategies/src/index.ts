@@ -54,6 +54,8 @@ export { botCostPerMillion, farmCostPerMillion, netCostPerMillion, settledNet } 
 export {
   applyRebalancingVersion,
   buyPlanProgress,
+  checkRebalancingRun,
+  continueRebalancingRun,
   initialBuyProgress,
   REBAL_BUY_TAG,
   REBALANCE_CHECK_MS,
