@@ -187,7 +187,9 @@ export async function handleTelegram(
       text: msg.text,
       parse_mode: "HTML",
       link_preview_options: { is_disabled: true },
-      reply_markup: { inline_keyboard: [[msg.button]] },
+      reply_markup: {
+        inline_keyboard: msg.extra === undefined ? [[msg.button]] : [[msg.button], [msg.extra]],
+      },
     });
     const ids = rows.map((r) => r.id);
     const sentAt = deps.now();

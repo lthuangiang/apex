@@ -3,6 +3,12 @@ import {
   feeTierChangeText,
   formatWealthAmount,
   groupOf,
+  formatListingUsd,
+  NEW_LISTINGS_HREF,
+  newListingActionPath,
+  newListingDataSchema,
+  newListingShortLabel,
+  newListingWhat,
   rewardsBoxReceivedDataSchema,
   rewardsClaimableDataSchema,
   rewardsDrawWonDataSchema,
@@ -13,6 +19,7 @@ import {
   type TeamIncidentKind,
   wealthRecurringIssueDataSchema,
   wealthRequestSettledDataSchema,
+  SODEX_WEALTH_PUBLIC_URL,
 } from "@drift/shared";
 
 import messages from "./messages/en.json" with { type: "json" };
@@ -53,6 +60,8 @@ export interface RenderRow {
 export interface Rendered {
   text: string;
   button: { text: string; url: string };
+  /** Nút thứ hai (hàng riêng), ví dụ "Open US Market" của tin tài sản mới (#618). */
+  extra?: { text: string; url: string };
 }
 
 /** Điền `{key}` trong mẫu. Giá trị phải được escape trước khi truyền vào. */
@@ -183,7 +192,56 @@ function targetOf(row: RenderRow): { path: string; label: string } {
     case "wealth_request_settled":
     case "wealth_recurring_issue":
       return { path: "/portfolio?tab=wealth", label: M.buttons.wealth };
+    // Radar tài sản mới (#618): nút chính theo tài sản dựng ở `renderTelegram`; đây là nút "Open US Market".
+    case "new_listing":
+      return { path: NEW_LISTINGS_HREF, label: NL.buttons.usMarket };
   }
+}
+
+// ---------- Radar tài sản mới (#618, DEC-411) ----------
+
+const NL = M.newListing;
+
+/**
+ * Tin tài sản mới (bản phác wealth-v2 màn 06): tiêu đề "New on SoDEX: vAVGO (Broadcom)", loại + "started trading today",
+ * dòng sổ lệnh 10 mức nếu scheduler đọc được lúc phát hiện (thiếu thì bỏ dòng, không ghi 0). Không giá dự báo, không lời
+ * khuyên. Payload sai dạng → null.
+ */
+export function newListingMessage(row: RenderRow): {
+  title: string;
+  body: string;
+  action: { text: string; url: string | null; path: string | null };
+} | null {
+  if (row.type !== "new_listing") return null;
+  const d = newListingDataSchema.safeParse(row.data);
+  if (!d.success) return null;
+  const x = d.data;
+  const asset = escapeTelegramHtml(
+    x.kind === "fund" ? (x.name ?? x.symbol) : newListingShortLabel(x.kind, x.symbol),
+  );
+  const title =
+    x.kind !== "fund" && x.name !== null
+      ? fill(NL.title, { asset, name: escapeTelegramHtml(x.name) })
+      : fill(NL.titleNoName, { asset });
+  const kind = newListingWhat(x.kind, x.symbol);
+  const what =
+    kind === "perps" && x.maxLeverage !== null
+      ? fill(NL.perpsMax, { lev: x.maxLeverage })
+      : NL.what[kind];
+  const bids = x.depth === null ? null : formatListingUsd(x.depth.bidsNotional);
+  const asks = x.depth === null ? null : formatListingUsd(x.depth.asksNotional);
+  const lines = [fill(x.kind === "fund" ? NL.fundListed : NL.started, { what })];
+  if (bids !== null && asks !== null) lines.push("", fill(NL.depth, { bids, asks }));
+  const { action, path } = newListingActionPath(x.kind, x.symbol);
+  return {
+    title,
+    body: lines.join("\n"),
+    action: {
+      text: NL.buttons[action],
+      url: action === "invest" ? SODEX_WEALTH_PUBLIC_URL : null,
+      path,
+    },
+  };
 }
 
 // ---------- SoDEX Wealth (#594, DEC-404) ----------
@@ -563,6 +621,8 @@ function title(row: RenderRow): string {
     case "wealth_recurring_issue":
       // Payload sai dạng: tiêu đề chung, không đoán loại / trạng thái.
       return wealthMessage(row)?.title ?? W.update;
+    case "new_listing":
+      return newListingMessage(row)?.title ?? NL.update;
   }
 }
 
@@ -652,6 +712,8 @@ function body(row: RenderRow): string | null {
     case "wealth_request_settled":
     case "wealth_recurring_issue":
       return wealthMessage(row)?.body ?? null;
+    case "new_listing":
+      return newListingMessage(row)?.body ?? null;
   }
 }
 
@@ -684,6 +746,18 @@ export function renderTelegram(rows: readonly RenderRow[], appUrl: string): Rend
     return {
       text: digestText(last.data),
       button: { text: M.buttons.botMonitor, url: `${base}/admin/bot-monitor` },
+    };
+  }
+  if (rows.length === 1 && first.type === "new_listing") {
+    // Hai nút như bản phác: hành động theo tài sản ("Add to an index" / "Invest" / "Start a bot") + "Open US Market".
+    const m = newListingMessage(first);
+    const usMarket = { text: NL.buttons.usMarket, url: `${base}${NEW_LISTINGS_HREF}` };
+    if (m === null) return { text: NL.update, button: usMarket };
+    const url = m.action.url ?? `${base}${m.action.path ?? NEW_LISTINGS_HREF}`;
+    return {
+      text: `${m.title}\n${m.body}`,
+      button: { text: m.action.text, url },
+      extra: usMarket,
     };
   }
   if (rows.length === 1) {
@@ -735,6 +809,18 @@ export function renderTelegram(rows: readonly RenderRow[], appUrl: string): Rend
     return {
       text: rows.map((r) => title(r)).join("\n"),
       button: { text: M.buttons.signalAnalysis, url: `${base}/admin/signal-analysis` },
+    };
+  }
+  // Tài sản mới (#618): gộp thì liệt kê tiêu đề, một nút "Open US Market".
+  if (first.type === "new_listing") {
+    const lines = rows
+      .slice(0, MERGED_LINES)
+      .map((r) => `• ${plain(title(r)).replace(/^🆕 /u, "")}`);
+    if (rows.length > MERGED_LINES)
+      lines.push(fill(M.merged.more, { n: rows.length - MERGED_LINES }));
+    return {
+      text: `${fill(NL.merged, { n: rows.length })}\n${lines.join("\n")}`,
+      button: { text: NL.buttons.usMarket, url: `${base}${NEW_LISTINGS_HREF}` },
     };
   }
   if (first.type.startsWith("team_mcp_")) {

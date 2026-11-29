@@ -1,5 +1,6 @@
 import {
   ErrorCode,
+  newListingsResponseSchema,
   usMarketsResponseSchema,
   WEALTH_BUSY_REASON,
   wealthMeResponseSchema,
@@ -15,6 +16,7 @@ import { useFeatures } from "@/lib/queries";
 
 export const US_MARKETS_KEY = ["markets", "us"] as const;
 export const WEALTH_ME_KEY = ["wealth", "me"] as const;
+export const NEW_LISTINGS_KEY = ["markets", "new"] as const;
 
 export function useUsMarkets(enabled = true) {
   return useQuery({
@@ -22,6 +24,17 @@ export function useUsMarkets(enabled = true) {
     queryFn: () => api("GET", "/api/v1/markets/us", usMarketsResponseSchema),
     staleTime: 20_000,
     refetchInterval: 30_000,
+    enabled,
+  });
+}
+
+/** Bảng "New on SoDEX" (#618): `GET /api/v1/markets/new`; api cache 30 s, job cập nhật mỗi 15 phút. */
+export function useNewListings(enabled = true) {
+  return useQuery({
+    queryKey: NEW_LISTINGS_KEY,
+    queryFn: () => api("GET", "/api/v1/markets/new", newListingsResponseSchema),
+    staleTime: 60_000,
+    refetchInterval: 60_000,
     enabled,
   });
 }

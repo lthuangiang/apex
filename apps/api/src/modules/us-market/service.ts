@@ -11,6 +11,7 @@ import {
   WEALTH_BUSY_REASON,
   type UsMarketEngine,
   type UsMarketRow,
+  type NewListingsResponse,
   type StocksResponse,
   type UsMarketsResponse,
   type WealthFund,
@@ -34,6 +35,7 @@ import {
 } from "@drift/sodex";
 import { and, desc, eq } from "drizzle-orm";
 
+import { createNewListingsService } from "./new-listings";
 import { createStocksService } from "./stocks";
 
 // US Market + SoDEX Wealth phía api (#589, DEC-402 mục 1–4). Chỉ đọc: sổ lệnh / ticker / symbol qua REST SoDEX, quỹ và
@@ -212,6 +214,8 @@ export interface UsMarketService {
   markets(): Promise<UsMarketsResponse>;
   /** Cổ phiếu token trên spot cho Stock Index (#613). */
   stocks(): Promise<StocksResponse>;
+  /** Bảng "New on SoDEX" (#618). */
+  newListings(): Promise<NewListingsResponse>;
   /** `include`: phần đọc thêm (#592); mặc định không đọc `recurring-buys` / `pnl-history`. */
   wealthMe(userId: string, include?: readonly WealthMeInclude[]): Promise<WealthMeResponse>;
 }
@@ -644,9 +648,18 @@ export function createUsMarketService(deps: UsMarketDeps): UsMarketService {
     },
   });
 
+  const newListingsService = createNewListingsService({
+    db: deps.db,
+    now: deps.now,
+    rest: deps.rest,
+    log: deps.log,
+    ...(deps.cacheMs === undefined ? {} : { cacheMs: deps.cacheMs }),
+  });
+
   return {
     markets: () => marketsCache.get("us", loadMarkets),
     stocks: () => stocksService.stocks(),
+    newListings: () => newListingsService.newListings(),
     wealthMe,
   };
 }
