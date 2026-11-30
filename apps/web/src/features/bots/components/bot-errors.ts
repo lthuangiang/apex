@@ -1,4 +1,8 @@
-import { REBALANCING_EDIT_REASON, REBALANCING_START_AGAIN_REASON } from "@drift/shared";
+import {
+  REBALANCING_BUDGET_DONE_REASON,
+  REBALANCING_SOLD_REASON,
+  REBALANCING_UNKNOWN_REASON,
+} from "@drift/shared";
 import { useTranslations } from "next-intl";
 
 import { ApiError } from "@/lib/api";
@@ -22,21 +26,16 @@ export function fieldErrorsOf(e: unknown, fallback?: string): Record<string, str
 export function useBotErrorText() {
   const t = useTranslations("createBot.errors");
   const tc = useTranslations("common.errors");
-  const te = useTranslations("botEdit");
   const tf = useTranslations("agent.finished");
   return (e: unknown) => {
     if (!(e instanceof ApiError)) return tc("generic");
-    // DEC-408: bot Rebalancing đã chạy không sửa được (409 `FEATURE_NOT_READY`).
-    if (
-      e.code === "FEATURE_NOT_READY" &&
-      (e.details as { reason?: unknown }).reason === REBALANCING_EDIT_REASON
-    )
-      return te("rebalancingUnavailable");
-    if (
-      e.code === "FEATURE_NOT_READY" &&
-      (e.details as { reason?: unknown }).reason === REBALANCING_START_AGAIN_REASON
-    )
-      return tf("rebalancingUnavailable");
+    // DEC-412 (#615): Start again bot Rebalancing đã dừng = lỗi 409 theo từng trường hợp.
+    if (e.code === "FEATURE_NOT_READY") {
+      const reason = (e.details as { reason?: unknown }).reason;
+      if (reason === REBALANCING_SOLD_REASON) return tf("rebalancingSold");
+      if (reason === REBALANCING_UNKNOWN_REASON) return tf("rebalancingUnknown");
+      if (reason === REBALANCING_BUDGET_DONE_REASON) return tf("rebalancingBudgetDone");
+    }
     // #471: archive bot news còn lệnh mở (API 409 `open_trades`): câu riêng, không phải lỗi chung.
     if (e.code === "STATE_CONFLICT" && (e.details as { reason?: unknown }).reason === "open_trades")
       return t("archiveOpenTrades");

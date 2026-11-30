@@ -1,7 +1,6 @@
 import {
   BotState,
   ReasonCode,
-  rebalancingEditBlocked,
   Strategy,
   type BotSummary,
 } from "@drift/shared";
@@ -32,10 +31,7 @@ export function botActions(
     : { href: `/bots/${b.id}/edit`, label: t("edit") };
   if (b.state === BotState.draft)
     return { primary: news ? edit : { ...edit, label: t("continue") }, more: [] };
-  // DEC-408: bot Rebalancing (gồm Stock Index) đã chạy không sửa được: bỏ Edit khỏi menu (Trading Agent nói lý do).
-  const blocked =
-    b.strategy !== undefined && rebalancingEditBlocked({ strategy: b.strategy, state: b.state });
-  const edits = blocked ? [] : [edit];
+  const edits = [edit];
   if (b.state === BotState.paused) {
     if (b.reasonCode === ReasonCode.apiKeyUnusable && keyStatus !== "active") {
       return { primary: { href: "/settings", label: t("renewKey") }, more: [open, ...edits] };

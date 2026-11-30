@@ -3340,11 +3340,17 @@ export class Engine {
     // Bot `news_signal`: state không phụ thuộc version (#469, DEC-377: áp version mang nguyên state), nên
     // state đã lưu luôn được dùng lại, kể cả khi version active đổi lúc bot dừng (sửa bot đã dừng còn lệnh mở, DEC-131):
     // không bao giờ quên lệnh đang mở.
-    const savedState =
-      saved !== undefined &&
-      (saved.versionId === version.id || bot.strategy === Strategy.newsSignal)
-        ? saved.state
-        : undefined;
+    // DEC-412 (#615): Start again bot Rebalancing = chạy tiếp như Resume. API đã sao chép runtime row với versionId mới
+    // (continueRun: saved.versionId === version.id nên đường dưới đây đúng). Phòng thủ: nếu row chưa được sao chép
+    // (ví dụ edge case race) mà module có `continueRun`, dùng nó để gieo state từ state cũ.
+    const savedState: unknown =
+      saved?.versionId === version.id || bot.strategy === Strategy.newsSignal
+        ? saved?.state
+        : saved !== undefined &&
+            entry.module.continueRun !== undefined &&
+            bot.state === BotState.starting
+          ? entry.module.continueRun(config, saved.state)
+          : undefined;
     if (bot.strategy === Strategy.newsSignal && savedState !== undefined)
       for (const t of newsTrades(savedState as NewsSignalState))
         if (t.status !== "closed" && !markets.includes(t.market)) markets.push(t.market);
@@ -3409,11 +3415,16 @@ export class Engine {
       // `resumed` bị giữ vì lệch vị thế chỉ nhớ trong bộ nhớ: nạp lại một bot đang chạy, đang lệch mà chiến lược còn tự
       // dừng (halted) thì coi như còn nợ `resumed` (N1). Không áp cho bot không lệch: chiến lược vừa halted mà bot chưa
       // kịp sang pausing không được chạy lại.
+      // DEC-412 (#615): Start again bot Rebalancing = chạy tiếp; `continueRun` trả state ở `halted` (như Resume). Bot ở
+      // `starting` → engine cần gửi `resumed` kèm giá mới nhất ở sự kiện thị trường đầu tiên.
       resumeOwed:
-        bot.state === BotState.running &&
-        Object.keys(bot.positionMismatch ?? {}).length > 0 &&
-        saved?.versionId === version.id &&
-        (saved.state as { phase?: unknown } | null)?.phase === "halted",
+        (bot.state === BotState.running &&
+          Object.keys(bot.positionMismatch ?? {}).length > 0 &&
+          saved?.versionId === version.id &&
+          (saved.state as { phase?: unknown } | null)?.phase === "halted") ||
+        (bot.state === BotState.starting &&
+          entry.module.continueRun !== undefined &&
+          (savedState as { phase?: unknown } | null)?.phase === "halted"),
       appliedAt: version.appliedAt?.getTime() ?? null,
       resetDroppedPosition: false,
       // Volume Farm thật còn cảnh báo lệch: chưa giao dịch tới khi lần kiểm tra sửa sổ cái đọc được vị thế (v2.12.1).

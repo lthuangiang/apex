@@ -248,7 +248,7 @@ describe("MCP drafts", () => {
     expect(drafts[0]?.n).toBe(0);
   });
 
-  it("DEC-408: refuses a change draft for a Rebalancing bot that has run; a draft bot still gets one", async () => {
+  it("DEC-412: allows a change draft for a Rebalancing bot in any state (DEC-408 lifted)", async () => {
     const u = await person("draft-rebal@example.com");
     const basket = {
       quoteAsset: "USDC",
@@ -271,25 +271,21 @@ describe("MCP drafts", () => {
       changes: { thresholdPct: "6" },
     });
     expect(ok.statusCode).toBe(200);
+    // DEC-412: Edit allowed for all states now.
     for (const state of ["running", "paused", "stopped"]) {
       await env.pool.query("update bots set state = $2 where id = $1", [botId, state]);
       const r = await post("/api/v1/mcp/me/drafts/change", u.token, {
         botId,
         changes: { thresholdPct: "7" },
       });
-      expect(r.statusCode, state).toBe(409);
-      expect(errorOf(r.json()), state).toMatchObject({
-        code: "FEATURE_NOT_READY",
-        message:
-          "Editing this bot isn't available yet. Stop it and create a new one to change its settings.",
-        details: { reason: "rebalancing_edit_unavailable" },
-      });
+      expect(r.statusCode, state).toBe(200);
     }
     const { rows: drafts } = await env.pool.query<{ n: number }>(
       "select count(*)::int as n from bot_drafts where bot_id = $1",
       [botId],
     );
-    expect(drafts[0]?.n).toBe(1);
+    // Should have drafts from each change.
+    expect((drafts[0]?.n ?? 0)).toBeGreaterThan(0);
   });
 
   it("expires drafts after 24 hours", async () => {

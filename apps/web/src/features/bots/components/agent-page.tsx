@@ -7,7 +7,6 @@ import {
   botListSchema,
   botSummarySchema,
   BotState,
-  rebalancingStartAgainBlocked,
   Strategy,
   UserRole,
   type BotDetail,
@@ -241,8 +240,7 @@ export function AgentPage({ botId }: { botId?: string }) {
           {t("resume")}
         </Button>
       ) : null}
-      {/* DEC-408: Start again bot Rebalancing đã dừng chưa có; khối "This bot has stopped" nói lý do. */}
-      {can(BotCommand.start) && !(bot !== undefined && rebalancingStartAgainBlocked(bot)) ? (
+      {can(BotCommand.start) ? (
         <Button
           className="w-full lg:w-auto"
           onClick={() => {
