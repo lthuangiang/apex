@@ -438,7 +438,7 @@ describe("bots API", () => {
     expect(errorOf(locked.body).code).toBe("VALIDATION_FAILED");
   });
 
-  it("DEC-408: refuses new versions for a Rebalancing bot that has run, keeps drafts editable", async () => {
+  it("DEC-412: Rebalancing bots can be edited after DEC-408 is lifted", async () => {
     const { client } = await connectedUser("bots-rebal-edit@example.com");
     const basket = {
       quoteAsset: "USDC",
@@ -462,24 +462,20 @@ describe("bots API", () => {
     });
     expect(draft.statusCode).toBe(202);
     expect(draft.json()).toEqual({ version: 2, status: "active" });
-    for (const state of ["running", "paused", "stopped", "stopping", "starting"]) {
+    for (const state of ["running", "paused", "stopped"]) {
       await env.pool.query("update bots set state = $2 where id = $1", [id, state]);
       const res = await client.request("POST", `/api/v1/bots/${id}/versions`, {
         body: { paramSource: "manual", config: { ...basket, thresholdPct: "7" } },
       });
-      expect(res.statusCode, state).toBe(409);
-      expect(errorOf(res.body), state).toMatchObject({
-        code: "FEATURE_NOT_READY",
-        message:
-          "Editing this bot isn't available yet. Stop it and create a new one to change its settings.",
-        details: { reason: "rebalancing_edit_unavailable" },
-      });
+      expect(res.statusCode, state).toBe(202);
     }
     const { rows } = await env.pool.query<{ n: number }>(
       "select count(*)::int as n from bot_versions where bot_id = $1",
       [id],
     );
-    expect(rows[0]?.n).toBe(2);
+    // v1 (initial draft, superseded) + v2 (edit when draft, active, supersedes v1) +
+    // v3 (edit when running, pending) + v4 (edit when stopped, active, supersedes v3; paused deduped).
+    expect(rows[0]?.n).toBe(4);
     // Chiến lược khác vẫn sửa bình thường khi đang chạy.
     const futures = {
       market: "BTC-USD",
@@ -917,7 +913,7 @@ describe("Start again and Archive (DEC-84, DEC-86)", () => {
     expect(await ids("/api/v1/bots")).toContain(id);
   });
 
-  it("DEC-408: refuses Start again for a stopped Rebalancing bot; Resume of a paused one still works", async () => {
+  it("DEC-412: Start again on Rebalancing bot with no saved state is refused (unknown); Resume of a paused one still works", async () => {
     const { client, secret } = await connectedUser("again-rebal@example.com");
     const basket = {
       quoteAsset: "USDC",
@@ -942,6 +938,7 @@ describe("Start again and Archive (DEC-84, DEC-86)", () => {
           [id],
         )
       ).rows;
+    // Bot chưa chạy lần nào: không có runtime row → checkRebalancingRun(undefined) = "unknown" → 409.
     await env.pool.query("update bots set state = 'stopped' where id = $1", [id]);
     env.sodex.setBuilder(ADDRESS, Number(TEST_BUILDER_ID), 50);
     env.prices.set("vBTC_vUSDC", { price: "100", at: env.clock.now.getTime() });
@@ -951,9 +948,7 @@ describe("Start again and Archive (DEC-84, DEC-86)", () => {
     expect(start.statusCode, start.body).toBe(409);
     expect(errorOf(start.body)).toMatchObject({
       code: "FEATURE_NOT_READY",
-      message:
-        "Start again isn't available for this bot yet. Your stocks are still in your SoDEX Spot account. To invest more, create a new index.",
-      details: { reason: "rebalancing_start_again_unavailable" },
+      details: { reason: "rebalancing_unknown" },
     });
     expect(await versions()).toEqual([{ version: 1, status: "active" }]);
     const { rows } = await env.pool.query<{ state: string }>(

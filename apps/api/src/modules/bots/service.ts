@@ -39,12 +39,9 @@ import {
   leverageConflict,
   leverageSpecsOf,
   ReasonCode,
-  REBALANCING_EDIT_REASON,
-  REBALANCING_EDIT_UNAVAILABLE,
-  REBALANCING_START_AGAIN_REASON,
-  REBALANCING_START_AGAIN_UNAVAILABLE,
-  rebalancingEditBlocked,
-  rebalancingStartAgainBlocked,
+  REBALANCING_BUDGET_DONE_REASON,
+  REBALANCING_SOLD_REASON,
+  REBALANCING_UNKNOWN_REASON,
   startOfDay,
   Strategy,
   UserRole,
@@ -89,6 +86,7 @@ import {
   volumeFarm,
   volumeMakerStopCause,
   vmNewBotDefaults,
+  checkRebalancingRun,
   type MarketRules,
   type VolumeFarmState,
   type VolumeMakerState,
@@ -1604,7 +1602,9 @@ export async function startBot(
   const first = await ownBot(deps.db, userId, botId);
   if (first.mode === "paper")
     throw new AppError(ErrorCode.botStateConflict, "Fake-money tests start from AI Desk.");
-  assertStartAgainAllowed(first);
+  // DEC-412 (#615): Start again bot Rebalancing đã dừng = chạy tiếp như Resume; kiểm tra sớm trước 2FA.
+  if (first.state === BotState.stopped && first.strategy === Strategy.rebalancing)
+    await assertRebalancingStartAgain(deps.db, botId, first.reasonCode);
   // 2FA chỉ hỏi khi người dùng đã bật, và không hỏi lại trong 2 giờ trên cùng phiên (DEC-115).
   await verifyTwoFactor(
     deps,
@@ -1659,7 +1659,8 @@ export async function startBot(
         await assertCopyMarketFree({ db: tx }, locked);
       }
       if (locked.state === BotState.stopped) {
-        assertStartAgainAllowed(locked);
+        if (locked.strategy === Strategy.rebalancing)
+          await assertRebalancingStartAgain(deps.db, botId, locked.reasonCode);
         await newRunVersion(deps, tx, botId);
       }
     },
@@ -1837,6 +1838,9 @@ export async function newestPendingConfig(
 /**
  * Chạy lại bot đã dừng (DEC-86): tạo version mới cùng cấu hình trong chính bot đó. Version mới cho clOrdID mới
  * (clOrdID theo version, không trùng lệnh của lần chạy trước) và state mới; fill và Decisions cũ vẫn giữ.
+ * DEC-412 (#615): bot Rebalancing (gồm Stock Index) chạy tiếp từ state cuối — API kiểm tra `checkRebalancingRun`
+ * trước; engine nhận `saved.versionId !== version.id` và gọi `module.continueRun` để gieo state ở `halted`, rồi gửi
+ * `resumed` kèm giá mới nhất (giữ holdings, skipMissed, không mua lại khoản đầu tư).
  */
 async function newRunVersion(deps: BotDeps, tx: DbTx, botId: string): Promise<void> {
   // Chạy trong transaction của `command` (#318): lỗi ở đây rollback cả lệnh Start, không để version mới nằm lại.
@@ -1867,31 +1871,49 @@ async function newRunVersion(deps: BotDeps, tx: DbTx, botId: string): Promise<vo
     .update(bots)
     .set({ activeVersionId: next?.id ?? null, closeOnStop: false })
     .where(eq(bots.id, botId));
+  // DEC-412: runtime row của Rebalancing giữ nguyên versionId cũ. Engine #load thấy versionId lệch + module có
+  // `continueRun` + bot ở `starting` → gọi `continueRun(config, saved.state)` → state ở `halted` → resumeOwed=true
+  // → `resumed` kèm giá mới nhất → skipMissed + không mua lại khoản đầu tư.
 }
 
 /**
- * DEC-408 (tạm thời): bot Rebalancing (gồm Stock Index) không phải draft thì không tạo version mới. S6 chưa có
- * `applyVersion`: engine dựng lại state bằng `initialState(config)` và bot mua lại cả khoản đầu tư. Mọi đường tạo version
- * cho bot đã có (Edit, Review this run, AI Desk Apply / Switch back, bản nháp MCP) đi qua `checkVersionConfig` và
- * `saveVersion`, nên kiểm ở cả hai (lần sau dưới khoá dòng bot). 409 `FEATURE_NOT_READY`: request hợp lệ, chỉ là tính năng
- * chưa có cho chiến lược này; mã này nằm trong `PRE_SIDE_EFFECT_CODES` nên Idempotency-Key được giải phóng.
+ * DEC-412 (#615): Start again bot Rebalancing (gồm Stock Index) đã dừng = chạy tiếp như Resume.
+ * Kiểm tra `checkRebalancingRun` và từ chối các trường hợp không an toàn:
+ * - "sold": state có `sell` hoặc không còn giữ mã nào sau khi đã mua → 409 (câu chữ riêng).
+ * - "unknown": còn lệnh IOC đang chờ hoặc state không đọc được → 409 (đề nghị chờ).
+ * - "BUDGET_DONE": bot dừng vì hết ngân sách mua → 409 (tạo bot mới).
+ * - "continue" và "fresh": được phép.
  */
-export function assertEditAllowed(b: { strategy: string; state: string }): void {
-  if (rebalancingEditBlocked(b))
-    throw new AppError(ErrorCode.featureNotReady, REBALANCING_EDIT_UNAVAILABLE, {
-      reason: REBALANCING_EDIT_REASON,
-    });
-}
-
-/**
- * DEC-408 (tạm thời): Start again bot Rebalancing đã dừng bị chặn: `newRunVersion` dựng state mới và bot mua lại cả khoản
- * đầu tư. Gọi trước 2FA (báo sớm) và lại dưới khoá dòng bot, ngay trước `newRunVersion`. Resume không đi qua đây.
- */
-export function assertStartAgainAllowed(b: { strategy: string; state: string }): void {
-  if (rebalancingStartAgainBlocked(b))
-    throw new AppError(ErrorCode.featureNotReady, REBALANCING_START_AGAIN_UNAVAILABLE, {
-      reason: REBALANCING_START_AGAIN_REASON,
-    });
+async function assertRebalancingStartAgain(
+  db: BotDeps["db"],
+  botId: string,
+  reasonCode: string | null,
+): Promise<void> {
+  if (reasonCode === ReasonCode.budgetDone)
+    throw new AppError(
+      ErrorCode.featureNotReady,
+      "This bot has used all its scheduled buys. To invest more, create a new index.",
+      { reason: REBALANCING_BUDGET_DONE_REASON },
+    );
+  const [rt] = await db
+    .select({ state: botRuntime.state })
+    .from(botRuntime)
+    .where(eq(botRuntime.botId, botId))
+    .limit(1);
+  const gate = checkRebalancingRun(rt?.state);
+  if (gate === "sold")
+    throw new AppError(
+      ErrorCode.featureNotReady,
+      "This bot has sold all its holdings. To invest again, create a new index.",
+      { reason: REBALANCING_SOLD_REASON },
+    );
+  if (gate === "unknown")
+    throw new AppError(
+      ErrorCode.featureNotReady,
+      "Holdings can't be determined right now (orders may still be settling). Wait a moment and try again.",
+      { reason: REBALANCING_UNKNOWN_REASON },
+    );
+  // "continue" and "fresh" are allowed.
 }
 
 /** Sửa bot: tạo version mới `pending`; engine áp dụng rồi mới chuyển `active` (DOMAIN.md mục 7.4). */
@@ -1905,7 +1927,6 @@ export async function checkVersionConfig(
   b: typeof bots.$inferSelect,
   raw: unknown,
 ): Promise<Record<string, unknown>> {
-  assertEditAllowed(b);
   // Bot đã dừng cũng sửa được (DEC-131): version mới thành version đang dùng ngay, Start lần sau chạy với nó.
   if (
     b.state !== BotState.running &&
@@ -2042,8 +2063,6 @@ export async function saveVersion(
     // version `pending` của lần trước.
     const [locked] = await tx.select().from(bots).where(eq(bots.id, botId)).for("update");
     if (locked === undefined) throw new AppError(ErrorCode.botNotFound, "Bot not found.");
-    // DEC-408: kiểm lại dưới khoá (bot draft có thể vừa Start giữa lúc kiểm config và lúc ghi).
-    assertEditAllowed(locked);
     if (beforeInsert !== undefined) await beforeInsert(tx, locked);
     const b = locked;
     const [{ v } = { v: 0 }] = await tx

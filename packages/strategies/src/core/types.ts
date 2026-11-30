@@ -393,6 +393,12 @@ export interface StrategyModule<C, S> {
    */
   applyVersion?: (config: C, state: S, ctx: StepContext) => S | null;
   /**
+   * Start again (DEC-86) chạy tiếp thay vì bắt đầu lại (DEC-412, chỉ Rebalancing S6): gieo state của lần chạy mới từ state
+   * cuối của lần trước (`bot_runtime` còn mang version cũ). Engine gửi `resumed` kèm giá mới nhất ở sự kiện thị trường đầu
+   * tiên. Thiếu hàm thì lần chạy mới bắt đầu từ `initialState(config)` như DEC-86.
+   */
+  continueRun?: (config: C, lastState: S) => S;
+  /**
    * Chiến lược còn chờ SoDEX báo lệnh này kết thúc (lệnh version cũ đã huỷ lúc áp version mới, #223). Engine dùng để báo
    * lại `orderDone` / `orderReject` khi lần huỷ lại gặp dòng lệnh đã kết thúc, như Volume Farm (DEC-317).
    */
