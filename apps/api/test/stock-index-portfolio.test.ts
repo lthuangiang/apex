@@ -12,26 +12,26 @@ let env: TestEnv;
 const STOCK_CONFIG = {
   quoteAsset: "USDC",
   assets: [
-    { asset: "NVDA", market: "vNVDA_vUSDC", weightPct: 50 },
-    { asset: "AAPL", market: "vAAPL_vUSDC", weightPct: 50 },
+    { asset: "NVDA", market: "vNVDA_vUSDC", weightPct: "50" },
+    { asset: "AAPL", market: "vAAPL_vUSDC", weightPct: "50" },
   ],
   rebalanceWhen: "threshold",
-  thresholdPct: 5,
+  thresholdPct: "5",
   investment: "1000",
-  maxTradePct: 100,
+  maxTradePct: "100",
   scheduleHours: 24,
 };
 
 const CRYPTO_REBALANCING_CONFIG = {
   quoteAsset: "USDC",
   assets: [
-    { asset: "BTC", market: "vBTC_vUSDC", weightPct: 70 },
-    { asset: "ETH", market: "vETH_vUSDC", weightPct: 30 },
+    { asset: "BTC", market: "vBTC_vUSDC", weightPct: "70" },
+    { asset: "ETH", market: "vETH_vUSDC", weightPct: "30" },
   ],
   rebalanceWhen: "threshold",
-  thresholdPct: 5,
+  thresholdPct: "5",
   investment: "500",
-  maxTradePct: 100,
+  maxTradePct: "100",
   scheduleHours: 24,
 };
 
