@@ -94,7 +94,7 @@ function ProportionBar({ stocks }: { stocks: IndexEntry["stocks"] }) {
       {stocks.map((s, i) => (
         <div
           key={s.ticker}
-          className={`${STOCK_COLORS[i % STOCK_COLORS.length]} first:rounded-l-full last:rounded-r-full`}
+          className={`${STOCK_COLORS[i % STOCK_COLORS.length] ?? ""} first:rounded-l-full last:rounded-r-full`}
           style={{ width: `${String(s.targetPct)}%` }}
         />
       ))}
@@ -104,7 +104,6 @@ function ProportionBar({ stocks }: { stocks: IndexEntry["stocks"] }) {
 
 function IndexCard({ idx }: { idx: IndexEntry }) {
   const t = useTranslations("myWealth.stockIndex");
-  const te = useTranslations("common.errors");
   const tickers = idx.stocks.map((s) => s.ticker).join(" · ");
   return (
     <article
@@ -162,7 +161,6 @@ function IndexCard({ idx }: { idx: IndexEntry }) {
 
 function IndexGrid({ indexes }: { indexes: IndexEntry[] }) {
   const t = useTranslations("myWealth.stockIndex");
-  const te = useTranslations("common.errors");
   if (indexes.length === 0) {
     return (
       <section

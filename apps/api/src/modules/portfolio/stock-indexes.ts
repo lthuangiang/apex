@@ -25,7 +25,7 @@ export interface StockIndexPortfolioDeps {
 
 /** Subset của RebalancingState mà endpoint này cần; parse bằng zod (C2). */
 const runtimeStateSchema = z.object({
-  holdings: z.record(z.string()).default({}),
+  holdings: z.record(z.string(), z.string()).default({}),
   fees: z.string().default("0"),
   cash: z.string().nullable().optional(),
   lastRebalanceAt: z.number().nullable().optional(),

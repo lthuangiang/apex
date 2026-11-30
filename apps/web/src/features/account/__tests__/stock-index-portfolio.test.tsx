@@ -91,21 +91,21 @@ vi.mock("@/components/workspace", () => ({
   ),
 }));
 
-type MockQueryState = {
+interface MockQueryState {
   isPending: boolean;
   isError: boolean;
   error: unknown;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   data: any;
   refetch: () => void;
-};
+}
 
 let mockQueryState: MockQueryState = {
   isPending: false,
   isError: false,
   error: null,
   data: mockData,
-  refetch: () => {},
+  refetch: () => undefined,
 };
 
 function wrapper({ children }: { children: ReactNode }) {
@@ -126,31 +126,33 @@ afterEach(() => {
     isError: false,
     error: null,
     data: mockData,
-    refetch: () => {},
+    refetch: () => undefined,
   };
 });
 
 describe("StockIndexPortfolioView", () => {
-  it("renders tile with index count and total value", async () => {
+  it("renders tile with index count and total value", () => {
     render(<StockIndexPortfolioView />, { wrapper });
     expect(screen.getByText("STOCK INDEXES")).toBeInTheDocument();
-    expect(screen.getByText("$1,140.00")).toBeInTheDocument();
+    // $1,140.00 appears in both the summary tile and the index card; check at least one exists
+    expect(screen.getAllByText("$1,140.00").length).toBeGreaterThan(0);
   });
 
-  it("renders index card with bot name and state chip", async () => {
+  it("renders index card with bot name and state chip", () => {
     render(<StockIndexPortfolioView />, { wrapper });
-    expect(screen.getByText("My NVDA Index")).toBeInTheDocument();
+    // Bot name appears in the card heading and in the stocks table "IN" column
+    expect(screen.getAllByText("My NVDA Index").length).toBeGreaterThan(0);
     expect(screen.getByText("Running")).toBeInTheDocument();
   });
 
-  it("renders stocks table with tickers", async () => {
+  it("renders stocks table with tickers", () => {
     render(<StockIndexPortfolioView />, { wrapper });
     expect(screen.getByText("NVDA")).toBeInTheDocument();
     expect(screen.getByText("AAPL")).toBeInTheDocument();
     expect(screen.getByText("NVIDIA")).toBeInTheDocument();
   });
 
-  it("renders loading skeleton when isPending", async () => {
+  it("renders loading skeleton when isPending", () => {
     mockQueryState = { ...mockQueryState, isPending: true, data: undefined };
     render(<StockIndexPortfolioView />, { wrapper });
     // Loading state has aria-busy
@@ -158,20 +160,20 @@ describe("StockIndexPortfolioView", () => {
     expect(busy).not.toBeNull();
   });
 
-  it("renders error state when isError", async () => {
+  it("renders error state when isError", () => {
     mockQueryState = { ...mockQueryState, isError: true, error: errorMock, data: undefined };
     render(<StockIndexPortfolioView />, { wrapper });
     const alert = screen.getByRole("alert");
     expect(alert).toBeInTheDocument();
   });
 
-  it("renders empty state when no indexes", async () => {
+  it("renders empty state when no indexes", () => {
     mockQueryState = { ...mockQueryState, data: emptyData };
     render(<StockIndexPortfolioView />, { wrapper });
     expect(screen.getByText("No stock indexes yet")).toBeInTheDocument();
   });
 
-  it("null value renders Not available", async () => {
+  it("null value renders Not available", () => {
     const dataWithNull = {
       ...mockData,
       total: { ...mockData.total, value: null, result: null },
