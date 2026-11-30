@@ -11,8 +11,7 @@ export const STOCK_INDEX_PORTFOLIO_KEY = ["portfolio", "stock-indexes"] as const
 export function useStockIndexPortfolio(enabled = true) {
   return useQuery({
     queryKey: STOCK_INDEX_PORTFOLIO_KEY,
-    queryFn: () =>
-      api("GET", "/api/v1/portfolio/stock-indexes", stockIndexPortfolioResponseSchema),
+    queryFn: () => api("GET", "/api/v1/portfolio/stock-indexes", stockIndexPortfolioResponseSchema),
     staleTime: 30_000,
     refetchInterval: 60_000,
     enabled,

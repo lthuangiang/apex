@@ -49,16 +49,17 @@ async function signedInUser(email: string) {
   await signIn(env, client, email);
   const accountID = Math.floor(Math.random() * 1e9);
   env.sodex.addUser(ADDRESS, accountID);
-  await env.pool.query(
-    "insert into sodex_accounts (id, user_id, address, sodex_account_id, network, status) values (gen_random_uuid(), (select id from users where email = $1), $2, $3, 'mainnet', 'connected')",
+  const { rows } = await env.pool.query<{ id: string }>(
+    "insert into sodex_accounts (id, user_id, address, sodex_account_id, network, status) values (gen_random_uuid(), (select id from users where email = $1), $2, $3, 'mainnet', 'connected') returning id",
     [email, ADDRESS, accountID],
   );
-  return client;
+  const sodexAccountId = rows[0]?.id;
+  return { client, sodexAccountId };
 }
 
 describe("GET /api/v1/portfolio/stock-indexes", () => {
   it("returns empty when user has no rebalancing bots", async () => {
-    const client = await signedInUser("si-empty@example.com");
+    const { client } = await signedInUser("si-empty@example.com");
     const res = await client.request("GET", "/api/v1/portfolio/stock-indexes");
     expect(res.statusCode).toBe(200);
     const data = stockIndexPortfolioResponseSchema.parse(res.json());
@@ -69,17 +70,18 @@ describe("GET /api/v1/portfolio/stock-indexes", () => {
   });
 
   it("returns empty when user has only crypto rebalancing bots", async () => {
-    const client = await signedInUser("si-crypto@example.com");
+    const { client, sodexAccountId } = await signedInUser("si-crypto@example.com");
     const userId = (
       await env.pool.query<{ id: string }>("select id from users where email = $1", [
         "si-crypto@example.com",
       ])
     ).rows[0]?.id;
     expect(userId).toBeDefined();
+    expect(sodexAccountId).toBeDefined();
     // Tạo bot rebalancing crypto (không phải stock index).
     await env.pool.query(
-      "insert into bots (id, user_id, strategy, name, market, engine, state) values ($1, $2, 'rebalancing', 'Crypto Rebal', '', 'spot', 'draft')",
-      [randomUUID(), userId],
+      "insert into bots (id, user_id, sodex_account_id, strategy, name, market, engine, state) values ($1, $2, $3, 'rebalancing', 'Crypto Rebal', '', 'spot', 'draft')",
+      [randomUUID(), userId, sodexAccountId],
     );
     const versionId = randomUUID();
     const botId = (
@@ -105,19 +107,20 @@ describe("GET /api/v1/portfolio/stock-indexes", () => {
   });
 
   it("returns stock index bot with correct structure", async () => {
-    const client = await signedInUser("si-stock@example.com");
+    const { client, sodexAccountId } = await signedInUser("si-stock@example.com");
     const userId = (
       await env.pool.query<{ id: string }>("select id from users where email = $1", [
         "si-stock@example.com",
       ])
     ).rows[0]?.id;
     expect(userId).toBeDefined();
+    expect(sodexAccountId).toBeDefined();
 
     const botId = randomUUID();
     const versionId = randomUUID();
     await env.pool.query(
-      "insert into bots (id, user_id, strategy, name, market, engine, state) values ($1, $2, 'rebalancing', 'My Stock Index', '', 'spot', 'running')",
-      [botId, userId],
+      "insert into bots (id, user_id, sodex_account_id, strategy, name, market, engine, state) values ($1, $2, $3, 'rebalancing', 'My Stock Index', '', 'spot', 'running')",
+      [botId, userId, sodexAccountId],
     );
     await env.pool.query(
       "insert into bot_versions (id, bot_id, version, config, param_source, status) values ($1, $2, 1, $3, 'manual', 'active')",
@@ -144,19 +147,20 @@ describe("GET /api/v1/portfolio/stock-indexes", () => {
   });
 
   it("returns null for value when price is missing", async () => {
-    const client = await signedInUser("si-noprice@example.com");
+    const { client, sodexAccountId } = await signedInUser("si-noprice@example.com");
     const userId = (
       await env.pool.query<{ id: string }>("select id from users where email = $1", [
         "si-noprice@example.com",
       ])
     ).rows[0]?.id;
     expect(userId).toBeDefined();
+    expect(sodexAccountId).toBeDefined();
 
     const botId = randomUUID();
     const versionId = randomUUID();
     await env.pool.query(
-      "insert into bots (id, user_id, strategy, name, market, engine, state) values ($1, $2, 'rebalancing', 'No Price Index', '', 'spot', 'running')",
-      [botId, userId],
+      "insert into bots (id, user_id, sodex_account_id, strategy, name, market, engine, state) values ($1, $2, $3, 'rebalancing', 'No Price Index', '', 'spot', 'running')",
+      [botId, userId, sodexAccountId],
     );
     await env.pool.query(
       "insert into bot_versions (id, bot_id, version, config, param_source, status) values ($1, $2, 1, $3, 'manual', 'active')",

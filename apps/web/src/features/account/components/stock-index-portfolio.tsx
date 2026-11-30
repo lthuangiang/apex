@@ -65,7 +65,9 @@ function StateSip({ state }: { state: string }) {
         ? "bg-warn-bg text-warn"
         : "bg-surface-2 text-ink-2";
   return (
-    <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap ${tone}`}>
+    <span
+      className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap ${tone}`}
+    >
       {label}
     </span>
   );
@@ -88,10 +90,7 @@ const STOCK_COLORS = [
 
 function ProportionBar({ stocks }: { stocks: IndexEntry["stocks"] }) {
   return (
-    <div
-      className="flex h-2 w-full overflow-hidden rounded-full bg-surface-2"
-      aria-hidden="true"
-    >
+    <div className="flex h-2 w-full overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
       {stocks.map((s, i) => (
         <div
           key={s.ticker}
@@ -123,15 +122,25 @@ function IndexCard({ idx }: { idx: IndexEntry }) {
       <div className="grid grid-cols-3 gap-2 text-sm tabular-nums">
         <div className="flex flex-col gap-0.5">
           <span className="text-xs text-muted uppercase tracking-[0.04em]">Value</span>
-          <strong><Money value={idx.value} /></strong>
+          <strong>
+            <Money value={idx.value} />
+          </strong>
         </div>
         <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-muted uppercase tracking-[0.04em]">{t("_pendingReview.tilePutIn")}</span>
-          <strong><Money value={idx.cost} /></strong>
+          <span className="text-xs text-muted uppercase tracking-[0.04em]">
+            {t("_pendingReview.tilePutIn")}
+          </span>
+          <strong>
+            <Money value={idx.cost} />
+          </strong>
         </div>
         <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-muted uppercase tracking-[0.04em]">{t("_pendingReview.tileResult")}</span>
-          <strong><Money value={idx.result} signed /></strong>
+          <span className="text-xs text-muted uppercase tracking-[0.04em]">
+            {t("_pendingReview.tileResult")}
+          </span>
+          <strong>
+            <Money value={idx.result} signed />
+          </strong>
         </div>
       </div>
       {idx.nextAction !== null ? (
@@ -163,7 +172,9 @@ function IndexGrid({ indexes }: { indexes: IndexEntry[] }) {
         <h2 id="stock-indexes-empty-title" className="m-0 text-[15px] font-extrabold">
           {t("_pendingReview.noIndexes")}
         </h2>
-        <p className="m-0 max-w-[460px] text-[13px] text-ink-2">{t("_pendingReview.noIndexesBody")}</p>
+        <p className="m-0 max-w-[460px] text-[13px] text-ink-2">
+          {t("_pendingReview.noIndexesBody")}
+        </p>
         <Link
           href="/bots/new/rebalancing"
           className="flex min-h-tap items-center rounded-control bg-accent-tint px-4 text-sm font-bold text-accent-ink no-underline"
@@ -309,7 +320,9 @@ function WhereSidebar() {
           className="flex min-h-tap cursor-not-allowed items-center justify-between rounded-control border border-border-input bg-surface px-4 text-sm font-bold text-ink-2 opacity-60"
         >
           <span>{t("_pendingReview.shareCard")}</span>
-          <span className="text-xs font-normal text-muted">{t("_pendingReview.shareComingSoon")}</span>
+          <span className="text-xs font-normal text-muted">
+            {t("_pendingReview.shareComingSoon")}
+          </span>
         </button>
       </div>
     </Card>
@@ -366,7 +379,9 @@ export function StockIndexPortfolioView() {
       <div aria-busy="true" className="flex flex-col gap-3">
         <Skeleton className="h-[80px]" />
         <div className="grid gap-4 md:grid-cols-2">
-          {[0, 1].map((i) => <Skeleton key={i} className="h-[200px]" />)}
+          {[0, 1].map((i) => (
+            <Skeleton key={i} className="h-[200px]" />
+          ))}
         </div>
       </div>
     );
@@ -381,7 +396,9 @@ export function StockIndexPortfolioView() {
         <p className="m-0 text-sm font-semibold">{t("_pendingReview.errorTitle")}</p>
         <button
           type="button"
-          onClick={() => { void q.refetch(); }}
+          onClick={() => {
+            void q.refetch();
+          }}
           className="flex min-h-tap items-center rounded-control bg-accent-tint px-4 text-sm font-bold text-accent-ink"
         >
           {te("retry")}

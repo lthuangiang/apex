@@ -1,18 +1,18 @@
-import { bots, botRuntime, botVersions, sodexAccounts, type Db } from "@drift/db";
+import { bots, botRuntime, botVersions, type Db } from "@drift/db";
 import {
   dec,
   Decimal,
   isStockIndexConfig,
   STOCK_TOKENS,
-  stockSpotSymbol,
   Strategy,
   type IndexEntry,
   type StockAggregate,
   type StockHolding,
   type StockIndexPortfolioResponse,
 } from "@drift/shared";
-import { rebalancingSchema, type RebalancingState } from "@drift/strategies";
+import { rebalancingSchema } from "@drift/strategies";
 import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { z } from "zod";
 
 // GET /api/v1/portfolio/stock-indexes (#632, DEC-413): tổng hợp rổ cổ phiếu bot Rebalancing Stock Index đang giữ.
 // Chỉ đọc; không ghi gì vào DB. Quy tắc 8: trường không tính được → null (không bao giờ 0).
@@ -23,14 +23,17 @@ export interface StockIndexPortfolioDeps {
   prices: (markets: readonly string[]) => Promise<Record<string, string>>;
 }
 
-const STOCK_NAME_BY_TICKER = new Map(STOCK_TOKENS.map((t) => [t.ticker, t.name] as const));
+/** Subset của RebalancingState mà endpoint này cần; parse bằng zod (C2). */
+const runtimeStateSchema = z.object({
+  holdings: z.record(z.string()).default({}),
+  fees: z.string().default("0"),
+  cash: z.string().nullable().optional(),
+  lastRebalanceAt: z.number().nullable().optional(),
+});
 
-/** Giá vốn trung bình: cost / quantity; null nếu quantity = 0. */
-function avgCostOf(cost: string, qty: string): string | null {
-  const q = dec(qty);
-  if (q.isZero()) return null;
-  return dec(cost).div(q).toString();
-}
+type ParsedRuntimeState = z.infer<typeof runtimeStateSchema>;
+
+const STOCK_NAME_BY_TICKER = new Map(STOCK_TOKENS.map((t) => [t.ticker, t.name] as const));
 
 export async function stockIndexPortfolio(
   deps: StockIndexPortfolioDeps,
@@ -76,7 +79,7 @@ export async function stockIndexPortfolio(
   }
 
   // 4. Lấy giá spot.
-  const priceMap = await deps.prices([...allMarkets]).catch(() => ({} as Record<string, string>));
+  const priceMap = await deps.prices([...allMarkets]).catch((): Record<string, string> => ({}));
 
   // 5. Xây IndexEntry cho từng bot.
   const indexes: IndexEntry[] = [];
@@ -85,9 +88,12 @@ export async function stockIndexPortfolio(
     if (!parsed.success) continue;
     const cfg = parsed.data;
 
-    // State runtime (holdings, fees, cash).
-    const runtimeState = r.state as RebalancingState | null;
-    const holdings: Record<string, string> = runtimeState?.holdings ?? {};
+    // State runtime (holdings, fees, cash). Parse bằng zod (C2: dữ liệu ngoài đi qua zod).
+    const runtimeState: ParsedRuntimeState | null = runtimeStateSchema
+      .nullable()
+      .catch(null)
+      .parse(r.state);
+    const holdings = runtimeState?.holdings ?? {};
     const fees = runtimeState?.fees ?? "0";
     const investment = cfg.investment;
 
@@ -99,21 +105,18 @@ export async function stockIndexPortfolio(
       if (a.asset === cfg.quoteAsset || a.market === undefined) continue;
       const qty = holdings[a.asset] ?? "0";
       const price = priceMap[a.market] ?? null;
-      const value =
-        price !== null ? dec(qty).mul(dec(price)).toString() : null;
+      const value = price !== null ? dec(qty).mul(dec(price)).toString() : null;
       if (value !== null && valueSum !== null) {
         valueSum = valueSum.add(dec(value));
       } else {
         valueSum = null;
       }
-      // avgCost: cost / qty (qty = 0 → null).
-      const holdingDecimal = dec(qty);
-      const avgCost = holdingDecimal.isZero() ? null : null; // không có cost per asset trực tiếp trong state → null
+      // avgCost: không có cost per asset trực tiếp trong state → null
       stockHoldings.push({
         ticker: a.asset,
         holding: qty,
         targetPct: Number(a.weightPct),
-        avgCost,
+        avgCost: null,
         price,
         value,
       });
@@ -123,21 +126,17 @@ export async function stockIndexPortfolio(
     const cashVal = runtimeState?.cash ?? null;
     if (cashVal !== null && valueSum !== null) {
       valueSum = valueSum.add(dec(cashVal));
-    } else if (cashVal === null && valueSum !== null) {
-      // Không có cash thì vẫn tính (nhưng thiếu phần cash → chấp nhận).
     }
+    // Nếu không có cash thì vẫn tính (nhưng thiếu phần cash → chấp nhận).
 
     const totalValue = valueSum !== null ? valueSum.toString() : null;
-    const result = totalValue !== null
-      ? dec(totalValue).sub(dec(investment)).toString()
-      : null;
+    const result = totalValue !== null ? dec(totalValue).sub(dec(investment)).toString() : null;
 
     // nextAction: đọc từ config và state.
     let nextAction: IndexEntry["nextAction"] = null;
     if (cfg.rebalanceWhen === "threshold" && cfg.thresholdPct !== undefined) {
       nextAction = { type: "rebalance", threshold: Number(cfg.thresholdPct) };
-    } else if (cfg.rebalanceWhen === "schedule" && runtimeState?.lastRebalanceAt !== null) {
-      // Lần check kế tiếp là lastRebalanceAt + scheduleHours * 3600000 (hoặc theo lịch).
+    } else if (cfg.rebalanceWhen === "schedule") {
       const lastAt = runtimeState?.lastRebalanceAt ?? null;
       if (lastAt !== null) {
         nextAction = { type: "buy", at: lastAt };
@@ -147,7 +146,7 @@ export async function stockIndexPortfolio(
     indexes.push({
       botId: r.bot.id,
       name: r.bot.name,
-      state: r.bot.state as IndexEntry["state"],
+      state: r.bot.state,
       stocks: stockHoldings,
       value: totalValue,
       cost: investment,
@@ -158,21 +157,23 @@ export async function stockIndexPortfolio(
   }
 
   // 6. Gộp stocks qua mọi bot.
-  const stockMap = new Map<string, {
-    name: string;
-    inIndexes: string[];
-    quantity: Decimal;
-    price: string | null;
-    totalValue: Decimal | null;
-  }>();
+  const stockMap = new Map<
+    string,
+    {
+      name: string;
+      inIndexes: string[];
+      quantity: Decimal;
+      price: string | null;
+      totalValue: Decimal | null;
+    }
+  >();
 
   for (const idx of indexes) {
     for (const h of idx.stocks) {
       const existing = stockMap.get(h.ticker);
       const price = h.price;
       const qty = dec(h.holding);
-      const val =
-        h.value !== null ? dec(h.value) : null;
+      const val = h.value !== null ? dec(h.value) : null;
       if (existing === undefined) {
         stockMap.set(h.ticker, {
           name: STOCK_NAME_BY_TICKER.get(h.ticker) ?? h.ticker,
@@ -196,10 +197,12 @@ export async function stockIndexPortfolio(
   }
 
   // Tổng value để tính sharePct.
-  const grandTotal =
-    indexes.every((i) => i.value !== null)
-      ? indexes.reduce((s, i) => s.add(dec(i.value!)), new Decimal(0))
-      : null;
+  const grandTotal = indexes.every((i) => i.value !== null)
+    ? indexes.reduce((s, i) => {
+        const v = i.value;
+        return v !== null ? s.add(dec(v)) : s;
+      }, new Decimal(0))
+    : null;
 
   const stocks: StockAggregate[] = [...stockMap.entries()].map(([ticker, s]) => {
     const totalVal = s.totalValue !== null ? s.totalValue.toString() : null;
@@ -224,10 +227,7 @@ export async function stockIndexPortfolio(
   const totalCost = indexes.reduce((s, i) => s.add(dec(i.cost)), new Decimal(0));
   const totalFees = indexes.reduce((s, i) => s.add(dec(i.feesTotal)), new Decimal(0));
   const totalValue = grandTotal !== null ? grandTotal.toString() : null;
-  const totalResult =
-    totalValue !== null
-      ? dec(totalValue).sub(totalCost).toString()
-      : null;
+  const totalResult = totalValue !== null ? dec(totalValue).sub(totalCost).toString() : null;
 
   return {
     indexes,
