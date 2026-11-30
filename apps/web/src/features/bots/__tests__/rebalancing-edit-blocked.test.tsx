@@ -98,7 +98,7 @@ describe("Rebalancing edit and start-again (DEC-412 — DEC-408 lifted)", () => 
 
   it("Start again: enabled for stopped Rebalancing bot (API gate handles refusal)", async () => {
     const onStart = vi.fn();
-    wrap(<StartAgainButton bot={summary("rebalancing", "stopped")} onStart={onStart} />);
+    wrap(<StartAgainButton onStart={onStart} />);
     const btn = screen.getByRole("button", { name: "Start again" });
     expect(btn).toBeEnabled();
     await userEvent.click(btn);

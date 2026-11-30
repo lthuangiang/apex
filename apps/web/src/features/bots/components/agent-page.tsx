@@ -747,7 +747,6 @@ export function AgentPage({ botId }: { botId?: string }) {
                 </div>
                 <div className="flex w-full flex-col gap-2 sm:flex-row lg:w-auto">
                   <StartAgainButton
-                    bot={bot}
                     onStart={() => {
                       setDialog("start");
                     }}
