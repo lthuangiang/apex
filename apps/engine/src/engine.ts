@@ -3340,9 +3340,9 @@ export class Engine {
     // Bot `news_signal`: state không phụ thuộc version (#469, DEC-377: áp version mang nguyên state), nên
     // state đã lưu luôn được dùng lại, kể cả khi version active đổi lúc bot dừng (sửa bot đã dừng còn lệnh mở, DEC-131):
     // không bao giờ quên lệnh đang mở.
-    // DEC-412 (#615): Start again bot Rebalancing = chạy tiếp như Resume. API đã sao chép runtime row với versionId mới
-    // (continueRun: saved.versionId === version.id nên đường dưới đây đúng). Phòng thủ: nếu row chưa được sao chép
-    // (ví dụ edge case race) mà module có `continueRun`, dùng nó để gieo state từ state cũ.
+    // DEC-412 (#615): Start again bot Rebalancing = chạy tiếp như Resume. Runtime row giữ nguyên versionId cũ;
+    // engine thấy versionId lệch, module có `continueRun`, và bot ở `starting` → gọi `continueRun(config, saved.state)`
+    // → state ở `halted` → resumeOwed = true → `resumed` kèm giá mới nhất → skipMissed, không mua lại khoản đầu tư.
     const savedState: unknown =
       saved?.versionId === version.id || bot.strategy === Strategy.newsSignal
         ? saved?.state
