@@ -147,6 +147,8 @@ describe("GET /api/v1/portfolio/stock-indexes", () => {
   });
 
   it("returns null for value when price is missing", async () => {
+    // Reset giá từ test trước để đảm bảo không có giá nào được cache.
+    env.prices.clear();
     const { client, sodexAccountId } = await signedInUser("si-noprice@example.com");
     const userId = (
       await env.pool.query<{ id: string }>("select id from users where email = $1", [
