@@ -7,7 +7,6 @@ import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { z } from "zod";
 
 import { ApiError } from "@/lib/api";
 
@@ -40,10 +39,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/api")>();
   return {
     ...real,
-    api: (_method: string, path: string, _schema: z.ZodType) => {
-      void path;
-      return Promise.reject(new real.ApiError("NOT_FOUND", 404));
-    },
+    api: () => Promise.reject(new real.ApiError("NOT_FOUND", 404)),
   };
 });
 

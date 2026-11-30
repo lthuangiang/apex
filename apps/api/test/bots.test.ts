@@ -473,7 +473,9 @@ describe("bots API", () => {
       "select count(*)::int as n from bot_versions where bot_id = $1",
       [id],
     );
-    expect(rows[0]?.n).toBe(2);
+    // v1 (initial draft, superseded) + v2 (edit when draft, active, supersedes v1) +
+    // v3 (edit when running, pending) + v4 (edit when stopped, active, supersedes v3; paused deduped).
+    expect(rows[0]?.n).toBe(4);
     // Chiến lược khác vẫn sửa bình thường khi đang chạy.
     const futures = {
       market: "BTC-USD",

@@ -285,7 +285,7 @@ describe("MCP drafts", () => {
       [botId],
     );
     // Should have drafts from each change.
-    expect((drafts[0]?.n ?? 0)).toBeGreaterThan(0);
+    expect(drafts[0]?.n ?? 0).toBeGreaterThan(0);
   });
 
   it("expires drafts after 24 hours", async () => {

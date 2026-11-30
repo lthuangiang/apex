@@ -1,9 +1,4 @@
-import {
-  BotState,
-  ReasonCode,
-  Strategy,
-  type BotSummary,
-} from "@drift/shared";
+import { BotState, ReasonCode, Strategy, type BotSummary } from "@drift/shared";
 
 import { signalResearchBotHref } from "@/features/signal-analysis/research/mode-memory";
 

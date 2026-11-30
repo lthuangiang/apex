@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  botDetailSchema,
-  BotState,
-  Strategy,
-  UserRole,
-} from "@drift/shared";
+import { botDetailSchema, BotState, Strategy, UserRole } from "@drift/shared";
 import { Button, ConfirmDialog } from "@drift/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
