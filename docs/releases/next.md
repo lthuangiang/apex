@@ -9,6 +9,8 @@ PM đổi tên file theo tag khi người dùng gõ "release" (xem `docs/RELEASE
 - Stock Index bots: "Sell and stop" in the Stop dialog sells your stocks in parts (once a minute, at most 25% of the buy side of each order book) and then stops the bot. It can take up to 24 hours; amounts below SoDEX's minimum order size stay as stock. Plain "Stop" still keeps your stocks.
 - New on SoDEX: US Market lists new spot stocks, perps and Wealth funds from the last 30 days, with when DeskLabs first saw them trading and their order book. DeskLabs can tell you once per new asset in the bell and on Telegram; turn it off in Settings › Notifications.
 
+- Portfolio › My Wealth — Stock Index summary (#632): when you have Stock Index bots (Rebalancing strategy with stocks), My Wealth shows a tile, per-index cards with proportion bars and Value / Put in / Result, and an "All stocks you hold through indexes" table. Guarded by `NEXT_PUBLIC_STOCK_INDEX_PORTFOLIO_ENABLED` (default off).
+
 Not financial advice. Past results are not a forecast.
 
 ## Kỹ thuật
@@ -19,6 +21,10 @@ Not financial advice. Past results are not a forecast.
 - **Stock Index "Sell and stop" (#615 PR2, PR #629, chưa merge; Refs #612, DEC-409):** api nhận `closePosition: true` khi Stop bot Stock Index (bot Spot khác bỏ qua như trước), `BotSummary.selling`; engine gửi `sellStop`, giữ `stopping` tới khi chiến lược bán xong (tối đa 24 giờ, quá hạn thì `stopped` + Needs attention + số chưa bán từng mã), miễn DEC-255 chỉ cho lệnh Spot bán tag `close:sell:` của bot đó; chiến lược bán dần mỗi 60 s ≤ 25% notional 10 mức phía mua; web hộp Stop hai lựa chọn và "Selling…". Không thêm reason code. Câu mới ở `_pendingReview`.
 - **Radar tài sản mới (#618, PR #627, chưa merge; Refs #612, DEC-411):** scheduler (mỗi `NEW_LISTINGS_INTERVAL_MIN` phút, mặc định 15) so symbol spot / perps công khai và `GET /wealth/funds` với bảng `new_listings`; lượt đầu mỗi loại chỉ đặt mốc; "Listed" = lần đầu thấy `TRADING` (HALT chỉ ghi lúc thấy). Tài sản mới → một `jobs.notify` `new_listing` / user (nhóm mới `newListings`: in-app bật, Telegram bật, email tắt; tắt được ở Settings), kèm sổ 10 mức nếu đọc được; quá 10 tài sản / lượt thì chỉ ghi bảng. `GET /api/v1/markets/new` + bảng "New on SoDEX" trong US Market (nút "Add to an index" / "Invest" / "Start a bot", empty state). Telegram có hai nút (nút hành động + "Open US Market"). Câu mới ở `_pendingReview` (web, jobs).
 
-**Migration (chạy khi deploy):** `0068_new_listings` (#618, chỉ thêm bảng).
+- `GET /api/v1/portfolio/stock-indexes` (#632, DEC-413): endpoint trả danh sách Stock Index bot của user, giá trị hiện tại theo giá spot Redis, gộp stocks. Schema mới `StockIndexPortfolioResponse` ở `@drift/shared`.
+- `StockIndexPortfolioView` thêm vào `MyWealthView`, bảo vệ bởi `NEXT_PUBLIC_STOCK_INDEX_PORTFOLIO_ENABLED`.
+- Câu chữ mới `en.json` → `myWealth.stockIndex.*` (`_pendingReview`).
 
-**Biến môi trường mới:** `NEW_LISTINGS_ENABLED` (api + scheduler, mặc định `false`: chỉ team nhận tin), `NEW_LISTINGS_INTERVAL_MIN` (scheduler, mặc định `15`); xem `docs/DEPLOY.md` mục 2.27.
+**Migration (chạy khi deploy):** `0068_new_listings` (#618, chỉ thêm bảng); không có migration mới cho #632.
+
+**Biến môi trường mới:** `NEW_LISTINGS_ENABLED` (api + scheduler, mặc định `false`: chỉ team nhận tin), `NEW_LISTINGS_INTERVAL_MIN` (scheduler, mặc định `15`); xem `docs/DEPLOY.md` mục 2.27. `NEXT_PUBLIC_STOCK_INDEX_PORTFOLIO_ENABLED` (web, mặc định `false`: hiện khối Stock Index trên My Wealth khi bật).
