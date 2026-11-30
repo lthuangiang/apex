@@ -60,6 +60,7 @@ import {
   GAVE_UP_RETRY_MS,
   LeaseExpiredError,
   effectiveReal,
+  isSellStopOrder,
   opensPosition,
   shardOf,
   unknownGaveUpWhy,
@@ -6324,6 +6325,247 @@ describe("Rebalancing order books (IOC at ask / bid)", () => {
     expect(placed.every((o) => o.price === "101")).toBe(true);
     await e.stop();
     await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+});
+
+describe("Stock Index Sell and stop (DEC-409)", () => {
+  const INDEX = {
+    strategy: "rebalancing",
+    market: "vNVDA_vUSDC",
+    engine: "spot" as const,
+    config: {
+      quoteAsset: "USDC",
+      assets: [
+        { asset: "NVDA", market: "vNVDA_vUSDC", weightPct: "60" },
+        { asset: "AAPL", market: "vAAPL_vUSDC", weightPct: "40" },
+      ],
+      rebalanceWhen: "threshold",
+      thresholdPct: "5",
+      investment: "1000",
+      maxTradePct: "100",
+    },
+  };
+  type Book = { bid: string; ask: string; bidNotional: string; askNotional: string } | null;
+
+  /** Bot đang giữ cổ phiếu (state S6 đã lưu), rồi người dùng Stop: `stopping` + lựa chọn bán. */
+  async function seedStopping(
+    holdings: Record<string, string>,
+    closeOnStop: boolean,
+    spec: {
+      strategy: string;
+      market: string;
+      engine: "spot";
+      config: Record<string, unknown>;
+    } = INDEX,
+  ) {
+    const { eq } = await import("drizzle-orm");
+    const seeded = await seedBot("running", spec);
+    const b = await botState(seeded.botId);
+    await db.insert(botRuntime).values({
+      botId: seeded.botId,
+      versionId: b?.activeVersionId ?? "",
+      epoch: 1,
+      state: {
+        phase: "running",
+        prices: { vNVDA_vUSDC: "100", vAAPL_vUSDC: "50" },
+        holdings: { NVDA: "0", AAPL: "0", ...holdings },
+        cash: "0",
+        fees: "0",
+        pending: {},
+        rebalances: 0,
+        lastRebalanceAt: clock - 60_000,
+        round: 1,
+        building: null,
+        cost: { NVDA: "0", AAPL: "0" },
+        realized: { NVDA: "0", AAPL: "0" },
+      },
+    });
+    await db
+      .update(bots)
+      .set({ state: "stopping", closeOnStop, reasonCode: null })
+      .where(eq(bots.id, seeded.botId));
+    return seeded;
+  }
+
+  const engineWith = (gw: FakeGateway, id: string, books: () => Record<string, Book>) =>
+    new Engine({
+      db,
+      redis: newRedis(),
+      gateway: gw,
+      workerId: id,
+      log,
+      now,
+      leaseTtlMs: 30_000,
+      shards: SHARDS,
+      rules: () => Promise.resolve(rules),
+      feeCheckMs: 0,
+      orderbook: (market) => Promise.resolve(books()[market] ?? null),
+    });
+
+  const deep = (bid: string): Book => ({
+    bid,
+    ask: String(Number(bid) + 1),
+    bidNotional: "100000",
+    askNotional: "100000",
+  });
+
+  async function runtimeState(botId: string) {
+    const { eq } = await import("drizzle-orm");
+    const [rt] = await db.select().from(botRuntime).where(eq(botRuntime.botId, botId));
+    return rt?.state as {
+      sell?: { status: string; outcome?: string };
+      holdings: Record<string, string>;
+    };
+  }
+
+  /** Lệnh của các market của bot này (DB chung còn bot của test khác chạy cùng engine). */
+  const mine = (gw: FakeGateway, markets = ["vNVDA_vUSDC", "vAAPL_vUSDC"]) =>
+    gw.received.filter((o) => markets.includes(o.market));
+
+  async function decisions(botId: string) {
+    const { eq } = await import("drizzle-orm");
+    return (await db.select().from(botEvents).where(eq(botEvents.botId, botId)))
+      .sort((x, y) => x.occurredAt.getTime() - y.occurredAt.getTime())
+      .map((ev) => ({ decision: ev.decision, why: ev.why }));
+  }
+
+  it("sells the stocks in parts while stopping, then stops once only dust is left (no second close)", async () => {
+    const gw = new FakeGateway();
+    const { botId, accountId } = await seedStopping({ NVDA: "1" }, true);
+    const e = engineWith(gw, "sell-stop-1", () => ({
+      vNVDA_vUSDC: deep("100"),
+      vAAPL_vUSDC: deep("50"),
+    }));
+    // Sổ lệnh đi kèm timer tối đa mỗi 60 s: lần đầu có thể tới trước `sellStop`, nên mỗi vòng tiến đồng hồ 61 s.
+    for (let i = 0; i < 10 && !mine(gw).some((o) => o.tag.startsWith("close:sell:")); i += 1) {
+      clock += 61_000;
+      await e.tick();
+      if (!mine(gw).some((o) => o.tag.startsWith("close:sell:")))
+        await new Promise((r) => setTimeout(r, 100));
+    }
+    const sell = mine(gw).find((o) => o.tag === "close:sell:NVDA:1");
+    // Lệnh bán Spot không reduce-only đi được khi bot `stopping` (miễn DEC-255 đúng tag này).
+    expect(sell).toEqual(
+      expect.objectContaining({
+        market: "vNVDA_vUSDC",
+        engine: "spot",
+        side: "sell",
+        type: "limit",
+        timeInForce: "IOC",
+        reduceOnly: false,
+        quantity: "1",
+      }),
+    );
+    expect((await botState(botId))?.state).toBe("stopping");
+    expect((await runtimeState(botId)).sell?.status).toBe("selling");
+    // Khớp đủ: chỉ còn 0 → xong.
+    await e.onFill(accountId, sell?.clOrdID ?? "", "1", "100", "0", clock);
+    expect((await runtimeState(botId)).sell).toMatchObject({ status: "done", outcome: "sold" });
+    for (let i = 0; i < 10 && (await botState(botId))?.state !== "stopped"; i += 1) {
+      await e.tick();
+      if ((await botState(botId))?.state !== "stopped")
+        await new Promise((r) => setTimeout(r, 100));
+    }
+    const b = await botState(botId);
+    expect(b?.state).toBe("stopped");
+    expect(b?.needsAttention).toBe(false);
+    // S6 không có `ledger`: đường đóng chung không gửi lệnh `close` nào, và chỉ đúng một lệnh bán NVDA.
+    expect(mine(gw).filter((o) => o.tag === "close")).toEqual([]);
+    expect(mine(gw).filter((o) => o.side === "sell")).toHaveLength(1);
+    const log = await decisions(botId);
+    expect(log).toContainEqual({ decision: "Selling", why: "NVDA: sold 1; 0 left." });
+    expect(log).toContainEqual({ decision: "Sold and stopped", why: "100.00 vUSDC back in Spot." });
+    expect(log).toContainEqual({ decision: "Stopped", why: "STOPPED_BY_USER" });
+    await e.stop();
+  });
+
+  it("stops after 24 hours with the unsold stocks left in Spot and Needs attention", async () => {
+    const gw = new FakeGateway();
+    const { botId } = await seedStopping({ NVDA: "1" }, true);
+    // Sổ NVDA rỗng suốt 24 giờ.
+    const e = engineWith(gw, "sell-stop-24h", () => ({
+      vNVDA_vUSDC: null,
+      vAAPL_vUSDC: deep("50"),
+    }));
+    for (let i = 0; i < 10 && (await runtimeState(botId)).sell === undefined; i += 1) {
+      await e.tick();
+      if ((await runtimeState(botId)).sell === undefined)
+        await new Promise((r) => setTimeout(r, 100));
+    }
+    clock += 61_000;
+    await e.tick();
+    expect((await botState(botId))?.state).toBe("stopping");
+    expect(mine(gw)).toEqual([]);
+    clock += 24 * 3_600_000;
+    for (let i = 0; i < 10 && (await botState(botId))?.state !== "stopped"; i += 1) {
+      await e.tick();
+      if ((await botState(botId))?.state !== "stopped")
+        await new Promise((r) => setTimeout(r, 100));
+    }
+    const b = await botState(botId);
+    expect(b?.state).toBe("stopped");
+    expect(b?.reasonCode).toBeNull();
+    expect(b?.needsAttention).toBe(true);
+    const log = await decisions(botId);
+    expect(log.filter((x) => x.decision === "Waiting: no bids")).toHaveLength(1);
+    expect(log).toContainEqual({
+      decision: "Stopped before selling everything",
+      why: "0.00 vUSDC back in Spot. Not sold, still in your SoDEX Spot: 1 NVDA. Selling stopped after 24 hours.",
+    });
+    expect(mine(gw)).toEqual([]);
+    await e.stop();
+  });
+
+  it("plain Stop keeps the stocks: no sell order, stopped at once", async () => {
+    const gw = new FakeGateway();
+    const { botId } = await seedStopping({ NVDA: "1", AAPL: "2" }, false);
+    const e = engineWith(gw, "sell-stop-keep", () => ({
+      vNVDA_vUSDC: deep("100"),
+      vAAPL_vUSDC: deep("50"),
+    }));
+    for (let i = 0; i < 10 && (await botState(botId))?.state !== "stopped"; i += 1) {
+      await e.tick();
+      if ((await botState(botId))?.state !== "stopped")
+        await new Promise((r) => setTimeout(r, 100));
+    }
+    expect((await botState(botId))?.state).toBe("stopped");
+    expect(mine(gw)).toEqual([]);
+    expect((await runtimeState(botId)).sell ?? null).toBeNull();
+    await e.stop();
+  });
+
+  it("a Rebalancing bot that is not a Stock Index never sells on Stop, even with closeOnStop", async () => {
+    const gw = new FakeGateway();
+    const crypto = {
+      ...INDEX,
+      market: "vZEC_vUSDC",
+      config: {
+        ...INDEX.config,
+        assets: [
+          { asset: "ZEC", market: "vZEC_vUSDC", weightPct: "50" },
+          { asset: "USDC", weightPct: "50" },
+        ],
+      },
+    };
+    const { botId } = await seedStopping({ ZEC: "1" }, true, crypto);
+    const e = engineWith(gw, "sell-stop-crypto", () => ({ vZEC_vUSDC: deep("100") }));
+    for (let i = 0; i < 10 && (await botState(botId))?.state !== "stopped"; i += 1) {
+      await e.tick();
+      if ((await botState(botId))?.state !== "stopped")
+        await new Promise((r) => setTimeout(r, 100));
+    }
+    expect((await botState(botId))?.state).toBe("stopped");
+    expect(mine(gw, ["vZEC_vUSDC"])).toEqual([]);
+    await e.stop();
+  });
+
+  it("exempts from DEC-255 only Spot sells tagged close:sell:", () => {
+    const base = { engine: "spot" as const, side: "sell" as const };
+    expect(isSellStopOrder({ ...base, tag: "close:sell:NVDA:1" })).toBe(true);
+    expect(isSellStopOrder({ ...base, tag: "close" })).toBe(false);
+    expect(isSellStopOrder({ ...base, tag: "rebal:NVDA" })).toBe(false);
+    expect(isSellStopOrder({ ...base, side: "buy", tag: "close:sell:NVDA:1" })).toBe(false);
+    expect(isSellStopOrder({ ...base, engine: "perps", tag: "close:sell:NVDA:1" })).toBe(false);
   });
 });
 

@@ -1734,6 +1734,7 @@ function stepCore(
     case "newsSignal":
     case "newsCommand":
     case "newsStop":
+    case "sellStop":
     case "paused":
     case "leaderPosition":
       return { actions: [], state: s };

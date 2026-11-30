@@ -88,3 +88,18 @@ export function stockTokenOfPerps(perpsSymbol: string): StockToken | null {
 export const STOCK_SPOT_SYMBOLS: readonly string[] = STOCK_TOKENS.map((t) =>
   stockSpotSymbol(t.ticker),
 );
+
+/**
+ * Bot Stock Index: bot Rebalancing mà mọi tài sản là cổ phiếu token spot (`v<TICKER>_vUSDC` trong `STOCK_TOKENS`, không
+ * có quote asset trong giỏ). Dùng chung cho api ("Sell and stop" chỉ cho bot này, DEC-409), engine và web (hộp Stop).
+ */
+export function isStockIndexConfig(strategy: string, config: unknown): boolean {
+  if (strategy !== "rebalancing" || typeof config !== "object" || config === null) return false;
+  const assets = (config as { assets?: unknown }).assets;
+  if (!Array.isArray(assets) || assets.length === 0) return false;
+  return assets.every((a: unknown) => {
+    if (typeof a !== "object" || a === null) return false;
+    const market = (a as { market?: unknown }).market;
+    return typeof market === "string" && stockTokenOf(market) !== null;
+  });
+}

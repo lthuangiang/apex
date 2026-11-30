@@ -972,6 +972,86 @@ describe("Start again and Archive (DEC-84, DEC-86)", () => {
     expect(await versions()).toEqual([{ version: 1, status: "active" }]);
   });
 
+  it("DEC-409: Sell and stop only for Stock Index bots; other Spot bots keep their assets; idempotent", async () => {
+    const { client } = await connectedUser(`sell-stop-${randomUUID()}@drift.test`);
+    const basket = {
+      quoteAsset: "USDC",
+      assets: [
+        { asset: "BTC", market: "vBTC_vUSDC", weightPct: "60" },
+        { asset: "USDC", weightPct: "40" },
+      ],
+      rebalanceWhen: "threshold",
+      thresholdPct: "5",
+      investment: "300",
+      maxTradePct: "25",
+    };
+    const stocks = {
+      ...basket,
+      assets: [
+        { asset: "NVDA", market: "vNVDA_vUSDC", weightPct: "60" },
+        { asset: "AAPL", market: "vAAPL_vUSDC", weightPct: "40" },
+      ],
+    };
+    const bot = async (name: string, strategy: string, config: unknown, as?: unknown) => {
+      const res = await client.request("POST", "/api/v1/bots", {
+        body: { strategy, name, paramSource: "manual", config },
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      const id = res.json<{ id: string }>().id;
+      // Cấu hình cổ phiếu ghi thẳng vào version (bỏ qua kiểm sổ lệnh lúc tạo, không phải phần đang thử).
+      if (as !== undefined)
+        await env.pool.query("update bot_versions set config = $2 where bot_id = $1", [
+          id,
+          JSON.stringify(as),
+        ]);
+      await env.pool.query("update bots set state = 'running' where id = $1", [id]);
+      return id;
+    };
+    const row = async (id: string) =>
+      (
+        await env.pool.query<{ state: string; close_on_stop: boolean }>(
+          "select state, close_on_stop from bots where id = $1",
+          [id],
+        )
+      ).rows[0];
+    const stop = (id: string, key: string, closePosition: boolean) =>
+      client.request("POST", `/api/v1/bots/${id}/actions/stop`, {
+        body: { closePosition },
+        idempotencyKey: key,
+      });
+
+    const index = await bot("Index", "rebalancing", basket, stocks);
+    const key = randomUUID();
+    const sold = await stop(index, key, true);
+    expect(sold.statusCode, sold.body).toBe(202);
+    expect(sold.json()).toMatchObject({ id: index, state: "stopping", selling: true });
+    expect(await row(index)).toEqual({ state: "stopping", close_on_stop: true });
+    // Cùng key, cùng body: phát lại đúng response, không chạy lại.
+    const again = await stop(index, key, true);
+    expect(again.statusCode).toBe(202);
+    expect(again.headers["idempotent-replayed"]).toBe("true");
+    expect(again.json()).toEqual(sold.json());
+    const detail = botDetailSchema.parse(
+      (await client.request("GET", `/api/v1/bots/${index}`)).json(),
+    );
+    expect(detail.bot.selling).toBe(true);
+
+    // Stop thường của bot Stock Index: giữ cổ phiếu.
+    const kept = await bot("Index keep", "rebalancing", basket, stocks);
+    const plain = await stop(kept, randomUUID(), false);
+    expect(plain.json()).toMatchObject({ state: "stopping", selling: false });
+    expect(await row(kept)).toEqual({ state: "stopping", close_on_stop: false });
+
+    // Rebalancing không phải Stock Index, và bot Spot khác: closePosition bị bỏ qua, giữ tài sản như trước.
+    const crypto = await bot("Crypto", "rebalancing", basket);
+    const c = await stop(crypto, randomUUID(), true);
+    expect(c.json()).toMatchObject({ state: "stopping", selling: false });
+    expect(await row(crypto)).toEqual({ state: "stopping", close_on_stop: false });
+    const spot = await bot("Grid", "spot_grid", grid);
+    await stop(spot, randomUUID(), true);
+    expect(await row(spot)).toEqual({ state: "stopping", close_on_stop: false });
+  });
+
   it("supersedes a version still pending when the bot stopped, and runs again with it (DEC-304)", async () => {
     const { client, secret } = await connectedUser("again-pending@example.com");
     const made = await client.request("POST", "/api/v1/bots", {

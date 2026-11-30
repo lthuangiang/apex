@@ -2918,6 +2918,14 @@
     "signalAnalysis.research.context.funnelCountsShort",
     "signalAnalysis.research.trace.countsShort",
     "signalAnalysis.research.live.batch",
+    "agent.stopDialog.stockIndexChoice",
+    "agent.stopDialog.stocksLegend",
+    "agent.stopDialog.stockKeepTitle",
+    "agent.stopDialog.sellTitle",
+    "agent.stopDialog.sellBody",
+    "agent.stopDialog.sellCta",
+    "agent.stateSub.selling",
+    "states.selling",
     "notifications.panel.newListing.titleNoName",
     "notifications.panel.newListing.what.spot",
     "notifications.panel.newListing.perpsMax",
@@ -3074,6 +3082,7 @@
     "paused": "Paused",
     "resuming": "Resuming…",
     "stopping": "Stopping…",
+    "selling": "Selling…",
     "stopped": "Stopped",
     "error": "Error",
     "archived": "Archived",
@@ -3171,7 +3180,13 @@
       "closeBody": "DeskLabs sends a reduce-only market order for this bot’s position. Market orders pay the taker fee and may fill away from the last price.",
       "keepTitle": "Keep the position open",
       "keepBody": "The position stays on SoDEX with no stop or take profit from DeskLabs. You manage it yourself on SoDEX.",
-      "stockIndex": "Stop keeps your stocks. The bot cancels its open orders and stops trading. Your stock tokens stay in your SoDEX Spot account. To turn them back into USDC, sell them on SoDEX."
+      "stockIndex": "Stop keeps your stocks. The bot cancels its open orders and stops trading. Your stock tokens stay in your SoDEX Spot account. To turn them back into USDC, sell them on SoDEX.",
+      "stockIndexChoice": "Open orders are cancelled. Choose what happens to your stocks.",
+      "stocksLegend": "Your stocks",
+      "stockKeepTitle": "Stop",
+      "sellTitle": "Sell and stop",
+      "sellBody": "The bot sells your stocks in parts so it doesn’t push the price: once a minute, at most 25% of the buy side of each order book. It can take up to 24 hours. vUSDC from the sales stays in your SoDEX Spot account. Amounts below SoDEX’s minimum order size stay as stock.",
+      "sellCta": "Sell and stop"
     },
     "startDialog": {
       "title": "Start {name}?",
@@ -3208,7 +3223,8 @@
       "paused": "Confirmed {time} · open orders kept",
       "stopping": "Sent {time} · cancelling {n, plural, one {# order} other {# orders}}",
       "stopped": "Confirmed {time} · {n} open orders",
-      "archived": "Archived · last change {time}"
+      "archived": "Archived · last change {time}",
+      "selling": "Sent {time} · selling in parts, up to 24 hours"
     },
     "lifecycle": {
       "label": "Lifecycle",

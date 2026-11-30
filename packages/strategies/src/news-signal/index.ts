@@ -1170,6 +1170,8 @@ export function stepNewsSignal(
       return onCommand(s, ctx, e);
     case "newsStop":
       return onStop(s, ctx, e);
+    case "sellStop":
+      return none(s);
     case "paused":
       return none({ ...s, paused: true });
     case "resumed":

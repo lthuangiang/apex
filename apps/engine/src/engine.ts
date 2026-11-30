@@ -36,6 +36,7 @@ import {
   builderFeeRateOf,
   type BuilderFeeOverrides,
   isBuilderAccount,
+  isStockIndexConfig,
   oneWayFeeFraction,
   oneWayTakerFeeFraction,
   dec,
@@ -105,6 +106,9 @@ import {
   newsTrades,
   type NewsCommandInput,
   type NewsSignalState,
+  type RebalancingState,
+  SELL_STOP_TAG,
+  sellStopActive,
 } from "@drift/strategies";
 import {
   and,
@@ -230,6 +234,11 @@ export const unknownGaveUpWhy = (clOrdID: string) =>
  *   lệnh trước nó trong cùng bước) vẫn không vượt |vị thế| (ví dụ lệnh bán của grid long, dù không reduce-only).
  * - Không biết vị thế (`null`): coi lệnh không reduce-only là mở.
  */
+/** Lệnh bán của "Sell and stop" (DEC-409): Spot, chiều bán, tag `close:sell:<asset>:<n>`. */
+export function isSellStopOrder(o: Pick<OrderIntent, "engine" | "side" | "tag">): boolean {
+  return o.engine === "spot" && o.side === "sell" && o.tag.startsWith(SELL_STOP_TAG);
+}
+
 export function opensPosition(
   o: Pick<OrderIntent, "engine" | "side" | "reduceOnly" | "quantity">,
   position: string | null,
@@ -3829,13 +3838,15 @@ export class Engine {
     const state = await this.#currentState(r.botId);
     const live =
       state === BotState.starting || state === BotState.running || state === BotState.resuming;
+    // "Sell and stop" của Stock Index (DEC-409): bot `stopping` vẫn nhận nhịp đồng hồ để bán dần mỗi 60 s.
+    const selling = state === BotState.stopping && this.#sellingStop(r);
     // Fill / ack vẫn được ghi khi đang pause để sổ cái đúng; giá mới và nhịp đồng hồ thì không xử lý.
     // Tín hiệu leader cũng vậy: bot copy chạy lại thì `leaderPosition` kế tiếp bù phần đã đóng / giảm (DEC-161).
     if (
       !live &&
       (event.type === "tick" ||
         // Bot `news_signal` ở chế độ quản lý (pause / dừng còn lệnh mở): nhịp đồng hồ vẫn chạy để áp max hold (#419 B1).
-        (event.type === "timer" && r.strategy !== Strategy.newsSignal) ||
+        (event.type === "timer" && r.strategy !== Strategy.newsSignal && !selling) ||
         event.type === "leaderFill" ||
         event.type === "leaderPosition" ||
         // Giá Binance cũng vậy: bot đang pause giữ nguyên lệnh đang mở (DOMAIN 7.2).
@@ -4513,12 +4524,17 @@ export class Engine {
     if (source !== null && places.some((o) => !o.reduceOnly)) {
       const st = await this.#currentState(r.botId);
       if (st === BotState.stopping || st === BotState.stopped || st === BotState.archived) {
-        const dropped = places.filter((o) => !o.reduceOnly);
-        places = places.filter((o) => o.reduceOnly);
-        this.#d.log.info(
-          { botId: r.botId, state: st, dropped: dropped.length },
-          "opening orders not sent: bot is stopping",
-        );
+        // Miễn duy nhất (DEC-409): lệnh bán Spot tag `close:sell:` của chính bot Stock Index đang "Sell and stop", và chỉ
+        // khi bot còn `stopping` (đã `stopped` / `archived` thì bỏ như mọi lệnh khác).
+        const exempt = (o: OrderIntent) =>
+          st === BotState.stopping && this.#sellingStop(r) && isSellStopOrder(o);
+        const dropped = places.filter((o) => !o.reduceOnly && !exempt(o));
+        places = places.filter((o) => o.reduceOnly || exempt(o));
+        if (dropped.length > 0)
+          this.#d.log.info(
+            { botId: r.botId, state: st, dropped: dropped.length },
+            "opening orders not sent: bot is stopping",
+          );
         // Báo chiến lược để nó không coi các lệnh này là đang sống. Không báo tiếp nếu chính bước này là phản hồi của một
         // lần báo như vậy (không lặp); bot đang dừng nên lệnh pause của chiến lược (nếu có) không đổi trạng thái.
         const echo = source.event.type === "orderReject" && source.event.code === "BOT_NOT_RUNNING";
@@ -4530,6 +4546,34 @@ export class Engine {
               clOrdID: o.clOrdID,
               code: "BOT_NOT_RUNNING",
             });
+      }
+    }
+    // Quy tắc 7 (DEC-409), lớp engine: lệnh bán "Sell and stop" của một market không đi khi bot còn lệnh `unknown` ở market
+    // đó (chiến lược đã tự chờ; đây là lưới an toàn). Lệnh bị bỏ không rời DeskLabs: báo `orderDone` như IOC không khớp.
+    if (source !== null && places.some(isSellStopOrder)) {
+      const markets = [...new Set(places.filter(isSellStopOrder).map((o) => o.market))];
+      const busy = new Set(
+        (
+          await this.#d.db
+            .select({ market: orders.market })
+            .from(orders)
+            .where(
+              and(
+                eq(orders.botId, r.botId),
+                eq(orders.status, "unknown"),
+                inArray(orders.market, markets),
+              ),
+            )
+        ).map((o) => o.market),
+      );
+      const held = places.filter((o) => isSellStopOrder(o) && busy.has(o.market));
+      if (held.length > 0) {
+        places = places.filter((o) => !held.includes(o));
+        this.#d.log.info(
+          { botId: r.botId, held: held.map((o) => o.market) },
+          "sell-and-stop order not sent: an earlier order on that market is still unknown",
+        );
+        for (const o of held) await this.#feed(r, { type: "orderDone", at, clOrdID: o.clOrdID });
       }
     }
     if (places.length > 0) {
@@ -5422,6 +5466,25 @@ export class Engine {
     return newsTrades(r.state as NewsSignalState).every((t) => t.status === "closed");
   }
 
+  /** Bot Stock Index đang "Sell and stop" (state S6 có `sell.status = selling`). */
+  #sellingStop(r: Runner): boolean {
+    return (
+      r.strategy === Strategy.rebalancing && sellStopActive(r.state as Partial<RebalancingState>)
+    );
+  }
+
+  /**
+   * Bước Stop "Sell and stop" (DEC-409): đưa `sellStop` cho chiến lược đúng một lần (state đã có `sell` thì thôi, kể cả
+   * sau khi nạp lại runner). Trả true khi chiến lược báo xong (`sell.status = done`: đã bán hết phần bán được, hoặc quá
+   * 24 giờ / bị từ chối và đã ghi phần chưa bán + Needs attention). Lệnh `unknown` vẫn được phần chung đối soát trước khi
+   * ghi `stopped`.
+   */
+  async #sellStopReady(r: Runner): Promise<boolean> {
+    const cur = (r.state as Partial<RebalancingState>).sell ?? null;
+    if (cur === null) await this.#feed(r, { type: "sellStop", at: this.#d.now() });
+    return ((r.state as Partial<RebalancingState>).sell ?? null)?.status === "done";
+  }
+
   /** pause giữ lệnh đang mở (DOMAIN.md mục 7.2). */
   async #pauseBot(r: Runner, reason: Reason, cause?: string): Promise<void> {
     const changed = await this.#fenced(r, async (tx) => {
@@ -5480,6 +5543,12 @@ export class Engine {
     }
     // Bot `news_signal` (#419 engine B1): Stop đi qua chiến lược (Keep / Close all), không huỷ / đóng theo sổ cái chung.
     if (r.strategy === Strategy.newsSignal && !(await this.#newsStopReady(r, close))) return;
+    // "Sell and stop" của Stock Index (DEC-409): chiến lược bán dần; bot giữ `stopping` tới khi state báo xong (tối đa 24
+    // giờ). Xong rồi thì phần chung bên dưới làm như Stop giữ tài sản (S6 không có `ledger` nên không có lệnh đóng chung).
+    if (close && r.strategy === Strategy.rebalancing && isStockIndexConfig(r.strategy, r.config)) {
+      if (!(await this.#sellStopReady(r))) return;
+      close = false;
+    }
     const open = await this.#d.db
       .select({ clOrdId: orders.clOrdId })
       .from(orders)

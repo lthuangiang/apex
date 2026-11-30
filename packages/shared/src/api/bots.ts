@@ -178,6 +178,11 @@ export const botSummarySchema = z.object({
    */
   stopDetail: z.enum(["volume_target", "end_time"]).nullable().default(null),
   /**
+   * Bot Stock Index đang "Sell and stop" (DEC-409): `stopping` trong lúc bán dần cổ phiếu (tối đa 24 giờ). UI hiện
+   * "Selling…" thay cho "Stopping…".
+   */
+  selling: z.boolean().default(false),
+  /**
    * Tóm tắt cấu hình đang chạy, một dòng tiếng Anh do server tạo theo chiến lược ("$50 · 1 bp · Smart quoting"),
    * dùng ở bộ chọn bot của Trading Agent (DEC-294). null thì UI chỉ hiện capital.
    */
@@ -564,7 +569,10 @@ export const botActionBodySchema = z.object({
   twoFactorCode: z.string().min(6).max(11).optional(),
   /** Start: người dùng đã tick checkbox xác nhận. */
   acknowledged: z.boolean().optional(),
-  /** Stop bot Perps: đóng vị thế của bot bằng lệnh market reduce-only (DEC-81). Thiếu = giữ vị thế. */
+  /**
+   * Stop bot Perps: đóng vị thế của bot bằng lệnh market reduce-only (DEC-81). Bot Stock Index: "Sell and stop", bán dần cổ
+   * phiếu rồi dừng (DEC-409). Bot Spot khác bỏ qua field này (giữ tài sản). Thiếu = giữ.
+   */
   closePosition: z.boolean().optional(),
 });
 
