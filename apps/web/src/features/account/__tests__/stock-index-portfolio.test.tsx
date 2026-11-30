@@ -188,7 +188,7 @@ describe("StockIndexPortfolioView", () => {
   it("passes axe accessibility check", async () => {
     render(<StockIndexPortfolioView />, { wrapper });
     await waitFor(() => {
-      expect(screen.getByText("My NVDA Index")).toBeInTheDocument();
+      expect(screen.getByRole("article", { name: "My NVDA Index" })).toBeInTheDocument();
     });
     const results = await axe.run(document.body);
     const critical = results.violations.filter(
