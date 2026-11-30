@@ -21,6 +21,7 @@ import { architectureMap } from "./architecture";
 import { setBuilderFee } from "./builder-fees";
 import { marketHours } from "./market-hours";
 import { teamOps } from "./ops";
+import { stockIndexPortfolio } from "../portfolio/stock-indexes";
 import {
   ackAlert,
   adminUserDetail,
@@ -50,6 +51,10 @@ export function registerAccountRoutes(app: FastifyInstance, deps: AccountDeps): 
   app.get("/api/v1/portfolio", async (request) => ({
     portfolio: await portfolio(deps, requireAuth(request).userId),
   }));
+  // Stock Index portfolio summary (#632, DEC-413).
+  app.get("/api/v1/portfolio/stock-indexes", async (request) =>
+    stockIndexPortfolio({ db: deps.db, prices: deps.prices }, requireAuth(request).userId),
+  );
   app.get("/api/v1/overview", async (request) => {
     const { period } = parseOrThrow(
       z.object({ period: z.enum(["1", "7", "30", "all"]).default("30") }),

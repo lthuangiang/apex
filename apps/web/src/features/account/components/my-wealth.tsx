@@ -13,6 +13,7 @@ import { SODEX_WEALTH_URL } from "@/features/us-market/links";
 import { isWealthBusy, useWealthMe } from "@/features/us-market/queries";
 import { formatAmount, formatDateTime, formatMoney } from "@/lib/format";
 
+import { StockIndexPortfolioView } from "./stock-index-portfolio";
 import { WealthAlertsCard } from "./wealth-alerts";
 
 // Portfolio › My Wealth (#592, DEC-402, bản phác `docs/mockups/us-market` màn 05): CHỈ ĐỌC những gì SoDEX Wealth trả
@@ -437,6 +438,10 @@ export function MyWealthView({ query }: { query: ReturnType<typeof useMyWealth> 
   return (
     <div className="flex flex-col gap-5">
       <Summary w={w} />
+      {/* Stock Index portfolio (#632, DEC-413): bảo vệ bởi STOCK_INDEX_PORTFOLIO_ENABLED, mặc định false */}
+      {process.env.NEXT_PUBLIC_STOCK_INDEX_PORTFOLIO_ENABLED === "true" ? (
+        <StockIndexPortfolioView />
+      ) : null}
       <div className="flex flex-wrap items-start gap-5">
         <div className="flex min-w-0 flex-[1.6_1_480px] flex-col gap-5">
           <Holdings w={w} />
