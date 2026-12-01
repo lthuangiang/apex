@@ -4208,7 +4208,7 @@
   },
   "myWealth": {
     "title": "My Wealth",
-    "subtitle": "What you hold on SoDEX Wealth. Read from SoDEX for your wallet; no signature needed.",
+    "subtitle": "Your stock indexes run by DeskLabs bots, and what you hold on SoDEX Wealth.",
     "updated": "Read from SoDEX {time}",
     "pageTabs": {
       "label": "Portfolio views",
@@ -4288,44 +4288,64 @@
     "notConnected": "Connect your SoDEX account to see what you hold on SoDEX Wealth.",
     "busy": "SoDEX Wealth is busy. Try again in a minute.",
     "stockIndex": {
+      "tiles": {
+        "indexes": "Stock indexes",
+        "indexesHint": "{n, plural, one {# index} other {# indexes}} · held in your Spot account",
+        "afterFees": "After fees paid: {fees}",
+        "wealth": "On SoDEX Wealth",
+        "wealthHint": "{n, plural, one {# fund} other {# funds}} · read from SoDEX"
+      },
+      "putIn": "Put in",
+      "result": "Result",
+      "value": "Value",
+      "sectionTitle": "Your stock indexes",
+      "priceNote": "Values use the latest SoDEX spot price of each stock",
+      "createIndex": "Create an index",
+      "stateRunning": "Running",
+      "rebalanceAt": "rebalance at {pct} points",
+      "buyOf": "{freq, select, daily {daily} weekly {weekly} monthly {monthly} other {}} buy {k} of {n}",
+      "nextCheck": "Next check at {pct} points drift",
+      "nextBuy": "Next buy {day} · {amount} vUSDC",
+      "open": "Open",
+      "stocksTitle": "All stocks you hold through indexes",
+      "lookThrough": "Look-through across your indexes",
+      "cols": {
+        "stock": "Stock",
+        "in": "In",
+        "quantity": "Quantity",
+        "price": "Price",
+        "value": "Value",
+        "avgCost": "Avg cost",
+        "result": "Result",
+        "share": "Share"
+      },
+      "stocksNote": "Avg cost and Result come from the orders each bot filled. \"Not available\" means DeskLabs can't rebuild it from the bot's fills.",
+      "where": {
+        "title": "Where it also shows",
+        "agent": {
+          "title": "Trading Agent › the bot",
+          "body": "Target and now per stock, Decisions, Pause and Stop",
+          "tag": "Per index"
+        },
+        "spot": {
+          "title": "SoDEX › Spot balances",
+          "body": "The stock tokens themselves are in your own account",
+          "tag": "On SoDEX"
+        }
+      },
+      "share": {
+        "title": "Share your index",
+        "body": "A card with the index name and weights for X. It shows no amounts and no results unless you turn them on.",
+        "button": "Make a share card"
+      },
       "_pendingReview": {
-        "tileName": "STOCK INDEXES",
-        "tileHint": "held in your Spot account",
-        "tilePutIn": "PUT IN",
-        "tileResult": "RESULT",
-        "tileIndexes": "{n, plural, one {# index} other {# indexes}}",
-        "sectionTitle": "Your stock indexes",
-        "createIndex": "Create an index",
-        "openBot": "Open",
         "noIndexes": "No stock indexes yet",
         "noIndexesBody": "Create a Stock Index bot in Strategy Lab to track and rebalance a custom basket of stocks.",
-        "priceNote": "Values use the latest SoDEX spot price of each stock.",
-        "stateRunning": "Running",
         "statePaused": "Paused",
         "stateStopped": "Stopped",
         "stateDraft": "Draft",
-        "nextRebalance": "Rebalances above {pct}% drift",
-        "nextBuy": "Next scheduled buy",
-        "stocksTableTitle": "All stocks you hold through indexes",
-        "colStock": "STOCK",
-        "colIn": "IN",
-        "colQty": "QUANTITY",
-        "colPrice": "PRICE",
-        "colValue": "VALUE",
-        "colAvgCost": "AVG COST",
-        "colResult": "RESULT",
-        "colShare": "SHARE",
-        "stocksNote": "Holdings are in your SoDEX Spot account. Values are from the latest SoDEX spot price.",
-        "whereTitle": "Where it also shows",
-        "whereSpot": "SoDEX Spot balances",
-        "whereOrders": "Execution & Orders",
-        "whereBotAgent": "Trading Agent",
-        "whereStrategyLab": "Strategy Lab",
-        "shareTitle": "Share your index",
-        "shareCard": "Make a share card",
         "shareComingSoon": "Coming soon",
         "notAvailable": "Not available",
-        "loadingTitle": "Loading stock indexes…",
         "errorTitle": "Couldn't load stock indexes. Try again."
       }
     },

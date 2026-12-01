@@ -29,6 +29,12 @@ const runtimeStateSchema = z.object({
   fees: z.string().default("0"),
   cash: z.string().nullable().optional(),
   lastRebalanceAt: z.number().nullable().optional(),
+  /** Sổ giá vốn từng mã (#615, DEC-410): tổng giá vốn (gồm phí mua) của số đang giữ. Thiếu ở bot cũ → "Not available". */
+  cost: z.record(z.string(), z.string()).optional(),
+  /** Ngân sách của kế hoạch mua chưa tới kỳ (#615): chưa "put in". */
+  reserve: z.string().optional(),
+  buysDone: z.number().optional(),
+  nextBuyAt: z.number().nullable().optional(),
 });
 
 type ParsedRuntimeState = z.infer<typeof runtimeStateSchema>;
@@ -96,6 +102,11 @@ export async function stockIndexPortfolio(
     const holdings = runtimeState?.holdings ?? {};
     const fees = runtimeState?.fees ?? "0";
     const investment = cfg.investment;
+    // "Put in" = phần tiền đã đưa vào rổ: investment trừ ngân sách kế hoạch mua chưa tới kỳ (#615). Bot không có kế hoạch
+    // mua thì reserve thiếu → bằng investment.
+    const reserve = runtimeState?.reserve ?? "0";
+    const putIn = Decimal.max(0, dec(investment).sub(dec(reserve))).toString();
+    const costBook = runtimeState?.cost;
 
     // Xây StockHolding cho từng tài sản (trừ quoteAsset).
     const stockHoldings: StockHolding[] = [];
@@ -111,12 +122,15 @@ export async function stockIndexPortfolio(
       } else {
         valueSum = null;
       }
-      // avgCost: không có cost per asset trực tiếp trong state → null
+      // avgCost = giá vốn đang giữ / số lượng (sổ giá vốn #615); bot cũ không có sổ hoặc không giữ gì → null.
+      const assetCost = costBook?.[a.asset];
+      const costHeld = assetCost !== undefined && dec(qty).gt(0) ? assetCost : null;
       stockHoldings.push({
         ticker: a.asset,
         holding: qty,
         targetPct: Number(a.weightPct),
-        avgCost: null,
+        avgCost: costHeld === null ? null : dec(costHeld).div(dec(qty)).toString(),
+        costHeld,
         price,
         value,
       });
@@ -130,17 +144,25 @@ export async function stockIndexPortfolio(
     // Nếu không có cash thì vẫn tính (nhưng thiếu phần cash → chấp nhận).
 
     const totalValue = valueSum !== null ? valueSum.toString() : null;
-    const result = totalValue !== null ? dec(totalValue).sub(dec(investment)).toString() : null;
+    const result = totalValue !== null ? dec(totalValue).sub(dec(putIn)).toString() : null;
 
     // nextAction: đọc từ config và state.
+    // Lần mua kế tiếp chỉ lấy từ `nextBuyAt` của kế hoạch mua (#615); không suy ra từ lần rebalance trước.
     let nextAction: IndexEntry["nextAction"] = null;
-    if (cfg.rebalanceWhen === "threshold" && cfg.thresholdPct !== undefined) {
+    const plan = cfg.buyPlan;
+    const nextBuyAt = runtimeState?.nextBuyAt ?? null;
+    const buysDone = runtimeState?.buysDone ?? null;
+    if (plan !== undefined && nextBuyAt !== null && buysDone !== null && buysDone < plan.buyCount) {
+      nextAction = {
+        type: "buy",
+        at: nextBuyAt,
+        amount: plan.amountPerBuy,
+        buyNumber: buysDone + 1,
+        buyCount: plan.buyCount,
+        frequency: plan.frequency,
+      };
+    } else if (cfg.rebalanceWhen === "threshold" && cfg.thresholdPct !== undefined) {
       nextAction = { type: "rebalance", threshold: Number(cfg.thresholdPct) };
-    } else if (cfg.rebalanceWhen === "schedule") {
-      const lastAt = runtimeState?.lastRebalanceAt ?? null;
-      if (lastAt !== null) {
-        nextAction = { type: "buy", at: lastAt };
-      }
     }
 
     indexes.push({
@@ -149,7 +171,7 @@ export async function stockIndexPortfolio(
       state: r.bot.state,
       stocks: stockHoldings,
       value: totalValue,
-      cost: investment,
+      cost: putIn,
       feesTotal: fees,
       result,
       nextAction,
@@ -165,6 +187,8 @@ export async function stockIndexPortfolio(
       quantity: Decimal;
       price: string | null;
       totalValue: Decimal | null;
+      /** Tổng giá vốn đang giữ; null khi một index chứa mã này không dựng được giá vốn. */
+      costHeld: Decimal | null;
     }
   >();
 
@@ -174,6 +198,9 @@ export async function stockIndexPortfolio(
       const price = h.price;
       const qty = dec(h.holding);
       const val = h.value !== null ? dec(h.value) : null;
+      // Index giữ 0 mã này không làm hỏng giá vốn gộp; index có giữ mà không có sổ giá vốn → null.
+      const held = dec(h.holding).gt(0);
+      const c = held ? (h.costHeld === null ? null : dec(h.costHeld)) : new Decimal(0);
       if (existing === undefined) {
         stockMap.set(h.ticker, {
           name: STOCK_NAME_BY_TICKER.get(h.ticker) ?? h.ticker,
@@ -181,6 +208,7 @@ export async function stockIndexPortfolio(
           quantity: qty,
           price,
           totalValue: val,
+          costHeld: c,
         });
       } else {
         existing.inIndexes.push(idx.name);
@@ -190,13 +218,20 @@ export async function stockIndexPortfolio(
         } else {
           existing.totalValue = null;
         }
+        existing.costHeld =
+          existing.costHeld !== null && c !== null ? existing.costHeld.add(c) : null;
         // Giá dùng bản mới nhất (mọi bot dùng chung giá spot theo market).
         if (price !== null) existing.price = price;
       }
     }
   }
 
-  // Tổng value để tính sharePct.
+  // Share = phần của mã trong tổng giá trị cổ phiếu (không tính tiền mặt chưa đầu tư), như cột Share của bản phác.
+  const stockValues = [...stockMap.values()];
+  const stocksTotal = stockValues.every((s) => s.totalValue !== null)
+    ? stockValues.reduce((acc, s) => acc.add(s.totalValue ?? 0), new Decimal(0))
+    : null;
+  // Tổng value của mọi index (gồm tiền mặt của bot).
   const grandTotal = indexes.every((i) => i.value !== null)
     ? indexes.reduce((s, i) => {
         const v = i.value;
@@ -207,8 +242,15 @@ export async function stockIndexPortfolio(
   const stocks: StockAggregate[] = [...stockMap.entries()].map(([ticker, s]) => {
     const totalVal = s.totalValue !== null ? s.totalValue.toString() : null;
     const sharePct =
-      grandTotal !== null && totalVal !== null && !grandTotal.isZero()
-        ? Number(dec(totalVal).div(grandTotal).mul(100).toDecimalPlaces(2))
+      stocksTotal !== null && totalVal !== null && !stocksTotal.isZero()
+        ? Number(dec(totalVal).div(stocksTotal).mul(100).toDecimalPlaces(2))
+        : null;
+    const qtyPositive = s.quantity.gt(0);
+    const avgCost =
+      s.costHeld !== null && qtyPositive ? s.costHeld.div(s.quantity).toString() : null;
+    const result =
+      s.costHeld !== null && qtyPositive && s.totalValue !== null
+        ? s.totalValue.sub(s.costHeld).toString()
         : null;
     return {
       ticker,
@@ -217,8 +259,8 @@ export async function stockIndexPortfolio(
       quantity: s.quantity.toString(),
       price: s.price,
       value: totalVal,
-      avgCost: null, // không dựng được cost per ticker từ state hiện tại
-      result: null,
+      avgCost,
+      result,
       sharePct,
     };
   });

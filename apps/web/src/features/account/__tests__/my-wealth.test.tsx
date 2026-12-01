@@ -24,6 +24,7 @@ interface State {
   usMarket: boolean;
   tab: string | null;
   wealth: Reply;
+  indexes: Reply;
   calls: string[];
 }
 
@@ -31,6 +32,7 @@ const state = vi.hoisted((): State => ({
   usMarket: true,
   tab: "wealth",
   wealth: { kind: "pending" },
+  indexes: { kind: "pending" },
   calls: [],
 }));
 
@@ -80,8 +82,12 @@ vi.mock("@/lib/api", async (importOriginal) => {
     ...real,
     api: (_method: string, path: string) => {
       state.calls.push(path);
-      if (path !== "/api/v1/wealth/me") return new Promise(() => undefined);
-      const r = state.wealth;
+      const r =
+        path === "/api/v1/wealth/me"
+          ? state.wealth
+          : path === "/api/v1/portfolio/stock-indexes"
+            ? state.indexes
+            : ({ kind: "pending" } as const);
       if (r.kind === "pending") return new Promise(() => undefined);
       if (r.kind === "error") return Promise.reject(r.error);
       return Promise.resolve(r.body);
@@ -249,6 +255,121 @@ const empty = (): Ok => ({
   activity: { status: "ok", items: [] },
 });
 
+// Stock Index trong My Wealth (#632, bản phác wealth-v2 màn 12). Dữ liệu giả.
+const indexes = () => ({
+  indexes: [
+    {
+      botId: "00000000-0000-4000-8000-000000000001",
+      name: "GAFA",
+      state: "running",
+      stocks: [
+        {
+          ticker: "GOOGL",
+          holding: "0.1",
+          targetPct: 50,
+          avgCost: "276.8",
+          costHeld: "27.68",
+          price: "275.37",
+          value: "27.537",
+        },
+        {
+          ticker: "AAPL",
+          holding: "0.06",
+          targetPct: 50,
+          avgCost: null,
+          costHeld: null,
+          price: "358.52",
+          value: "21.5112",
+        },
+      ],
+      value: "49.71",
+      cost: "50",
+      feesTotal: "0.05",
+      result: "-0.29",
+      nextAction: { type: "rebalance", threshold: 5 },
+    },
+    {
+      botId: "00000000-0000-4000-8000-000000000002",
+      name: "AI leaders",
+      state: "running",
+      stocks: [
+        {
+          ticker: "NVDA",
+          holding: "0.402",
+          targetPct: 60,
+          avgCost: "149.2",
+          costHeld: "59.98",
+          price: "148.12",
+          value: "59.54",
+        },
+        {
+          ticker: "GOOGL",
+          holding: "0.1",
+          targetPct: 40,
+          avgCost: "276.8",
+          costHeld: "27.68",
+          price: "275.37",
+          value: "27.537",
+        },
+      ],
+      value: "198.6",
+      cost: "200",
+      feesTotal: "0.07",
+      result: "-1.4",
+      nextAction: {
+        type: "buy",
+        at: Date.UTC(2026, 11, 7, 2, 0),
+        amount: "50",
+        buyNumber: 3,
+        buyCount: 5,
+        frequency: "weekly",
+      },
+    },
+  ],
+  stocks: [
+    {
+      ticker: "NVDA",
+      name: "NVIDIA",
+      inIndexes: ["AI leaders"],
+      quantity: "0.402",
+      price: "148.12",
+      value: "59.54",
+      avgCost: "149.2",
+      result: "-0.44",
+      sharePct: 24,
+    },
+    {
+      ticker: "GOOGL",
+      name: "Alphabet",
+      inIndexes: ["GAFA", "AI leaders"],
+      quantity: "0.2",
+      price: "275.37",
+      value: "55.07",
+      avgCost: "276.8",
+      result: "-0.29",
+      sharePct: 22.5,
+    },
+    {
+      ticker: "AAPL",
+      name: "Apple",
+      inIndexes: ["GAFA"],
+      quantity: "0.06",
+      price: "358.52",
+      value: "21.51",
+      avgCost: null,
+      result: null,
+      sharePct: 5.1,
+    },
+  ],
+  total: { value: "248.31", cost: "250", result: "-1.69", feesTotal: "0.12" },
+});
+
+const noIndexes = () => ({
+  indexes: [],
+  stocks: [],
+  total: { value: null, cost: "0", result: null, feesTotal: "0" },
+});
+
 function show() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -264,6 +385,7 @@ beforeEach(() => {
   state.usMarket = true;
   state.tab = "wealth";
   state.wealth = { kind: "pending" };
+  state.indexes = { kind: "ok", body: noIndexes() };
   state.calls = [];
 });
 afterEach(() => {
@@ -301,7 +423,7 @@ describe("Portfolio › My Wealth (#592)", () => {
     expect(screen.getByRole("heading", { name: "My Wealth" })).toBeInTheDocument();
     expect(
       screen.getByText(
-        "What you hold on SoDEX Wealth. Read from SoDEX for your wallet; no signature needed.",
+        "Your stock indexes run by DeskLabs bots, and what you hold on SoDEX Wealth.",
       ),
     ).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Total value" })).getByText("$2,662.72"));
@@ -443,5 +565,112 @@ describe("Portfolio › My Wealth (#592)", () => {
       rules: { region: { enabled: false }, "landmark-unique": { enabled: false } },
     });
     expect(r.violations.map((v) => v.id)).toEqual([]);
+  });
+
+  describe("Stock Index (#632, wealth-v2 mockup 12)", () => {
+    it("shows without any build flag: tiles, cards, look-through table, Where and Share", async () => {
+      state.wealth = { kind: "ok", body: full() };
+      state.indexes = { kind: "ok", body: indexes() };
+      show();
+      const hero = await screen.findByRole("region", { name: "Stock indexes" });
+      expect(within(hero).getByText("$248.31")).toBeVisible();
+      expect(within(hero).getByText("2 indexes · held in your Spot account")).toBeVisible();
+      expect(
+        within(screen.getByRole("region", { name: "Put in" })).getByText("$250.00"),
+      ).toBeVisible();
+      const result = screen.getByRole("region", { name: "Result" });
+      expect(within(result).getByText("−$1.69")).toBeVisible();
+      expect(within(result).getByText("After fees paid: $0.12")).toBeVisible();
+      const wealth = screen.getByRole("region", { name: "On SoDEX Wealth" });
+      expect(within(wealth).getByText("$2,662.72")).toBeVisible();
+      // Có index: hàng ô của bản phác 12 thay cho hàng ô Wealth cũ.
+      expect(screen.queryByRole("region", { name: "Total value" })).toBeNull();
+
+      expect(screen.getByRole("heading", { name: "Your stock indexes" })).toBeVisible();
+      expect(screen.getByRole("link", { name: "Create an index" })).toHaveAttribute(
+        "href",
+        "/stock-index/new",
+      );
+      const gafa = screen.getByRole("article", { name: "GAFA" });
+      expect(within(gafa).getByText("GOOGL · AAPL · rebalance at 5 points")).toBeVisible();
+      expect(within(gafa).getByText("Next check at 5 points drift")).toBeVisible();
+      expect(within(gafa).getByRole("link", { name: "Open GAFA" })).toHaveAttribute(
+        "href",
+        "/agent/00000000-0000-4000-8000-000000000001",
+      );
+      const ai = screen.getByRole("article", { name: "AI leaders" });
+      expect(within(ai).getByText("NVDA · GOOGL · weekly buy 3 of 5")).toBeVisible();
+      expect(within(ai).getByText(/^Next buy Mon, Dec 7 · 50\.00 vUSDC$/)).toBeVisible();
+
+      const stocks = table("All stocks you hold through indexes");
+      expect(within(stocks).getByText("GAFA, AI leaders")).toBeVisible();
+      expect(within(stocks).getByText("24.0%")).toBeVisible();
+      expect(within(stocks).getByText("$149.20")).toBeVisible();
+      expect(within(stocks).getAllByText("Not available").length).toBe(2);
+      expect(screen.getByRole("region", { name: "Where it also shows" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Make a share card" })).toBeDisabled();
+      // Phần Wealth vẫn ở dưới.
+      expect(screen.getByRole("heading", { name: "Funds you hold" })).toBeVisible();
+    });
+
+    it("shows indexes even when nothing is on SoDEX Wealth", async () => {
+      state.wealth = { kind: "ok", body: empty() };
+      state.indexes = { kind: "ok", body: indexes() };
+      show();
+      expect(await screen.findByRole("heading", { name: "Your stock indexes" })).toBeVisible();
+      expect(screen.getByRole("heading", { name: "Nothing on SoDEX Wealth yet" })).toBeVisible();
+    });
+
+    it("shows indexes when the Wealth read fails", async () => {
+      state.wealth = { kind: "error", error: new Error("boom") };
+      state.indexes = { kind: "ok", body: indexes() };
+      show();
+      // Wealth thử lại một lần (~1 s) trước khi báo lỗi.
+      expect(
+        await screen.findByRole("heading", { name: "Your stock indexes" }, { timeout: 4000 }),
+      ).toBeVisible();
+      expect(screen.getByRole("alert")).toBeVisible();
+      expect(screen.queryByRole("region", { name: "On SoDEX Wealth" })).toBeNull();
+    });
+
+    it("no indexes: Wealth tiles stay and a card invites to create one", async () => {
+      state.wealth = { kind: "ok", body: full() };
+      show();
+      expect(await screen.findByRole("heading", { name: "No stock indexes yet" })).toBeVisible();
+      expect(screen.getByRole("region", { name: "Total value" })).toBeVisible();
+      expect(screen.queryByRole("region", { name: "Stock indexes" })).toBeNull();
+    });
+
+    it("stock index read fails: retry alert, Wealth still shows", async () => {
+      state.wealth = { kind: "ok", body: full() };
+      state.indexes = { kind: "error", error: new Error("boom") };
+      show();
+      expect(await screen.findByText("Couldn't load stock indexes. Try again.")).toBeVisible();
+      expect(screen.getByRole("heading", { name: "Funds you hold" })).toBeVisible();
+    });
+
+    it("missing values show Not available, never 0", async () => {
+      const body = {
+        ...indexes(),
+        total: { value: null, cost: "250", result: null, feesTotal: "0.12" },
+      };
+      state.wealth = { kind: "ok", body: full() };
+      state.indexes = { kind: "ok", body };
+      show();
+      const hero = await screen.findByRole("region", { name: "Stock indexes" });
+      expect(within(hero).getByText("Not available")).toBeVisible();
+      expect(within(hero).queryByText("$0.00")).toBeNull();
+    });
+
+    it("has no axe violations", async () => {
+      state.wealth = { kind: "ok", body: full() };
+      state.indexes = { kind: "ok", body: indexes() };
+      show();
+      await screen.findByRole("heading", { name: "Your stock indexes" });
+      const r = await axe.run(document.body, {
+        rules: { region: { enabled: false }, "landmark-unique": { enabled: false } },
+      });
+      expect(r.violations.map((v) => v.id)).toEqual([]);
+    });
   });
 });
