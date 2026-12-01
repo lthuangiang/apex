@@ -212,7 +212,12 @@ function StocksTable({ stocks }: { stocks: StockAggregate[] }) {
             key: "in",
             header: t("cols.in"),
             numeric: true,
-            cell: (s) => <span className="text-xs text-ink-2">{s.inIndexes.join(", ")}</span>,
+            // Ô hẹp, cho xuống dòng như bản phác ("GAFA, AI leaders") để bảng đủ chỗ cho cột Share.
+            cell: (s) => (
+              <span className="inline-block max-w-[84px] text-xs whitespace-normal text-ink-2">
+                {s.inIndexes.join(", ")}
+              </span>
+            ),
           },
           {
             key: "qty",
@@ -365,10 +370,10 @@ export function StockIndexSection({ data }: { data: Data }) {
         ))}
       </div>
       <div className="flex flex-wrap items-start gap-5">
-        <div className="flex min-w-0 flex-[1.5_1_480px] flex-col">
+        <div className="flex min-w-0 flex-[1.8_1_520px] flex-col">
           <StocksTable stocks={data.stocks} />
         </div>
-        <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-5">
+        <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-5">
           <WhereCard />
           <ShareCard />
         </div>
