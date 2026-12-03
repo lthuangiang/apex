@@ -154,12 +154,28 @@ export const stockAggregateSchema = z.object({
 });
 export type StockAggregate = z.infer<typeof stockAggregateSchema>;
 
+/**
+ * Một dòng Activity của index (DEC-417), từ nhật ký của bot (`bot_events`): bật / tạm dừng / dừng, lần phân bổ đầu,
+ * rebalance, lần mua theo kế hoạch xong, hết kế hoạch mua.
+ */
+export const indexActivitySchema = z.object({
+  botId: z.uuid(),
+  name: z.string(),
+  at: isoDateTimeSchema,
+  kind: z.enum(["running", "paused", "stopped", "initial", "rebalanced", "buy", "planFinished"]),
+  /** Tiền đã chi (gồm phí) của lần mua, theo nhật ký bot; null ở dòng khác hoặc khi không đọc được. */
+  amount: decimalStringSchema.nullable(),
+});
+export type IndexActivity = z.infer<typeof indexActivitySchema>;
+
 export const stockIndexPortfolioResponseSchema = z.object({
   /** Index đang được theo dõi (mọi trạng thái trừ stopped / draft / archived). */
   indexes: z.array(indexEntrySchema),
   /** Index đã dừng: danh sách riêng, không vào tổng hay look-through (DEC-414). */
   stopped: z.array(stoppedIndexSchema).default([]),
   stocks: z.array(stockAggregateSchema),
+  /** Activity của mọi index (đang chạy và đã dừng), mới nhất trước, tối đa 50 dòng (DEC-417). */
+  activity: z.array(indexActivitySchema).default([]),
   total: z.object({
     /** Tổng value qua mọi index; null nếu bất kỳ index nào null. */
     value: decimalStringSchema.nullable(),

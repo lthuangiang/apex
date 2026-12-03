@@ -135,6 +135,7 @@ const indexes = (): StockIndexPortfolioResponse => ({
     result: result as string | null,
     sharePct: sharePct as number,
   })),
+  activity: [],
   total: { value: "248.31", cost: "250", result: "-1.69", feesTotal: "0.12" },
 });
 

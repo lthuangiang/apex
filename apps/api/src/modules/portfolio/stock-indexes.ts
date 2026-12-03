@@ -2,6 +2,7 @@ import { botEvents, bots, botRuntime, botVersions, sodexAccounts, type Db } from
 import {
   dec,
   Decimal,
+  type IndexActivity,
   type IndexRules,
   isStockIndexConfig,
   STOCK_TOKENS,
@@ -15,7 +16,7 @@ import {
 } from "@drift/shared";
 import type { SodexRestClient } from "@drift/sodex";
 import { type RebalancingConfig, rebalancingSchema } from "@drift/strategies";
-import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { getAddress } from "viem";
 import { z } from "zod";
 
@@ -111,12 +112,16 @@ export async function stockIndexPortfolio(
           return {};
         });
 
-  const stopped = await stoppedIndexes(deps, stoppedBots, priceMap);
+  const [stopped, activity] = await Promise.all([
+    stoppedIndexes(deps, stoppedBots, priceMap),
+    indexActivity(deps.db, allStockBots),
+  ]);
   if (stockBots.length === 0) {
     return {
       indexes: [],
       stopped,
       stocks: [],
+      activity,
       total: { value: null, cost: "0", result: null, feesTotal: "0" },
     };
   }
@@ -289,6 +294,7 @@ export async function stockIndexPortfolio(
     indexes,
     stopped,
     stocks,
+    activity,
     total: {
       value: totalValue,
       cost: totalCost.toString(),
@@ -487,6 +493,77 @@ async function stoppedIndexes(
       cash: state?.cash ?? null,
       rules: rulesOf(cfg, state),
       lastRebalanceAt: lastRebalanceOf(state),
+    });
+  }
+  return out;
+}
+
+const ACTIVITY_LIMIT = 50;
+const STATE_KINDS: Readonly<Record<string, IndexActivity["kind"]>> = {
+  Running: "running",
+  Paused: "paused",
+  Stopped: "stopped",
+};
+const LOG_KINDS: Readonly<Record<string, IndexActivity["kind"]>> = {
+  "Initial allocation": "initial",
+  Rebalanced: "rebalanced",
+  "Buy plan finished": "planFinished",
+};
+/** Dòng nhật ký S6 "Buy {k} of {n} done" (`packages/strategies/src/rebalancing`). */
+const BUY_DONE = /^Buy [0-9]+ of [0-9]+ done$/;
+/** `why` của dòng đó: "{spent} vUSDC across …", spent làm tròn xuống 2 chữ số (`money`). */
+const BUY_SPENT = /^([0-9]+\.[0-9]{2}) vUSDC across /;
+
+/**
+ * Activity của các index (DEC-417): dòng nhật ký bot đã ghi (bật / tạm dừng / dừng, phân bổ đầu, rebalance, mua xong, hết
+ * kế hoạch), mới nhất trước. Số tiền chỉ có ở dòng mua, lấy từ chính dòng nhật ký; không đọc được → null.
+ */
+async function indexActivity(db: Db, list: readonly StockBotRow[]): Promise<IndexActivity[]> {
+  if (list.length === 0) return [];
+  const names = new Map(list.map((r) => [r.bot.id, r.bot.name] as const));
+  const rows = await db
+    .select({
+      botId: botEvents.botId,
+      type: botEvents.type,
+      decision: botEvents.decision,
+      why: botEvents.why,
+      occurredAt: botEvents.occurredAt,
+    })
+    .from(botEvents)
+    .where(
+      and(
+        inArray(botEvents.botId, [...names.keys()]),
+        or(
+          and(eq(botEvents.type, "state"), inArray(botEvents.decision, Object.keys(STATE_KINDS))),
+          and(
+            eq(botEvents.type, "decision"),
+            or(
+              inArray(botEvents.decision, Object.keys(LOG_KINDS)),
+              sql`${botEvents.decision} ~ '^Buy [0-9]+ of [0-9]+ done$'`,
+            ),
+          ),
+        ),
+      ),
+    )
+    .orderBy(desc(botEvents.occurredAt))
+    .limit(ACTIVITY_LIMIT);
+  const out: IndexActivity[] = [];
+  for (const e of rows) {
+    const decision = e.decision ?? "";
+    const kind =
+      e.type === "state"
+        ? STATE_KINDS[decision]
+        : BUY_DONE.test(decision)
+          ? "buy"
+          : LOG_KINDS[decision];
+    if (kind === undefined) continue;
+    const spent = kind === "buy" ? (BUY_SPENT.exec(e.why ?? "")?.[1] ?? null) : null;
+    out.push({
+      botId: e.botId,
+      name: names.get(e.botId) ?? "",
+      at: e.occurredAt.toISOString(),
+      kind,
+      amount: spent,
     });
   }
   return out;

@@ -563,6 +563,46 @@ describe("GET /api/v1/portfolio/stock-indexes", () => {
     });
   });
 
+  it("DEC-417: activity lists index lifecycle and buy lines from the bot log, newest first, with the buy amount", async () => {
+    env.prices.clear();
+    const email = "si-activity@example.com";
+    const { client, sodexAccountId } = await signedInUser(email);
+    const userId = await userIdOf(email);
+    const botId = await insertBot(userId, sodexAccountId, "Big Tech", "stopped", STOCK_CONFIG, {
+      holdings: { NVDA: "0", AAPL: "0" },
+    });
+    const ev = (type: string, decision: string, why: string | null, at: string) =>
+      env.pool.query(
+        "insert into bot_events (id, bot_id, type, decision, why, occurred_at) values (gen_random_uuid(), $1, $2, $3, $4, $5::timestamptz)",
+        [botId, type, decision, why, at],
+      );
+    await ev("state", "Running", null, "2026-11-20T01:00:00.000Z");
+    await ev(
+      "decision",
+      "Initial allocation",
+      "Bought each target weight.",
+      "2026-11-20T01:01:00.000Z",
+    );
+    await ev(
+      "decision",
+      "Buy 2 of 10 done",
+      "4.98 vUSDC across 2 stocks.",
+      "2026-11-27T02:00:00.000Z",
+    );
+    // Không phải dòng Activity: chờ lệnh, cảnh báo.
+    await ev("decision", "Waiting: earlier order", "x", "2026-11-28T00:00:00.000Z");
+    await ev("state", "Stopped", "STOPPED_BY_USER", "2026-11-30T18:22:00.000Z");
+
+    const res = await client.request("GET", "/api/v1/portfolio/stock-indexes");
+    const data = stockIndexPortfolioResponseSchema.parse(res.json());
+    expect(data.activity.map((a) => [a.kind, a.at, a.amount, a.name])).toEqual([
+      ["stopped", "2026-11-30T18:22:00.000Z", null, "Big Tech"],
+      ["buy", "2026-11-27T02:00:00.000Z", "4.98", "Big Tech"],
+      ["initial", "2026-11-20T01:01:00.000Z", null, "Big Tech"],
+      ["running", "2026-11-20T01:00:00.000Z", null, "Big Tech"],
+    ]);
+  });
+
   it("DEC-417: old clients' payload (no new fields) still parses with null defaults", () => {
     const parsed = stockIndexPortfolioResponseSchema.parse({
       indexes: [
@@ -586,6 +626,7 @@ describe("GET /api/v1/portfolio/stock-indexes", () => {
     });
     expect(parsed.indexes[0]).toMatchObject({ cash: null, rules: null, lastRebalanceAt: null });
     expect(parsed.stopped[0]).toMatchObject({ stocks: [], cash: null, rules: null });
+    expect(parsed.activity).toEqual([]);
   });
 
   it("requires authentication", async () => {
