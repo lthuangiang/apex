@@ -317,3 +317,45 @@ for (const narrow of [false, true]) {
       });
   });
 }
+
+// #642: trang chi tiết index (bản phác màn B) không cuộn ngang ở 1024 / 1280 / 1440 và 390. Bảng Stocks hiện đủ cột ở
+// 1440; hẹp hơn thì cuộn trong khung riêng của bảng, không cắt cột.
+for (const narrow of [false, true]) {
+  for (const [id, name, last] of [
+    [ID(1), "GAFA", "Result"],
+    [ID(3), "Chips", "In your Spot now"],
+  ] as const) {
+    test(`Index detail ${name}${narrow ? " at 390" : ""}: no side scroll, no clipped column`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      if (narrow) await page.setViewportSize({ width: 390, height: 844 });
+      await mockApi(page, baseURL);
+      await page.goto(`/portfolio/indexes/${id}`);
+      await page.getByRole("heading", { level: 1, name }).waitFor();
+      await expect(page.getByRole("region", { name: "Rules" })).toBeVisible();
+      expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
+      const table = page.getByRole("table", { name: `Stocks in ${name}` });
+      const box = await table.evaluate((el) => {
+        let b: HTMLElement | null = el.parentElement;
+        while (b !== null && getComputedStyle(b).overflowX !== "auto") b = b.parentElement;
+        return b === null ? null : { overflow: b.scrollWidth - b.clientWidth };
+      });
+      // Bảng luôn nằm trong khung cuộn riêng (không bao giờ bị cắt cột).
+      expect.soft(box, "stocks table has its own scroll box").not.toBeNull();
+      if (!narrow && info.project.name === "w1440") {
+        expect.soft(box?.overflow ?? 1, "stocks table fits at 1440").toBeLessThanOrEqual(0);
+        const head = await table.getByRole("columnheader", { name: last }).boundingBox();
+        expect.soft(head, `${last} is rendered`).not.toBeNull();
+        if (head !== null)
+          expect.soft(head.x + head.width, `${last} ends inside`).toBeLessThanOrEqual(1440);
+      }
+      const dir = process.env.MY_WEALTH_SHOTS;
+      if (dir !== undefined && dir !== "")
+        await page.screenshot({
+          path: `${dir}/v3-detail-${name}-${narrow ? "390" : info.project.name}.png`,
+          fullPage: true,
+        });
+    });
+  }
+}
