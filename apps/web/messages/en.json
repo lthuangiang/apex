@@ -2942,16 +2942,7 @@
     "usMarket.newListings.investOn",
     "usMarket.newListings.startBotOn",
     "usMarket.newListings.empty",
-    "usMarket.newListings.loadError",
-    "myWealth.stockIndex.noIndexes",
-    "myWealth.stockIndex.noIndexesBody",
-    "myWealth.stockIndex.shareComingSoon",
-    "myWealth.stockIndex.notAvailable",
-    "myWealth.stockIndex.errorTitle",
-    "myWealth.stockIndex.stoppedTitle",
-    "myWealth.stockIndex.stoppedOn",
-    "myWealth.stockIndex.holdingsAtStop",
-    "myWealth.stockIndex.sold"
+    "usMarket.newListings.loadError"
   ],
   "beta": {
     "label": "Beta",
