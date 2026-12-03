@@ -26,6 +26,7 @@ import type {
 import { nextRun } from "../recurring-buy/schedule";
 
 import { DIP_BOUNCE, DIP_MAX_WAIT_MS, NEXT_BUY_HORIZON_MS, REBALANCE_CHECK_MS } from "./constants";
+import { REBAL_LOG, rebalBuyDoneDecision, rebalBuyDoneWhy } from "./log";
 import { allocate, applyCost, driftAfter, type Holding, money, planTime } from "./plan";
 import type { RebalancingConfig } from "./schema";
 import {
@@ -318,7 +319,7 @@ function rebalance(
       : why;
   actions.push({
     type: "log",
-    decision: round === 1 ? "Initial allocation" : "Rebalanced",
+    decision: round === 1 ? REBAL_LOG.initial : REBAL_LOG.rebalanced,
     why: reason,
   });
   return {
@@ -584,8 +585,8 @@ function closeRound(c: RebalancingConfig, s: RebalancingState): StepResult<Rebal
     if (dec(r.spent).gt(0))
       actions.push({
         type: "log",
-        decision: `Buy ${String(r.k)} of ${String(plan.buyCount)} done`,
-        why: `${money(r.spent)} vUSDC across ${String(r.stocks.length)} ${r.stocks.length === 1 ? "stock" : "stocks"}.`,
+        decision: rebalBuyDoneDecision(r.k, plan.buyCount),
+        why: rebalBuyDoneWhy(money(r.spent), r.stocks.length),
       });
     state = { ...state, buyRound: null };
   }
@@ -601,7 +602,7 @@ function closeRound(c: RebalancingConfig, s: RebalancingState): StepResult<Rebal
   if (finished) {
     actions.push({
       type: "log",
-      decision: "Buy plan finished",
+      decision: REBAL_LOG.planFinished,
       why: `All ${String(plan.buyCount)} buys are done. The bot stops here; your stocks stay in your SoDEX Spot account.`,
     });
     actions.push({ type: "stop", reason: ReasonCode.budgetDone, close: false });
@@ -781,7 +782,7 @@ function sellExcess(
     return { actions, state: { ...s, pending: { ...s.pending, ...pending }, pendingSince: at } };
   actions.push({
     type: "log",
-    decision: "Rebalanced",
+    decision: REBAL_LOG.rebalanced,
     why: `Largest drift ${drift.toDecimalPlaces(2).toString()}%. Sold only what the next buy can't fix.`,
   });
   return {
@@ -874,7 +875,7 @@ function rebalancePlanned(
   const round = s.round + 1;
   // Phần bán: đúng phần vượt `w_i · T`, nhân `scale`.
   const sells = sellExcess(c, s, ctx, at, total, new Decimal(0), scale, round);
-  const log: StrategyAction = { type: "log", decision: "Rebalanced", why };
+  const log: StrategyAction = { type: "log", decision: REBAL_LOG.rebalanced, why };
   const marks = { round, rebalances: s.rebalances + 1, lastRebalanceAt: at };
   if (places(sells.actions) > 0) {
     return {
@@ -1635,3 +1636,11 @@ export const rebalancing: StrategyModule<RebalancingConfig, RebalancingState> = 
   applyVersion: (c, s) => applyRebalancingVersion(c, s),
   continueRun: (c, s) => continueRebalancingRun(c, s),
 };
+
+export {
+  REBAL_BUY_DONE_RE,
+  REBAL_BUY_SPENT_RE,
+  REBAL_LOG,
+  rebalBuyDoneDecision,
+  rebalBuyDoneWhy,
+} from "./log";
