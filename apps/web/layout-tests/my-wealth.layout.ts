@@ -16,14 +16,20 @@ const wealth = (): WealthMeResponse => {
   if (base.status !== "ok") throw new Error("fixture");
   const [cxmt] = base.holdings;
   if (cxmt === undefined) throw new Error("fixture");
-  const [act] = base.activity.status === "ok" ? base.activity.items : [];
-  if (act === undefined) throw new Error("fixture");
   return {
     ...base,
     activity: {
       status: "ok",
       items: Array.from({ length: 52 }, (_, i) => ({
-        ...act,
+        fundId: cxmt.fundId,
+        name: cxmt.name,
+        kind: "subscribe",
+        transactionType: "subscribe",
+        status: "completed",
+        requestedAt: null,
+        shares: "1",
+        cost: "10",
+        proceeds: null,
         at: new Date(Date.UTC(2026, 10, 30, 12) - i * 3_600_000).toISOString(),
       })),
     },
@@ -270,7 +276,14 @@ for (const narrow of [false, true]) {
       if (!narrow && info.project.name !== "w1024") {
         // 1280 / 1440: đủ cột, không cuộn trong khung, cột cuối nằm trọn trong khung nhìn.
         expect.soft(overflow, `${name} fits its box`).toBeLessThanOrEqual(0);
-        await expect(table.getByRole("columnheader", { name: last })).toBeInViewport({ ratio: 1 });
+        // Cột cuối nằm trọn theo chiều ngang (thẻ có thể ở dưới màn hình đầu tiên nên không dùng toBeInViewport).
+        const box = await table.getByRole("columnheader", { name: last }).boundingBox();
+        const width = page.viewportSize()?.width ?? 0;
+        expect.soft(box, `${name}: ${last} is rendered`).not.toBeNull();
+        if (box !== null) {
+          expect.soft(box.x, `${name}: ${last} starts inside`).toBeGreaterThanOrEqual(0);
+          expect.soft(box.x + box.width, `${name}: ${last} ends inside`).toBeLessThanOrEqual(width);
+        }
       }
     }
     const dir = process.env.MY_WEALTH_SHOTS;
