@@ -65,6 +65,7 @@ export {
   type SellStop,
   sellStopActive,
 } from "./rebalancing";
+export type { RebalancingConfig } from "./rebalancing/schema";
 export { sliceIntervalMs } from "./twap";
 export {
   fundingArbSchema,
