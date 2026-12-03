@@ -4,31 +4,36 @@ import { BotState, type StockIndexPortfolioResponse } from "@drift/shared";
 import { DataTable, Skeleton, StatusPill } from "@drift/ui";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
+import type { ReactNode } from "react";
 
-import { Card } from "@/components/workspace";
-import { formatDate, formatMoney, formatQuantity, formatUsd, moneySign } from "@/lib/format";
+// Import thẳng (không qua index của bots): index kéo theo màn Edit → Portfolio, thành vòng import.
+import { BotControls } from "@/features/bots/components/bot-controls";
+import { formatDate, formatQuantity, formatUsd, moneySign } from "@/lib/format";
 
-import { WealthTile } from "./wealth-tile";
+import { STOCK_INDEX_PORTFOLIO_KEY } from "../stock-index-portfolio";
+import { initials, nowPcts, resultPct, stockName, stockResult } from "../stock-index-view";
 
-// Stock Index trong Portfolio › My Wealth (#632, DEC-413; bản phác wealth-v2 màn 12, người dùng đã duyệt).
-// Quy tắc 8: null → "Not available", không bao giờ "0". Câu chữ bản phác không có (rỗng, lỗi, danh sách đã dừng) nằm
-// trong `myWealth.stockIndex.*` và có tên trong danh sách `_pendingReview` cấp cao nhất chờ PM duyệt.
-// DEC-414: `indexes` chỉ gồm bot đang được theo dõi; bot đã dừng đi riêng ở `stopped`, không vào tổng / look-through.
+// Stock Index trong Portfolio › My Wealth v3 (#641, DEC-417; bản phác `docs/mockups/my-wealth-v3/` màn A, người dùng đã
+// duyệt). Quy tắc 8: null → "Not available", không bao giờ "0". Câu bản phác không có nằm ở key thường và có tên trong
+// danh sách `_pendingReview` cấp cao nhất chờ PM duyệt.
+// DEC-414 / DEC-417: `indexes` chỉ gồm bot đang được theo dõi (vào tổng); bot đã dừng đi riêng ở `stopped`, có bảng từng
+// mã lúc dừng + "In your Spot now" (số dư Spot thật), không vào tổng.
 
 type Data = StockIndexPortfolioResponse;
 type IndexEntry = Data["indexes"][number];
-type StockAggregate = Data["stocks"][number];
 type StoppedIndex = Data["stopped"][number];
+type Rules = NonNullable<IndexEntry["rules"]>;
+type Holding = IndexEntry["stocks"][number] & { spotNow?: string | null };
 
 /** "$1,234.56" / "−$1.69"; dấu xét sau khi làm tròn (#634). */
 const usd = formatUsd;
 
-function MissingValue() {
+export function MissingValue() {
   const t = useTranslations("myWealth.stockIndex");
   return <span className="text-muted">{t("notAvailable")}</span>;
 }
 
-function Money({ value, signed = false }: { value: string | null; signed?: boolean }) {
+export function Money({ value, signed = false }: { value: string | null; signed?: boolean }) {
   const text = usd(value, signed);
   if (text === null) return <MissingValue />;
   if (!signed) return <>{text}</>;
@@ -37,25 +42,46 @@ function Money({ value, signed = false }: { value: string | null; signed?: boole
   return <span className={tone}>{text}</span>;
 }
 
-/** "Mon, Dec 7" cho lần mua kế tiếp (cùng múi giờ mặc định với `formatDate`). */
-function buyDay(ms: number): string {
+function Quantity({ value }: { value: string | null }) {
+  const f = formatQuantity(value);
+  if (f === null) return <MissingValue />;
+  return f.full === null ? <>{f.text}</> : <span title={f.full}>{f.text}</span>;
+}
+
+/** "+$0.43 · +1.7%": kết quả kèm % trên số đã bỏ vào (khi tính được). */
+export function ResultWithPct({ result, putIn }: { result: string | null; putIn: string | null }) {
+  const pct = resultPct(result, putIn);
+  const text = usd(result, true);
+  if (text === null) return <MissingValue />;
+  const sign = moneySign(result ?? "0");
+  const tone = sign === 0 ? "text-ink-2" : sign < 0 ? "text-neg-ink" : "text-pos";
+  const pctText =
+    pct === null ? null : `${pct > 0 ? "+" : pct < 0 ? "−" : ""}${Math.abs(pct).toFixed(1)}%`;
+  return <span className={tone}>{pctText === null ? text : `${text} · ${pctText}`}</span>;
+}
+
+/** "Mon 09:00" theo múi giờ của kế hoạch mua (cùng giờ người dùng đặt). */
+function weekdayTime(ms: number, timeZone: string): string {
   return new Intl.DateTimeFormat("en-US", {
     weekday: "short",
-    month: "short",
-    day: "numeric",
-    timeZone: "Asia/Ho_Chi_Minh",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone,
   }).format(new Date(ms));
 }
 
-/** Nhãn trạng thái chung của bot (`states.*`, như Strategy Lab / Trading Agent); "Selling…" khi backend báo `selling`. */
-function StatePill({ idx }: { idx: IndexEntry }) {
+const DEFAULT_TZ = "Asia/Ho_Chi_Minh";
+
+/** Nhãn trạng thái chung của bot (`states.*`); "Selling…" khi backend báo `selling` (quy tắc 6). */
+export function StatePill({ idx }: { idx: Pick<IndexEntry, "state" | "selling"> }) {
   const t = useTranslations("states");
   const label = idx.state === BotState.stopping && idx.selling ? t("selling") : t(idx.state);
   return <StatusPill state={idx.state} label={label} className="shrink-0 whitespace-nowrap" />;
 }
 
-/** Màu từng mã trong thanh tỉ trọng (xanh, lục, cam, tím… như bản phác; chỉ dùng token). */
-const STOCK_COLORS = [
+/** Màu từng mã trong thanh tỉ trọng và ô màu của bảng (chỉ dùng token). */
+export const STOCK_COLORS = [
   "bg-accent",
   "bg-lvl-uncommon",
   "bg-warn-bar",
@@ -65,83 +91,377 @@ const STOCK_COLORS = [
   "bg-arch-int",
   "bg-mh-vol-2",
 ];
+export const stockColor = (i: number) => STOCK_COLORS[i % STOCK_COLORS.length] ?? "";
 
-function ProportionBar({ stocks }: { stocks: IndexEntry["stocks"] }) {
+/** Thanh tỉ trọng: theo "Now" khi tính được, không thì theo mục tiêu. */
+export function WeightBar({
+  stocks,
+  height = "h-3",
+}: {
+  stocks: readonly Holding[];
+  height?: string;
+}) {
+  const now = nowPcts(stocks);
+  const useNow = stocks.every((s) => now.get(s.ticker) != null);
   return (
-    <div className="flex h-3 w-full overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
+    <div
+      className={`flex ${height} w-full overflow-hidden rounded-full bg-surface-2`}
+      aria-hidden="true"
+    >
       {stocks.map((s, i) => (
         <div
           key={s.ticker}
-          className={STOCK_COLORS[i % STOCK_COLORS.length] ?? ""}
-          style={{ width: `${String(s.targetPct)}%` }}
+          className={stockColor(i)}
+          style={{ width: `${String(useNow ? (now.get(s.ticker) ?? 0) : s.targetPct)}%` }}
         />
       ))}
     </div>
   );
 }
 
-/** Dòng phụ dưới tên index: "GOOGL · AMZN · META · AAPL · rebalance at 5 points" / "… · buy 3 of 5". */
-function indexSubtitle(t: ReturnType<typeof useTranslations>, idx: IndexEntry): string {
-  const parts = idx.stocks.map((s) => s.ticker);
+/** Dòng quy tắc dưới tên index: cách rebalance · kế hoạch mua (khi có). */
+export function useRulesLine() {
+  const t = useTranslations("myWealth.stockIndex.rules");
+  return (rules: Rules | null, next: IndexEntry["nextAction"]): string | null => {
+    if (rules === null) return null;
+    const parts: string[] = [];
+    if (rules.rebalanceWhen === "threshold" && rules.thresholdPct !== null)
+      parts.push(t("threshold", { pct: rules.thresholdPct }));
+    else if (rules.rebalanceWhen === "schedule")
+      parts.push(t("schedule", { schedule: rules.schedule ?? "other" }));
+    else if (rules.rebalanceWhen === "new_money") parts.push(t("newMoney"));
+    else if (rules.rebalanceWhen === "never") parts.push(t("never"));
+    const plan = rules.buyPlan;
+    if (plan !== null) {
+      const amount = usd(plan.amount) ?? plan.amount;
+      if (next?.type === "buy")
+        parts.push(
+          t("buyNext", {
+            amount,
+            freq: plan.frequency,
+            k: next.buyNumber,
+            n: next.buyCount,
+            when: weekdayTime(next.at, plan.timeZone),
+          }),
+        );
+      else if (plan.buysDone !== null)
+        parts.push(
+          t("buyProgress", {
+            amount,
+            freq: plan.frequency,
+            done: plan.buysDone,
+            n: plan.buyCount,
+          }),
+        );
+    }
+    return parts.length === 0 ? null : parts.join(" · ");
+  };
+}
+
+type Row = { kind: "stock"; i: number; s: Holding } | { kind: "cash"; cash: string | null };
+
+/**
+ * Bảng thành phần của một index (#641; trang chi tiết index #642 dùng lại): #, Stock, Price, Target, Now (thanh + vạch
+ * mục tiêu), Shares, Value, Avg cost, Result, (index đã dừng) In your Spot now, rồi dòng "Cash in the bot".
+ */
+export function IndexStocksTable({
+  caption,
+  stocks,
+  cash,
+  spotNow = false,
+}: {
+  caption: string;
+  stocks: readonly Holding[];
+  cash: string | null;
+  /** Thêm cột "In your Spot now" (index đã dừng, DEC-417). */
+  spotNow?: boolean;
+}) {
+  const t = useTranslations("myWealth.stockIndex");
+  const te = useTranslations("common.errors");
+  const now = nowPcts(stocks);
+  const rows: Row[] = [
+    ...stocks.map((s, i): Row => ({ kind: "stock", i, s })),
+    { kind: "cash", cash },
+  ];
+  const stockCell = (r: Row, f: (s: Holding, i: number) => ReactNode) =>
+    r.kind === "stock" ? f(r.s, r.i) : null;
+  return (
+    <DataTable
+      caption={caption}
+      label={caption}
+      status={stocks.length === 0 ? "empty" : "ready"}
+      empty={{ title: t("noStocks") }}
+      error={{ title: te("generic") }}
+      rows={rows}
+      getRowKey={(r) => (r.kind === "stock" ? r.s.ticker : "cash")}
+      columns={[
+        {
+          key: "n",
+          header: t("table.n"),
+          cell: (r) => stockCell(r, (_s, i) => <span className="text-ink-2">{i + 1}</span>),
+        },
+        {
+          key: "stock",
+          header: t("table.stock"),
+          cell: (r) =>
+            r.kind === "cash" ? (
+              <span className="text-ink-2">{t("table.cash")}</span>
+            ) : (
+              <div className="flex items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className={`size-6 shrink-0 rounded-[8px] ${stockColor(r.i)}`}
+                />
+                <div className="flex flex-col">
+                  <strong>{r.s.ticker}</strong>
+                  {stockName(r.s.ticker) === null ? null : (
+                    <span className="text-xs text-ink-2">{stockName(r.s.ticker)}</span>
+                  )}
+                </div>
+              </div>
+            ),
+        },
+        {
+          key: "price",
+          header: t("table.price"),
+          numeric: true,
+          cell: (r) => stockCell(r, (s) => <Money value={s.price} />),
+        },
+        {
+          key: "target",
+          header: t("table.target"),
+          numeric: true,
+          cell: (r) => stockCell(r, (s) => `${String(s.targetPct)}%`),
+        },
+        {
+          key: "now",
+          header: t("table.now"),
+          numeric: true,
+          cell: (r) =>
+            stockCell(r, (s, i) => {
+              const pct = now.get(s.ticker) ?? null;
+              if (pct === null) return <MissingValue />;
+              return (
+                <span className="inline-flex items-center justify-end gap-2">
+                  {`${pct.toFixed(1)}%`}
+                  <span
+                    aria-hidden="true"
+                    className="relative inline-block h-2 w-[72px] overflow-visible rounded-full bg-surface-2"
+                  >
+                    <span
+                      className={`absolute inset-y-0 left-0 rounded-full ${stockColor(i)}`}
+                      style={{ width: `${String(Math.min(pct, 100))}%` }}
+                    />
+                    <span
+                      className="absolute -inset-y-0.5 w-0.5 bg-ink"
+                      style={{ left: `${String(Math.min(s.targetPct, 100))}%` }}
+                    />
+                  </span>
+                </span>
+              );
+            }),
+        },
+        {
+          key: "shares",
+          header: t("table.shares"),
+          numeric: true,
+          cell: (r) => stockCell(r, (s) => <Quantity value={s.holding} />),
+        },
+        {
+          key: "value",
+          header: t("table.value"),
+          numeric: true,
+          cell: (r) => (r.kind === "cash" ? <Money value={r.cash} /> : <Money value={r.s.value} />),
+        },
+        {
+          key: "avgCost",
+          header: t("table.avgCost"),
+          numeric: true,
+          cell: (r) => stockCell(r, (s) => <Money value={s.avgCost} />),
+        },
+        {
+          key: "result",
+          header: t("table.result"),
+          numeric: true,
+          cell: (r) => stockCell(r, (s) => <Money value={stockResult(s)} signed />),
+        },
+        ...(spotNow
+          ? [
+              {
+                key: "spotNow",
+                header: t("table.spotNow"),
+                numeric: true,
+                cell: (r: Row) => stockCell(r, (s) => <Quantity value={s.spotNow ?? null} />),
+              },
+            ]
+          : []),
+      ]}
+    />
+  );
+}
+
+function IndexIcon({ name, muted = false }: { name: string; muted?: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`grid size-11 shrink-0 place-items-center rounded-[12px] text-sm font-extrabold text-surface ${muted ? "bg-muted" : "bg-accent"}`}
+    >
+      {initials(name)}
+    </span>
+  );
+}
+
+const linkClass =
+  "flex min-h-tap items-center justify-center rounded-control border border-border-input bg-surface px-4 text-sm font-bold text-ink no-underline";
+
+function StripItem({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-[140px] flex-1 flex-col gap-0.5 border-border px-4 py-3 [&:not(:first-child)]:border-l">
+      <dt className="text-xs font-extrabold tracking-wide text-ink-2 uppercase">{label}</dt>
+      <dd className="m-0 text-lg font-extrabold tabular-nums">{children}</dd>
+    </div>
+  );
+}
+
+function nextText(t: ReturnType<typeof useTranslations>, idx: IndexEntry): string | null {
   const a = idx.nextAction;
-  if (a?.type === "rebalance") parts.push(t("rebalanceAt", { pct: a.threshold }));
-  if (a?.type === "buy")
-    parts.push(t("buyOf", { freq: a.frequency, k: a.buyNumber, n: a.buyCount }));
-  return parts.join(" · ");
+  if (a === null) return null;
+  if (a.type === "rebalance") return t("next.rebalance", { pct: a.threshold });
+  const tz = idx.rules?.buyPlan?.timeZone ?? DEFAULT_TZ;
+  return t("next.buy", { amount: usd(a.amount) ?? a.amount, when: weekdayTime(a.at, tz) });
+}
+
+/** Tên index: mở trang chi tiết khi người gọi có `detailHref` (#642), không thì chữ thường. */
+function IndexName({ name, href }: { name: string; href: string | null }) {
+  const cls = "m-0 truncate text-lg font-extrabold";
+  return (
+    <h3 className={cls}>
+      {href === null ? (
+        name
+      ) : (
+        <Link href={href} className="text-ink no-underline hover:underline">
+          {name}
+        </Link>
+      )}
+    </h3>
+  );
 }
 
 function IndexCard({ idx }: { idx: IndexEntry }) {
   const t = useTranslations("myWealth.stockIndex");
-  const a = idx.nextAction;
-  const next =
-    a === null
-      ? null
-      : a.type === "rebalance"
-        ? t("nextCheck", { pct: a.threshold })
-        : t("nextBuy", { day: buyDay(a.at), amount: formatMoney(a.amount) ?? a.amount });
+  const rulesLine = useRulesLine()(idx.rules, idx.nextAction);
+  const next = nextText(t, idx);
   return (
     <article
       aria-label={idx.name}
-      className="flex min-w-0 flex-col gap-2.5 rounded-card border border-border bg-surface p-5"
+      className="flex min-w-0 flex-col gap-3.5 rounded-card border border-border bg-surface p-5"
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <h3 className="m-0 truncate text-lg font-extrabold">{idx.name}</h3>
-          <span className="text-xs text-ink-2">{indexSubtitle(t, idx)}</span>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3.5">
+          <IndexIcon name={idx.name} />
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <IndexName name={idx.name} href={null} />
+              <StatePill idx={idx} />
+            </div>
+            {rulesLine === null ? null : <span className="text-xs text-ink-2">{rulesLine}</span>}
+          </div>
         </div>
-        <StatePill idx={idx} />
+        <div className="flex flex-wrap items-center gap-2">
+          <BotControls
+            bot={{ id: idx.botId, name: idx.name, state: idx.state }}
+            controls={["edit"]}
+            refetch={[STOCK_INDEX_PORTFOLIO_KEY]}
+            labels={{ edit: t("edit") }}
+          />
+          <Link
+            href={`/agent/${idx.botId}`}
+            aria-label={`${t("openBot")} ${idx.name}`}
+            className={linkClass}
+          >
+            {t("openBot")}
+          </Link>
+        </div>
       </div>
-      <ProportionBar stocks={idx.stocks} />
-      <dl className="m-0 flex flex-wrap items-end justify-between gap-3 tabular-nums">
-        <div className="flex flex-col">
-          <dt className="text-xs text-ink-2">{t("value")}</dt>
-          <dd className="m-0 text-xl font-extrabold">
-            <Money value={idx.value} />
-          </dd>
-        </div>
-        <div className="flex flex-col">
-          <dt className="text-xs text-ink-2">{t("putIn")}</dt>
-          <dd className="m-0 text-xl font-extrabold">
-            <Money value={idx.cost} />
-          </dd>
-        </div>
-        <div className="flex flex-col text-right">
-          <dt className="text-xs text-ink-2">{t("result")}</dt>
-          <dd className="m-0 text-xl font-extrabold">
-            <Money value={idx.result} signed />
-          </dd>
-        </div>
+      <dl className="m-0 flex flex-wrap overflow-hidden rounded-tile border border-border">
+        <StripItem label={t("value")}>
+          <Money value={idx.value} />
+        </StripItem>
+        <StripItem label={t("putIn")}>
+          <Money value={idx.cost} />
+        </StripItem>
+        <StripItem label={t("result")}>
+          <ResultWithPct result={idx.result} putIn={idx.cost} />
+        </StripItem>
+        <StripItem label={t("feesPaid")}>
+          <Money value={idx.feesTotal} />
+        </StripItem>
+        <StripItem label={t("nextLabel")}>
+          <span className="text-[15px]">{next ?? <MissingValue />}</span>
+        </StripItem>
       </dl>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs text-ink-2">{next}</span>
-        <Link
-          href={`/agent/${idx.botId}`}
-          aria-label={`${t("open")} ${idx.name}`}
-          className="flex min-h-tap items-center rounded-control border border-border-input bg-surface px-4 text-sm font-bold text-ink no-underline"
-        >
-          {t("open")}
-        </Link>
+      <WeightBar stocks={idx.stocks} />
+      <IndexStocksTable
+        caption={t("table.caption", { name: idx.name })}
+        stocks={idx.stocks}
+        cash={idx.cash}
+      />
+      <p className="m-0 text-xs text-ink-2">{t("table.note")}</p>
+    </article>
+  );
+}
+
+function StoppedCard({ idx }: { idx: StoppedIndex }) {
+  const t = useTranslations("myWealth.stockIndex");
+  const ts = useTranslations("states");
+  const when =
+    idx.stoppedAt === null
+      ? ts("stopped")
+      : t("stoppedOn", { date: formatDate(Date.parse(idx.stoppedAt)) });
+  const sold = idx.holdingsAtStop === 0;
+  return (
+    <article
+      aria-label={idx.name}
+      className="flex min-w-0 flex-col gap-3.5 rounded-card border border-border bg-surface p-5"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3.5">
+          <IndexIcon name={idx.name} muted />
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <IndexName name={idx.name} href={null} />
+              <span className="shrink-0 rounded-full bg-surface-2 px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap text-ink-2">
+                {sold ? `${when} · ${t("sold")}` : when}
+              </span>
+            </div>
+            <span className="text-xs text-ink-2">
+              {sold ? t("stoppedSoldBody") : t("stoppedBody")}
+            </span>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <BotControls
+            bot={{ id: idx.botId, name: idx.name, state: BotState.stopped }}
+            controls={["start"]}
+            refetch={[STOCK_INDEX_PORTFOLIO_KEY]}
+            labels={{ start: t("startAgain") }}
+          />
+          <Link
+            href={`/agent/${idx.botId}`}
+            aria-label={`${t("openBot")} ${idx.name}`}
+            className={linkClass}
+          >
+            {t("openBot")}
+          </Link>
+        </div>
       </div>
+      <IndexStocksTable
+        caption={t("table.caption", { name: idx.name })}
+        stocks={idx.stocks}
+        cash={idx.cash}
+        spotNow
+      />
+      <p className="m-0 text-xs text-ink-2">{t("table.stoppedSpotNote")}</p>
     </article>
   );
 }
@@ -158,228 +478,6 @@ function CreateIndexLink() {
   );
 }
 
-function StocksTable({ stocks }: { stocks: StockAggregate[] }) {
-  const t = useTranslations("myWealth.stockIndex");
-  const te = useTranslations("common.errors");
-  return (
-    <div className="flex min-w-0 flex-col gap-3 rounded-card border border-border bg-surface p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="m-0 text-lg font-extrabold">{t("stocksTitle")}</h2>
-        <span className="text-xs text-ink-2">{t("lookThrough")}</span>
-      </div>
-      <DataTable
-        caption={t("stocksTitle")}
-        label={t("stocksTitle")}
-        status={stocks.length === 0 ? "empty" : "ready"}
-        empty={{ title: t("noIndexes") }}
-        error={{ title: te("generic") }}
-        rows={stocks}
-        getRowKey={(s) => s.ticker}
-        columns={[
-          {
-            key: "stock",
-            header: t("cols.stock"),
-            cell: (s) => <strong title={s.name}>{s.ticker}</strong>,
-          },
-          {
-            key: "in",
-            header: t("cols.in"),
-            numeric: true,
-            // Ô hẹp, cho xuống dòng như bản phác ("GAFA, AI leaders") để bảng đủ chỗ cho cột Share.
-            cell: (s) => (
-              <span className="inline-block max-w-[84px] text-xs whitespace-normal text-ink-2">
-                {s.inIndexes.join(", ")}
-              </span>
-            ),
-          },
-          {
-            key: "qty",
-            header: t("cols.quantity"),
-            numeric: true,
-            cell: (s) => {
-              const f = formatQuantity(s.quantity);
-              if (f === null) return <MissingValue />;
-              return f.full === null ? <>{f.text}</> : <span title={f.full}>{f.text}</span>;
-            },
-          },
-          {
-            key: "price",
-            header: t("cols.price"),
-            numeric: true,
-            cell: (s) => <Money value={s.price} />,
-          },
-          {
-            key: "value",
-            header: t("cols.value"),
-            numeric: true,
-            cell: (s) => <Money value={s.value} />,
-          },
-          {
-            key: "avgCost",
-            header: t("cols.avgCost"),
-            numeric: true,
-            cell: (s) => <Money value={s.avgCost} />,
-          },
-          {
-            key: "result",
-            header: t("cols.result"),
-            numeric: true,
-            cell: (s) => <Money value={s.result} signed />,
-          },
-          {
-            key: "share",
-            header: t("cols.share"),
-            numeric: true,
-            cell: (s) =>
-              s.sharePct === null ? <MissingValue /> : <>{`${s.sharePct.toFixed(1)}%`}</>,
-          },
-        ]}
-      />
-      <p className="m-0 text-xs text-ink-2">{t("stocksNote")}</p>
-    </div>
-  );
-}
-
-/**
- * "Where it also shows": chỉ giữ những chỗ đã có thật. Bản phác còn hai dòng Overview và Telegram, nhưng Overview chưa
- * có dòng Stock Index và Telegram chưa gửi "buy done / order reduced / rebalanced" → không ghi (quy tắc 8).
- */
-function WhereCard() {
-  const t = useTranslations("myWealth.stockIndex");
-  const rows = [
-    { key: "agent", tone: "bg-accent-tint text-accent-ink" },
-    { key: "spot", tone: "bg-surface-2 text-ink-2" },
-  ] as const;
-  return (
-    <Card title={t("where.title")}>
-      <ul className="m-0 flex list-none flex-col p-0">
-        {rows.map((r) => (
-          <li
-            key={r.key}
-            className="flex items-center justify-between gap-3 border-t border-border py-2.5 first:border-t-0"
-          >
-            <div className="flex min-w-0 flex-col">
-              <strong className="text-sm">{t(`where.${r.key}.title`)}</strong>
-              <span className="text-xs text-ink-2">{t(`where.${r.key}.body`)}</span>
-            </div>
-            <span
-              className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap ${r.tone}`}
-            >
-              {t(`where.${r.key}.tag`)}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </Card>
-  );
-}
-
-/** "Share your index": chưa có tính năng tạo thẻ chia sẻ → nút khoá kèm "Coming soon" (không giả vờ chạy được). */
-function ShareCard() {
-  const t = useTranslations("myWealth.stockIndex");
-  return (
-    <section
-      aria-labelledby="stock-index-share-title"
-      className="flex flex-col gap-2 rounded-card border border-accent-tint bg-accent-tint p-5"
-    >
-      <h2 id="stock-index-share-title" className="m-0 text-lg font-extrabold">
-        {t("share.title")}
-      </h2>
-      <p className="m-0 text-sm text-ink-2">{t("share.body")}</p>
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled
-          className="flex min-h-tap cursor-not-allowed items-center rounded-control border border-border-input bg-surface px-4 text-sm font-bold text-ink-2"
-        >
-          {t("share.button")}
-        </button>
-        <span className="text-xs text-ink-2">{t("shareComingSoon")}</span>
-      </div>
-    </section>
-  );
-}
-
-/**
- * Ba ô đầu hàng của My Wealth khi người dùng có index: Stock indexes (ô tối), Put in, Result (sau phí).
- * Người gọi đặt chúng chung một hàng với ô "On SoDEX Wealth".
- */
-export function StockIndexTiles({ data }: { data: Data }) {
-  const t = useTranslations("myWealth.stockIndex");
-  const fees = usd(data.total.feesTotal);
-  return (
-    <>
-      <WealthTile
-        hero
-        label={t("tiles.indexes")}
-        value={<Money value={data.total.value} />}
-        hint={t("tiles.indexesHint", { n: data.indexes.length })}
-      />
-      <WealthTile label={t("putIn")} value={<Money value={data.total.cost} />} />
-      <WealthTile
-        label={t("result")}
-        value={<Money value={data.total.result} signed />}
-        hint={fees === null ? undefined : t("tiles.afterFees", { fees })}
-      />
-    </>
-  );
-}
-
-function StoppedRow({ idx }: { idx: StoppedIndex }) {
-  const t = useTranslations("myWealth.stockIndex");
-  const ts = useTranslations("states");
-  const when =
-    idx.stoppedAt === null
-      ? ts("stopped")
-      : t("stoppedOn", { date: formatDate(Date.parse(idx.stoppedAt)) });
-  const held =
-    idx.holdingsAtStop === 0 ? t("sold") : t("holdingsAtStop", { n: idx.holdingsAtStop });
-  return (
-    <li className="flex flex-wrap items-center justify-between gap-3 border-t border-border py-2.5 first:border-t-0">
-      <div className="flex min-w-0 flex-col">
-        <strong className="truncate text-sm">{idx.name}</strong>
-        <span className="text-xs text-ink-2">{idx.tickers.join(" · ")}</span>
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="text-xs text-ink-2">
-          {when} · {held}
-        </span>
-        <Link
-          href={`/agent/${idx.botId}`}
-          aria-label={`${t("open")} ${idx.name}`}
-          className="flex min-h-tap items-center rounded-control border border-border-input bg-surface px-4 text-sm font-bold text-ink no-underline"
-        >
-          {t("open")}
-        </Link>
-      </div>
-    </li>
-  );
-}
-
-/**
- * Index đã dừng (DEC-414): sau Stop DeskLabs không còn theo dõi số cổ phiếu, nên chỉ hiện tên, mã, ngày dừng và số mã
- * còn giữ lúc dừng ("Sold" khi Sell and stop đã bán hết). Không có giá trị hay kết quả sống.
- */
-export function StoppedIndexList({ stopped }: { stopped: readonly StoppedIndex[] }) {
-  const t = useTranslations("myWealth.stockIndex");
-  if (stopped.length === 0) return null;
-  return (
-    <section
-      aria-labelledby="stock-index-stopped-title"
-      className="flex min-w-0 flex-col gap-1 rounded-card border border-border bg-surface px-5 py-4"
-    >
-      <h3 id="stock-index-stopped-title" className="m-0 text-[15px] font-extrabold">
-        {t("stoppedTitle")}
-      </h3>
-      <ul className="m-0 flex list-none flex-col p-0">
-        {stopped.map((idx) => (
-          <StoppedRow key={idx.botId} idx={idx} />
-        ))}
-      </ul>
-    </section>
-  );
-}
-
 function SectionHeader() {
   const t = useTranslations("myWealth.stockIndex");
   return (
@@ -393,37 +491,17 @@ function SectionHeader() {
   );
 }
 
-/** Chỉ còn index đã dừng: tiêu đề khối + danh sách đã dừng (không có ô tổng hay look-through). */
-export function StockIndexStoppedOnly({ data }: { data: Data }) {
-  return (
-    <div className="flex flex-col gap-4">
-      <SectionHeader />
-      <StoppedIndexList stopped={data.stopped} />
-    </div>
-  );
-}
-
-/** Khối "Your stock indexes": thẻ từng index, index đã dừng, bảng look-through, cột phải Where / Share. */
+/** Khối "Your stock indexes" (bản phác A): thẻ từng index đang chạy rồi từng index đã dừng. */
 export function StockIndexSection({ data }: { data: Data }) {
   return (
     <div className="flex flex-col gap-4">
       <SectionHeader />
-      <div className="grid gap-4 md:grid-cols-2">
-        {data.indexes.map((idx) => (
-          <IndexCard key={idx.botId} idx={idx} />
-        ))}
-      </div>
-      <StoppedIndexList stopped={data.stopped} />
-      {/* Bảng 8 cột cần ~740px: cột trái rộng ~1,5 phần như bản phác; thiếu chỗ thì cột phải xuống dưới (#634). */}
-      <div className="flex flex-wrap items-start gap-5">
-        <div className="flex min-w-0 flex-[1.5_1_760px] flex-col">
-          <StocksTable stocks={data.stocks} />
-        </div>
-        <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-5">
-          <WhereCard />
-          <ShareCard />
-        </div>
-      </div>
+      {data.indexes.map((idx) => (
+        <IndexCard key={idx.botId} idx={idx} />
+      ))}
+      {data.stopped.map((idx) => (
+        <StoppedCard key={idx.botId} idx={idx} />
+      ))}
     </div>
   );
 }
@@ -469,9 +547,9 @@ export function StockIndexError({ onRetry }: { onRetry: () => void }) {
 
 export function StockIndexSkeleton() {
   return (
-    <div aria-busy="true" className="grid gap-4 md:grid-cols-2">
+    <div aria-busy="true" className="flex flex-col gap-4">
       {[0, 1].map((i) => (
-        <Skeleton key={i} className="h-[200px]" />
+        <Skeleton key={i} className="h-[260px]" />
       ))}
     </div>
   );

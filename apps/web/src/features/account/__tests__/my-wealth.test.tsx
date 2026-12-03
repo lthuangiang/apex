@@ -67,6 +67,8 @@ vi.mock("@/components/not-connected", () => ({
 }));
 vi.mock("@/lib/queries", () => ({
   useFeatures: () => ({ data: { usMarket: state.usMarket } }),
+  useTwoFactorNeeded: () => false,
+  ME_KEY: ["me"],
 }));
 vi.mock("@/lib/markets", () => ({
   useMarketNames: () =>
@@ -288,6 +290,15 @@ const indexes = () => ({
       feesTotal: "0.05",
       result: "-0.29",
       nextAction: { type: "rebalance", threshold: 5 },
+      cash: "0.66",
+      rules: {
+        rebalanceWhen: "threshold",
+        thresholdPct: 5,
+        schedule: null,
+        buyPlan: null,
+        reserve: null,
+      },
+      lastRebalanceAt: null,
     },
     {
       botId: "00000000-0000-4000-8000-000000000002",
@@ -325,6 +336,24 @@ const indexes = () => ({
         buyCount: 5,
         frequency: "weekly",
       },
+      cash: "1.2",
+      rules: {
+        rebalanceWhen: "threshold",
+        thresholdPct: 5,
+        schedule: null,
+        buyPlan: {
+          amount: "50",
+          frequency: "weekly",
+          dayOfWeek: 1,
+          dayOfMonth: null,
+          time: "09:00",
+          timeZone: "Asia/Ho_Chi_Minh",
+          buyCount: 5,
+          buysDone: 2,
+        },
+        reserve: "150",
+      },
+      lastRebalanceAt: null,
     },
   ],
   stocks: [
@@ -380,6 +409,31 @@ const mixedIndexes = () => {
         tickers: ["NVDA", "AMD"],
         stoppedAt: "2026-11-30T05:00:00.000Z",
         holdingsAtStop: 2,
+        stocks: [
+          {
+            ticker: "NVDA",
+            holding: "0.4",
+            targetPct: 50,
+            avgCost: "149",
+            costHeld: "59.6",
+            price: "148.12",
+            value: "59.248",
+            spotNow: "0.3",
+          },
+          {
+            ticker: "AMD",
+            holding: "0.1",
+            targetPct: 50,
+            avgCost: null,
+            costHeld: null,
+            price: null,
+            value: null,
+            spotNow: null,
+          },
+        ],
+        cash: "1",
+        rules: null,
+        lastRebalanceAt: null,
       },
       {
         botId: "00000000-0000-4000-8000-000000000004",
@@ -387,6 +441,21 @@ const mixedIndexes = () => {
         tickers: ["MSFT"],
         stoppedAt: "2026-11-20T05:00:00.000Z",
         holdingsAtStop: 0,
+        stocks: [
+          {
+            ticker: "MSFT",
+            holding: "0",
+            targetPct: 100,
+            avgCost: null,
+            costHeld: null,
+            price: "493.34",
+            value: "0",
+            spotNow: "0",
+          },
+        ],
+        cash: "0",
+        rules: null,
+        lastRebalanceAt: null,
       },
     ],
   };
@@ -454,12 +523,14 @@ describe("Portfolio › My Wealth (#592)", () => {
         "Your stock indexes run by DeskLabs bots, and what you hold on SoDEX Wealth.",
       ),
     ).toBeInTheDocument();
+    // Không có index: tổng = quỹ; không có ô Fees paid, không có dòng "Indexes · Funds".
     expect(within(screen.getByRole("region", { name: "Total value" })).getByText("$2,662.72"));
-    expect(within(screen.getByRole("region", { name: "Total cost" })).getByText("$2,680.00"));
-    const result = screen.getByRole("region", { name: "Total result" });
+    expect(within(screen.getByRole("region", { name: "Put in" })).getByText("$2,680.00"));
+    const result = screen.getByRole("region", { name: "Result" });
     expect(within(result).getByText("+$201.39")).toBeInTheDocument();
-    expect(within(result).getByText("Realized +$218.67 · open −$17.28")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "24h" })).getByText("+$12.05"));
+    expect(within(result).getByText("after fees")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Fees paid" })).toBeNull();
+    // Có yêu cầu đang chờ → ô "Being processed".
     const inFlight = screen.getByRole("region", { name: "Being processed" });
     expect(within(inFlight).getByText("$50.00")).toBeInTheDocument();
     expect(within(inFlight).getByText("1 request")).toBeInTheDocument();
@@ -482,9 +553,13 @@ describe("Portfolio › My Wealth (#592)", () => {
     expect(open).toHaveAttribute("target", "_blank");
     expect(open).toHaveAttribute("rel", "noopener noreferrer");
 
+    // "What DeskLabs can do here" gộp thành một câu (Alerts tắt với user này → ô nhỏ chỉ có câu đó).
     const can = screen.getByRole("region", { name: "What DeskLabs can do here" });
-    expect(within(can).getByText("Invest, redeem or move funds")).toBeInTheDocument();
-    expect(within(can).getByText("Never")).toBeInTheDocument();
+    expect(
+      within(can).getByText(
+        "DeskLabs sees your funds and results and sends alerts. It never invests, redeems or moves funds.",
+      ),
+    ).toBeInTheDocument();
 
     // Quy tắc 1: không có nút / link nạp, rút, chuyển.
     const actions = [...screen.queryAllByRole("button"), ...screen.queryAllByRole("link")].map(
@@ -494,24 +569,39 @@ describe("Portfolio › My Wealth (#592)", () => {
       expect(text).not.toMatch(/deposit|withdraw|transfer|invest|redeem|move/i);
   });
 
+  it("no requests waiting: no Being processed tile", async () => {
+    const w = full();
+    state.wealth = {
+      kind: "ok",
+      body: {
+        ...w,
+        summary: { ...w.summary, inFlightValue: "0" },
+        inFlight: { status: "ok", items: [] },
+      },
+    };
+    show();
+    await screen.findByRole("region", { name: "Total value" });
+    expect(screen.queryByRole("region", { name: "Being processed" })).toBeNull();
+  });
+
   it("missing fields show Not provided, never 0", async () => {
     state.wealth = { kind: "ok", body: missing() };
     show();
     const total = await screen.findByRole("region", { name: "Total value" });
     expect(within(total).getByText("Not provided")).toBeInTheDocument();
-    for (const label of ["Total cost", "Total result", "24h", "Being processed"]) {
+    for (const label of ["Put in", "Result"]) {
       const tile = screen.getByRole("region", { name: label });
       expect(within(tile).getByText("Not provided")).toBeInTheDocument();
       expect(tile.textContent).not.toMatch(/\$0|(^|\D)0(\.0+)?(\D|$)/);
     }
     const funds = table("Funds you hold");
-    // Tên thiếu → mã quỹ SoDEX trả; 6 ô số + 5 ô số liệu thị trường (#614, không có `quote`) → "Not provided".
+    // Tên thiếu → mã quỹ SoDEX trả; 6 ô số + 3 cột số liệu thị trường + Market dưới tên quỹ (#614, không có `quote`) →
+    // "Not provided" (review PM #644: Market / Source nằm trong ô Fund; không có `quote` thì không có dòng Source).
     expect(within(funds).getByText("FUND-C")).toBeInTheDocument();
-    expect(within(funds).getAllByText("Not provided")).toHaveLength(11);
+    expect(within(funds).getAllByText("Not provided")).toHaveLength(10);
     expect(within(funds).queryByText(/(^|\D)0\.00%/)).toBeNull();
     expect(within(funds).queryByText(/\$0/)).toBeNull();
-    const activity = screen.getByRole("region", { name: "Activity" });
-    expect(within(activity).getByText("Not provided")).toBeInTheDocument();
+    expect(screen.getByText("SoDEX Wealth activity: Not provided")).toBeInTheDocument();
   });
 
   it("#614: holdings show returns, dividend, APY only for the yield fund, session, source and time", async () => {
@@ -519,8 +609,10 @@ describe("Portfolio › My Wealth (#592)", () => {
     show();
     await screen.findByRole("heading", { name: "Funds you hold" });
     const funds = table("Funds you hold");
-    for (const h of ["1M return", "1Y return", "Dividend yield", "APY, 7 days", "Market session"])
+    for (const h of ["1M return", "1Y return", "Dividend yield", "APY, 7 days"])
       expect(within(funds).getByRole("columnheader", { name: h })).toBeInTheDocument();
+    // Review PM #644: Market và Source nằm dưới tên quỹ trong ô Fund (không còn cột riêng) để bảng không bị cắt cột.
+    expect(within(funds).queryByRole("columnheader", { name: "Market session" })).toBeNull();
     expect(within(funds).queryByRole("columnheader", { name: /volume|liquidity/i })).toBeNull();
     const row = (name: string) => {
       const tr = within(funds).getByText(name).closest("tr");
@@ -595,24 +687,24 @@ describe("Portfolio › My Wealth (#592)", () => {
     expect(r.violations.map((v) => v.id)).toEqual([]);
   });
 
-  describe("Stock Index (#632, wealth-v2 mockup 12)", () => {
-    it("shows without any build flag: tiles, cards, look-through table, Where and Share", async () => {
+  describe("Stock Index (#641, My Wealth v3 mockup A)", () => {
+    it("totals add running indexes and funds; index cards with rules, strip and constituents table", async () => {
       state.wealth = { kind: "ok", body: full() };
       state.indexes = { kind: "ok", body: indexes() };
       show();
-      const hero = await screen.findByRole("region", { name: "Stock indexes" });
-      expect(within(hero).getByText("$248.31")).toBeVisible();
-      expect(within(hero).getByText("2 indexes · held in your Spot account")).toBeVisible();
+      const hero = await screen.findByRole("region", { name: "Total value" });
+      // 248.31 (index) + 2662.72 (quỹ).
+      expect(within(hero).getByText("$2,911.03")).toBeVisible();
+      expect(within(hero).getByText("Indexes $248.31 · Funds $2,662.72")).toBeVisible();
       expect(
-        within(screen.getByRole("region", { name: "Put in" })).getByText("$250.00"),
+        within(screen.getByRole("region", { name: "Put in" })).getByText("$2,930.00"),
       ).toBeVisible();
       const result = screen.getByRole("region", { name: "Result" });
-      expect(within(result).getByText("−$1.69")).toBeVisible();
-      expect(within(result).getByText("After fees paid: $0.12")).toBeVisible();
-      const wealth = screen.getByRole("region", { name: "On SoDEX Wealth" });
-      expect(within(wealth).getByText("$2,662.72")).toBeVisible();
-      // Có index: hàng ô của bản phác 12 thay cho hàng ô Wealth cũ.
-      expect(screen.queryByRole("region", { name: "Total value" })).toBeNull();
+      expect(within(result).getByText("+$199.70")).toBeVisible();
+      expect(within(result).getByText("after fees · indexes + funds")).toBeVisible();
+      expect(
+        within(screen.getByRole("region", { name: "Fees paid" })).getByText("$0.12"),
+      ).toBeVisible();
 
       expect(screen.getByRole("heading", { name: "Your stock indexes" })).toBeVisible();
       expect(screen.getByRole("link", { name: "Create an index" })).toHaveAttribute(
@@ -620,24 +712,49 @@ describe("Portfolio › My Wealth (#592)", () => {
         "/stock-index/new",
       );
       const gafa = screen.getByRole("article", { name: "GAFA" });
-      expect(within(gafa).getByText("GOOGL · AAPL · rebalance at 5 points")).toBeVisible();
-      expect(within(gafa).getByText("Next check at 5 points drift")).toBeVisible();
-      expect(within(gafa).getByRole("link", { name: "Open GAFA" })).toHaveAttribute(
+      expect(within(gafa).getByText("Rebalances when a stock drifts 5% from target")).toBeVisible();
+      expect(within(gafa).getByText("Rebalance at 5% drift")).toBeVisible();
+      expect(within(gafa).getByText("−$0.29 · −0.6%")).toBeVisible();
+      expect(within(gafa).getByRole("link", { name: "Open bot GAFA" })).toHaveAttribute(
         "href",
         "/agent/00000000-0000-4000-8000-000000000001",
       );
+      expect(within(gafa).getByRole("link", { name: "Edit" })).toHaveAttribute(
+        "href",
+        "/bots/00000000-0000-4000-8000-000000000001/edit",
+      );
       const ai = screen.getByRole("article", { name: "AI leaders" });
-      expect(within(ai).getByText("NVDA · GOOGL · weekly buy 3 of 5")).toBeVisible();
-      expect(within(ai).getByText(/^Next buy Mon, Dec 7 · 50\.00 vUSDC$/)).toBeVisible();
+      expect(
+        within(ai).getByText("Buy plan $50.00 weekly, buy 3 of 5 next Mon 09:00", { exact: false }),
+      ).toBeVisible();
+      expect(within(ai).getByText("Buy $50.00 · Mon 09:00")).toBeVisible();
 
-      const stocks = table("All stocks you hold through indexes");
-      expect(within(stocks).getByText("GAFA, AI leaders")).toBeVisible();
-      expect(within(stocks).getByText("24.0%")).toBeVisible();
-      expect(within(stocks).getByText("$149.20")).toBeVisible();
+      const stocks = table("Stocks in GAFA");
+      for (const h of [
+        "#",
+        "Stock",
+        "Price",
+        "Target",
+        "Now",
+        "Shares",
+        "Value",
+        "Avg cost",
+        "Result",
+      ])
+        expect(within(stocks).getByRole("columnheader", { name: h })).toBeInTheDocument();
+      expect(within(stocks).queryByRole("columnheader", { name: "In your Spot now" })).toBeNull();
+      expect(within(stocks).getByText("Alphabet")).toBeVisible();
+      // Now = 27.537 / (27.537 + 21.5112) = 56.1%.
+      expect(within(stocks).getByText("56.1%")).toBeVisible();
+      // Result = value − giá vốn đang giữ (27.537 − 27.68); AAPL không có giá vốn → Not available.
+      expect(within(stocks).getByText("−$0.14")).toBeVisible();
       expect(within(stocks).getAllByText("Not available").length).toBe(2);
-      expect(screen.getByRole("region", { name: "Where it also shows" })).toBeVisible();
-      expect(screen.getByRole("button", { name: "Make a share card" })).toBeDisabled();
-      // Phần Wealth vẫn ở dưới.
+      expect(within(stocks).getByText("Cash in the bot")).toBeVisible();
+      expect(within(stocks).getByText("$0.66")).toBeVisible();
+      // Không còn bảng look-through / Where / Share của bản cũ.
+      expect(
+        screen.queryByRole("region", { name: "All stocks you hold through indexes" }),
+      ).toBeNull();
       expect(screen.getByRole("heading", { name: "Funds you hold" })).toBeVisible();
     });
 
@@ -647,9 +764,12 @@ describe("Portfolio › My Wealth (#592)", () => {
       show();
       expect(await screen.findByRole("heading", { name: "Your stock indexes" })).toBeVisible();
       expect(screen.getByRole("heading", { name: "Nothing on SoDEX Wealth yet" })).toBeVisible();
+      expect(
+        within(screen.getByRole("region", { name: "Total value" })).getByText("$248.31"),
+      ).toBeVisible();
     });
 
-    it("shows indexes when the Wealth read fails", async () => {
+    it("Wealth read fails: indexes show, totals are Not provided (no partial sum)", async () => {
       state.wealth = { kind: "error", error: new Error("boom") };
       state.indexes = { kind: "ok", body: indexes() };
       show();
@@ -657,8 +777,10 @@ describe("Portfolio › My Wealth (#592)", () => {
       expect(
         await screen.findByRole("heading", { name: "Your stock indexes" }, { timeout: 4000 }),
       ).toBeVisible();
-      expect(screen.getByRole("alert")).toBeVisible();
-      expect(screen.queryByRole("region", { name: "On SoDEX Wealth" })).toBeNull();
+      await screen.findByRole("alert", {}, { timeout: 4000 });
+      const hero = screen.getByRole("region", { name: "Total value" });
+      expect(within(hero).getByText("Not provided")).toBeVisible();
+      expect(within(hero).getByText("Indexes $248.31 · Funds Not provided")).toBeVisible();
     });
 
     it("no indexes: Wealth tiles stay and a card invites to create one", async () => {
@@ -666,28 +788,42 @@ describe("Portfolio › My Wealth (#592)", () => {
       show();
       expect(await screen.findByRole("heading", { name: "No stock indexes yet" })).toBeVisible();
       expect(screen.getByRole("region", { name: "Total value" })).toBeVisible();
-      expect(screen.queryByRole("region", { name: "Stock indexes" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Your stock indexes" })).toBeNull();
     });
 
-    it("stock index read fails: retry alert, Wealth still shows", async () => {
+    it("stock index read fails: retry alert, Wealth still shows, total Not provided", async () => {
       state.wealth = { kind: "ok", body: full() };
       state.indexes = { kind: "error", error: new Error("boom") };
       show();
       expect(await screen.findByText("Couldn't load stock indexes. Try again.")).toBeVisible();
       expect(screen.getByRole("heading", { name: "Funds you hold" })).toBeVisible();
+      expect(
+        within(screen.getByRole("region", { name: "Total value" })).getByText("Not provided"),
+      ).toBeVisible();
     });
 
-    it("missing values show Not available, never 0", async () => {
+    it("missing index values show Not available / Not provided, never 0", async () => {
+      const base = indexes();
       const body = {
-        ...indexes(),
+        ...base,
+        indexes: base.indexes.map((i) => ({
+          ...i,
+          value: null,
+          result: null,
+          cash: null,
+          stocks: i.stocks.map((s) => ({ ...s, price: null, value: null })),
+        })),
         total: { value: null, cost: "250", result: null, feesTotal: "0.12" },
       };
       state.wealth = { kind: "ok", body: full() };
       state.indexes = { kind: "ok", body };
       show();
-      const hero = await screen.findByRole("region", { name: "Stock indexes" });
-      expect(within(hero).getByText("Not available")).toBeVisible();
-      expect(within(hero).queryByText("$0.00")).toBeNull();
+      const hero = await screen.findByRole("region", { name: "Total value" });
+      expect(within(hero).getByText("Not provided")).toBeVisible();
+      const gafa = screen.getByRole("article", { name: "GAFA" });
+      expect(within(gafa).queryByText("$0.00")).toBeNull();
+      expect(within(gafa).queryByText("0.0%")).toBeNull();
+      expect(within(gafa).getAllByText("Not available").length).toBeGreaterThan(4);
     });
 
     it("state labels come from the shared bot states; Sell and stop shows Selling…", async () => {
@@ -712,53 +848,132 @@ describe("Portfolio › My Wealth (#592)", () => {
         const card = await screen.findByRole("article", { name: "AI leaders" });
         expect(within(card).getByText(label)).toBeVisible();
         expect(within(card).queryByText("Draft")).toBeNull();
+        // Edit chỉ ở trạng thái sửa được (không ở trạng thái chuyển tiếp).
+        const editable = st === "running" || st === "paused";
+        expect(within(card).queryByRole("link", { name: "Edit" }) !== null).toBe(editable);
         cleanup();
       }
     });
 
-    it("stopped indexes: own list, no live value, Sold when nothing is held", async () => {
+    it("stopped indexes: own card with stocks at stop and In your Spot now, not in totals", async () => {
       state.wealth = { kind: "ok", body: full() };
       state.indexes = { kind: "ok", body: mixedIndexes() };
       show();
-      const list = await screen.findByRole("region", { name: "Stopped indexes" });
-      const items = within(list).getAllByRole("listitem");
-      expect(items).toHaveLength(2);
-      const [chips, old] = items;
-      if (chips === undefined || old === undefined) throw new Error("rows");
-      expect(within(chips).getByText("Chips")).toBeVisible();
-      expect(within(chips).getByText("NVDA · AMD")).toBeVisible();
+      const chips = await screen.findByRole("article", { name: "Chips" });
+      expect(within(chips).getByText("Stopped Nov 30, 2026")).toBeVisible();
       expect(
-        within(chips).getByText("Stopped Nov 30, 2026 · Holdings at stop: 2 stocks"),
+        within(chips).getByText(
+          "DeskLabs no longer trades these stocks. They stay in your SoDEX Spot account.",
+        ),
       ).toBeVisible();
-      expect(within(chips).getByRole("link", { name: "Open Chips" })).toHaveAttribute(
+      expect(within(chips).getByRole("button", { name: "Start again" })).toBeVisible();
+      expect(within(chips).getByRole("link", { name: "Open bot Chips" })).toHaveAttribute(
         "href",
         "/agent/00000000-0000-4000-8000-000000000003",
       );
-      expect(within(chips).queryByText(/\$/)).toBeNull();
-      expect(within(old).getByText("Stopped Nov 20, 2026 · Sold")).toBeVisible();
-      // Không có thẻ index cho bot đã dừng; hint đếm index đang theo dõi.
-      expect(screen.queryByRole("article", { name: "Chips" })).toBeNull();
+      expect(within(chips).queryByRole("link", { name: "Edit" })).toBeNull();
+      const t = table("Stocks in Chips");
+      expect(within(t).getByRole("columnheader", { name: "In your Spot now" })).toBeVisible();
+      const row = (tk: string) => {
+        const tr = within(t).getAllByText(tk)[0]?.closest("tr") ?? null;
+        if (tr === null) throw new Error(tk);
+        return within(tr);
+      };
+      expect(row("NVDA").getByText("0.40")).toBeVisible();
+      expect(row("NVDA").getByText("0.30")).toBeVisible();
+      // Không đọc được số dư thật → Not available, không phải 0.
+      expect(row("AMD").getAllByText("Not available").length).toBeGreaterThan(0);
       expect(
-        within(screen.getByRole("region", { name: "Stock indexes" })).getByText(
-          "2 indexes · held in your Spot account",
+        within(chips).getByText(
+          "Shares are what the bot held when it stopped. “In your Spot now” is your whole SoDEX Spot balance of that stock, read from SoDEX, not only what this index bought. It can differ if you bought or sold that stock on SoDEX.",
         ),
+      ).toBeVisible();
+      const old = screen.getByRole("article", { name: "Old basket" });
+      expect(within(old).getByText("Stopped Nov 20, 2026 · Sold")).toBeVisible();
+      // Tổng chỉ gồm index đang chạy (DEC-414): 248.31 + 2662.72.
+      expect(
+        within(screen.getByRole("region", { name: "Total value" })).getByText("$2,911.03"),
       ).toBeVisible();
       expect(
         within(screen.getByRole("article", { name: "AI leaders" })).getByText("Selling…"),
       ).toBeVisible();
     });
 
-    it("only stopped indexes: stopped list, no index tiles", async () => {
+    it("only stopped indexes: stopped cards, funds-only totals, no invite card", async () => {
       state.wealth = { kind: "ok", body: full() };
       state.indexes = {
         kind: "ok",
         body: { ...noIndexes(), stopped: mixedIndexes().stopped },
       };
       show();
-      expect(await screen.findByRole("region", { name: "Stopped indexes" })).toBeVisible();
-      expect(screen.queryByRole("region", { name: "Stock indexes" })).toBeNull();
+      expect(await screen.findByRole("article", { name: "Chips" })).toBeVisible();
       expect(screen.queryByRole("heading", { name: "No stock indexes yet" })).toBeNull();
-      expect(screen.getByRole("region", { name: "Total value" })).toBeVisible();
+      expect(
+        within(screen.getByRole("region", { name: "Total value" })).getByText("$2,662.72"),
+      ).toBeVisible();
+      expect(screen.queryByRole("region", { name: "Fees paid" })).toBeNull();
+    });
+
+    it("activity: 6 newest rows across funds and indexes, filters, Show more", async () => {
+      const w = full();
+      const fundItems = Array.from({ length: 5 }, (_, i) => ({
+        fundId: "FUND-A",
+        name: "Sample Vault Fund",
+        kind: "redeem",
+        transactionType: "redeem",
+        status: "completed",
+        at: `2026-11-${String(10 + i)}T03:00:00.000Z`,
+        requestedAt: null,
+        shares: "1",
+        cost: null,
+        proceeds: null,
+      }));
+      state.wealth = { kind: "ok", body: { ...w, activity: { status: "ok", items: fundItems } } };
+      state.indexes = {
+        kind: "ok",
+        body: {
+          ...indexes(),
+          activity: [
+            {
+              botId: "00000000-0000-4000-8000-000000000001",
+              name: "GAFA",
+              at: "2026-12-01T02:00:00.000Z",
+              kind: "buy",
+              amount: "5",
+            },
+            {
+              botId: "00000000-0000-4000-8000-000000000001",
+              name: "GAFA",
+              at: "2026-11-30T11:22:00.000Z",
+              kind: "stopped",
+              amount: null,
+            },
+          ],
+        },
+      };
+      show();
+      await screen.findByRole("heading", { name: "Activity" });
+      const rows = () => within(table("Activity")).getAllByRole("row").slice(1);
+      expect(rows()).toHaveLength(6);
+      // Mới nhất trước: lần mua của index.
+      expect(within(rows()[0] ?? document.body).getByText("Buy (index)")).toBeVisible();
+      expect(within(rows()[0] ?? document.body).getByText("$5.00")).toBeVisible();
+      expect(within(rows()[1] ?? document.body).getByText("Stopped")).toBeVisible();
+      expect(within(rows()[1] ?? document.body).getByText("—")).toBeVisible();
+      expect(screen.getByText("Showing 6 of 7")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+      expect(rows()).toHaveLength(7);
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Indexes" }));
+      expect(screen.getByRole("button", { name: "Indexes" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(rows()).toHaveLength(2);
+      fireEvent.click(screen.getByRole("button", { name: "Funds" }));
+      expect(rows()).toHaveLength(5);
+      expect(within(table("Activity")).queryByText("GAFA")).toBeNull();
     });
 
     it("tiny amounts: no −$0.00, quantities keep up to 6 decimals", async () => {
@@ -783,23 +998,35 @@ describe("Portfolio › My Wealth (#592)", () => {
         },
       };
       const base = indexes();
-      const [nvda, ...rest] = base.stocks;
-      if (nvda === undefined) throw new Error("fixture");
+      const [gafa, ...rest] = base.indexes;
+      if (gafa === undefined) throw new Error("fixture");
       state.wealth = { kind: "ok", body: tiny };
       state.indexes = {
         kind: "ok",
-        body: { ...base, stocks: [{ ...nvda, quantity: "0.004042", result: "-0.0004" }, ...rest] },
+        body: {
+          ...base,
+          indexes: [
+            {
+              ...gafa,
+              stocks: gafa.stocks.map((s) => ({
+                ...s,
+                holding: "0.004042",
+                value: "1.0000",
+                costHeld: "1.0004",
+              })),
+            },
+            ...rest,
+          ],
+        },
       };
       show();
       await screen.findByRole("heading", { name: "Funds you hold" });
       const funds = table("Funds you hold");
       expect(within(funds).getByText("0.004042")).toBeVisible();
       expect(within(funds).queryByText("−$0.00")).toBeNull();
-      expect(within(funds).getAllByText("$0.00").length).toBeGreaterThan(0);
       expect(within(table("Activity")).getByText("0.004042 shares")).toBeVisible();
-      const stocks = table("All stocks you hold through indexes");
-      expect(within(stocks).getByText("0.004042")).toBeVisible();
-      expect(within(stocks).queryByText("−$0.00")).toBeNull();
+      const stocks = table("Stocks in GAFA");
+      expect(within(stocks).getAllByText("0.004042").length).toBe(2);
       expect(document.body.textContent).not.toContain("−$0.00");
     });
 
