@@ -1,100 +1,78 @@
 "use client";
 
-import { dec, type StockIndexPortfolioResponse } from "@drift/shared";
-import { DataTable, Skeleton } from "@drift/ui";
+import { BotState, type StockIndexPortfolioResponse } from "@drift/shared";
+import { DataTable, Skeleton, StatusPill } from "@drift/ui";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 
 import { Card } from "@/components/workspace";
-import { formatMoney } from "@/lib/format";
+import { formatDate, formatMoney, formatQuantity, formatUsd, moneySign } from "@/lib/format";
 
-import { useStockIndexPortfolio } from "../stock-index-portfolio";
+import { WealthTile } from "./wealth-tile";
 
-// Stock Index summary trong Portfolio › My Wealth (#632, DEC-413, bảo vệ bởi STOCK_INDEX_PORTFOLIO_ENABLED).
-// Quy tắc 8: null → "Not available", không bao giờ "0".
+// Stock Index trong Portfolio › My Wealth (#632, DEC-413; bản phác wealth-v2 màn 12, người dùng đã duyệt).
+// Quy tắc 8: null → "Not available", không bao giờ "0". Câu chữ bản phác không có (rỗng, lỗi, danh sách đã dừng) nằm
+// trong `myWealth.stockIndex.*` và có tên trong danh sách `_pendingReview` cấp cao nhất chờ PM duyệt.
+// DEC-414: `indexes` chỉ gồm bot đang được theo dõi; bot đã dừng đi riêng ở `stopped`, không vào tổng / look-through.
 
-/** "$1,234.56" hoặc null → undefined (caller tự xử lý). */
-function usdOrNull(value: string | null | undefined): string | null {
-  if (value == null) return null;
-  const f = formatMoney(dec(value).abs().toString());
-  if (f === null) return null;
-  const neg = dec(value).isNegative() && !dec(value).isZero();
-  return `${neg ? "−" : ""}$${f}`;
-}
+type Data = StockIndexPortfolioResponse;
+type IndexEntry = Data["indexes"][number];
+type StockAggregate = Data["stocks"][number];
+type StoppedIndex = Data["stopped"][number];
 
-function usdSigned(value: string | null | undefined): string | null {
-  if (value == null) return null;
-  const abs = formatMoney(dec(value).abs().toString());
-  if (abs === null) return null;
-  const neg = dec(value).isNegative() && !dec(value).isZero();
-  const pos = dec(value).isPositive() && !dec(value).isZero();
-  return `${neg ? "−" : pos ? "+" : ""}$${abs}`;
-}
+/** "$1,234.56" / "−$1.69"; dấu xét sau khi làm tròn (#634). */
+const usd = formatUsd;
 
 function MissingValue() {
   const t = useTranslations("myWealth.stockIndex");
-  return <span className="text-muted">{t("_pendingReview.notAvailable")}</span>;
+  return <span className="text-muted">{t("notAvailable")}</span>;
 }
 
 function Money({ value, signed = false }: { value: string | null; signed?: boolean }) {
-  const text = signed ? usdSigned(value) : usdOrNull(value);
+  const text = usd(value, signed);
   if (text === null) return <MissingValue />;
   if (!signed) return <>{text}</>;
-  const tone = dec(value ?? "0").isZero()
-    ? "text-ink-2"
-    : dec(value ?? "0").isNegative()
-      ? "text-neg-ink"
-      : "text-pos";
-  return <span className={`font-semibold ${tone}`}>{text}</span>;
+  const sign = moneySign(value ?? "0");
+  const tone = sign === 0 ? "text-ink-2" : sign < 0 ? "text-neg-ink" : "text-pos";
+  return <span className={tone}>{text}</span>;
 }
 
-function StateSip({ state }: { state: string }) {
-  const t = useTranslations("myWealth.stockIndex");
-  const label =
-    state === "running"
-      ? t("_pendingReview.stateRunning")
-      : state === "paused"
-        ? t("_pendingReview.statePaused")
-        : state === "stopped"
-          ? t("_pendingReview.stateStopped")
-          : t("_pendingReview.stateDraft");
-  const tone =
-    state === "running"
-      ? "bg-pos-bg text-pos"
-      : state === "paused"
-        ? "bg-warn-bg text-warn"
-        : "bg-surface-2 text-ink-2";
-  return (
-    <span
-      className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap ${tone}`}
-    >
-      {label}
-    </span>
-  );
+/** "Mon, Dec 7" cho lần mua kế tiếp (cùng múi giờ mặc định với `formatDate`). */
+function buyDay(ms: number): string {
+  return new Intl.DateTimeFormat("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "Asia/Ho_Chi_Minh",
+  }).format(new Date(ms));
 }
 
-type IndexEntry = StockIndexPortfolioResponse["indexes"][number];
-type StockAggregate = StockIndexPortfolioResponse["stocks"][number];
+/** Nhãn trạng thái chung của bot (`states.*`, như Strategy Lab / Trading Agent); "Selling…" khi backend báo `selling`. */
+function StatePill({ idx }: { idx: IndexEntry }) {
+  const t = useTranslations("states");
+  const label = idx.state === BotState.stopping && idx.selling ? t("selling") : t(idx.state);
+  return <StatusPill state={idx.state} label={label} className="shrink-0 whitespace-nowrap" />;
+}
 
-/** Thanh tỉ trọng màu mỗi mã: hue xoay theo index trong danh sách. */
+/** Màu từng mã trong thanh tỉ trọng (xanh, lục, cam, tím… như bản phác; chỉ dùng token). */
 const STOCK_COLORS = [
   "bg-accent",
-  "bg-pos",
-  "bg-warn",
-  "bg-neg",
-  "bg-accent/60",
-  "bg-pos/60",
-  "bg-warn/60",
-  "bg-neg/60",
+  "bg-lvl-uncommon",
+  "bg-warn-bar",
+  "bg-lvl-superrare",
+  "bg-arch-core",
+  "bg-lvl-common",
+  "bg-arch-int",
+  "bg-mh-vol-2",
 ];
 
 function ProportionBar({ stocks }: { stocks: IndexEntry["stocks"] }) {
   return (
-    <div className="flex h-2 w-full overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
+    <div className="flex h-3 w-full overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
       {stocks.map((s, i) => (
         <div
           key={s.ticker}
-          className={`${STOCK_COLORS[i % STOCK_COLORS.length] ?? ""} first:rounded-l-full last:rounded-r-full`}
+          className={STOCK_COLORS[i % STOCK_COLORS.length] ?? ""}
           style={{ width: `${String(s.targetPct)}%` }}
         />
       ))}
@@ -102,104 +80,81 @@ function ProportionBar({ stocks }: { stocks: IndexEntry["stocks"] }) {
   );
 }
 
+/** Dòng phụ dưới tên index: "GOOGL · AMZN · META · AAPL · rebalance at 5 points" / "… · buy 3 of 5". */
+function indexSubtitle(t: ReturnType<typeof useTranslations>, idx: IndexEntry): string {
+  const parts = idx.stocks.map((s) => s.ticker);
+  const a = idx.nextAction;
+  if (a?.type === "rebalance") parts.push(t("rebalanceAt", { pct: a.threshold }));
+  if (a?.type === "buy")
+    parts.push(t("buyOf", { freq: a.frequency, k: a.buyNumber, n: a.buyCount }));
+  return parts.join(" · ");
+}
+
 function IndexCard({ idx }: { idx: IndexEntry }) {
   const t = useTranslations("myWealth.stockIndex");
-  const tickers = idx.stocks.map((s) => s.ticker).join(" · ");
+  const a = idx.nextAction;
+  const next =
+    a === null
+      ? null
+      : a.type === "rebalance"
+        ? t("nextCheck", { pct: a.threshold })
+        : t("nextBuy", { day: buyDay(a.at), amount: formatMoney(a.amount) ?? a.amount });
   return (
     <article
       aria-label={idx.name}
-      className="flex flex-col gap-3 rounded-card border border-border bg-surface p-5"
+      className="flex min-w-0 flex-col gap-2.5 rounded-card border border-border bg-surface p-5"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex flex-col gap-0.5 min-w-0">
-          <strong className="text-[15px] font-extrabold truncate">{idx.name}</strong>
-          <span className="text-xs text-muted">{tickers}</span>
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <h3 className="m-0 truncate text-lg font-extrabold">{idx.name}</h3>
+          <span className="text-xs text-ink-2">{indexSubtitle(t, idx)}</span>
         </div>
-        <StateSip state={idx.state} />
+        <StatePill idx={idx} />
       </div>
       <ProportionBar stocks={idx.stocks} />
-      <div className="grid grid-cols-3 gap-2 text-sm tabular-nums">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-muted uppercase tracking-[0.04em]">Value</span>
-          <strong>
+      <dl className="m-0 flex flex-wrap items-end justify-between gap-3 tabular-nums">
+        <div className="flex flex-col">
+          <dt className="text-xs text-ink-2">{t("value")}</dt>
+          <dd className="m-0 text-xl font-extrabold">
             <Money value={idx.value} />
-          </strong>
+          </dd>
         </div>
-        <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-muted uppercase tracking-[0.04em]">
-            {t("_pendingReview.tilePutIn")}
-          </span>
-          <strong>
+        <div className="flex flex-col">
+          <dt className="text-xs text-ink-2">{t("putIn")}</dt>
+          <dd className="m-0 text-xl font-extrabold">
             <Money value={idx.cost} />
-          </strong>
+          </dd>
         </div>
-        <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-muted uppercase tracking-[0.04em]">
-            {t("_pendingReview.tileResult")}
-          </span>
-          <strong>
+        <div className="flex flex-col text-right">
+          <dt className="text-xs text-ink-2">{t("result")}</dt>
+          <dd className="m-0 text-xl font-extrabold">
             <Money value={idx.result} signed />
-          </strong>
+          </dd>
         </div>
+      </dl>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs text-ink-2">{next}</span>
+        <Link
+          href={`/agent/${idx.botId}`}
+          aria-label={`${t("open")} ${idx.name}`}
+          className="flex min-h-tap items-center rounded-control border border-border-input bg-surface px-4 text-sm font-bold text-ink no-underline"
+        >
+          {t("open")}
+        </Link>
       </div>
-      {idx.nextAction !== null ? (
-        <p className="m-0 text-xs text-ink-2">
-          {idx.nextAction.type === "rebalance"
-            ? t("_pendingReview.nextRebalance", { pct: idx.nextAction.threshold })
-            : t("_pendingReview.nextBuy")}
-        </p>
-      ) : null}
-      <Link
-        href={`/agent/${idx.botId}`}
-        className="self-start flex min-h-tap items-center rounded-control border border-border-input bg-surface px-3 text-sm font-bold text-ink no-underline"
-      >
-        {t("_pendingReview.openBot")}
-      </Link>
     </article>
   );
 }
 
-function IndexGrid({ indexes }: { indexes: IndexEntry[] }) {
+function CreateIndexLink() {
   const t = useTranslations("myWealth.stockIndex");
-  if (indexes.length === 0) {
-    return (
-      <section
-        aria-labelledby="stock-indexes-empty-title"
-        className="flex flex-col items-center gap-2.5 rounded-card border border-border bg-surface px-5 py-9 text-center"
-      >
-        <h2 id="stock-indexes-empty-title" className="m-0 text-[15px] font-extrabold">
-          {t("_pendingReview.noIndexes")}
-        </h2>
-        <p className="m-0 max-w-[460px] text-[13px] text-ink-2">
-          {t("_pendingReview.noIndexesBody")}
-        </p>
-        <Link
-          href="/bots/new/rebalancing"
-          className="flex min-h-tap items-center rounded-control bg-accent-tint px-4 text-sm font-bold text-accent-ink no-underline"
-        >
-          {t("_pendingReview.createIndex")}
-        </Link>
-      </section>
-    );
-  }
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="m-0 text-lg font-extrabold">{t("_pendingReview.sectionTitle")}</h2>
-        <Link
-          href="/bots/new/rebalancing"
-          className="flex min-h-tap items-center rounded-control border border-border-input bg-surface px-3 text-sm font-bold text-ink no-underline"
-        >
-          {t("_pendingReview.createIndex")}
-        </Link>
-      </div>
-      <div className="grid gap-4 md:grid-cols-2">
-        {indexes.map((idx) => (
-          <IndexCard key={idx.botId} idx={idx} />
-        ))}
-      </div>
-      <p className="m-0 text-xs text-muted">{t("_pendingReview.priceNote")}</p>
-    </div>
+    <Link
+      href="/stock-index/new"
+      className="flex min-h-tap items-center rounded-control bg-accent px-4 text-sm font-bold text-surface no-underline"
+    >
+      {t("createIndex")}
+    </Link>
   );
 }
 
@@ -207,221 +162,317 @@ function StocksTable({ stocks }: { stocks: StockAggregate[] }) {
   const t = useTranslations("myWealth.stockIndex");
   const te = useTranslations("common.errors");
   return (
-    <div className="flex flex-col gap-3 rounded-card border border-border bg-surface p-5">
-      <h2 className="m-0 text-lg font-extrabold">{t("_pendingReview.stocksTableTitle")}</h2>
+    <div className="flex min-w-0 flex-col gap-3 rounded-card border border-border bg-surface p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="m-0 text-lg font-extrabold">{t("stocksTitle")}</h2>
+        <span className="text-xs text-ink-2">{t("lookThrough")}</span>
+      </div>
       <DataTable
-        caption={t("_pendingReview.stocksTableTitle")}
-        label={t("_pendingReview.stocksTableTitle")}
+        caption={t("stocksTitle")}
+        label={t("stocksTitle")}
         status={stocks.length === 0 ? "empty" : "ready"}
-        empty={{ title: t("_pendingReview.noIndexes") }}
+        empty={{ title: t("noIndexes") }}
         error={{ title: te("generic") }}
         rows={stocks}
         getRowKey={(s) => s.ticker}
         columns={[
           {
             key: "stock",
-            header: t("_pendingReview.colStock"),
-            cell: (s) => (
-              <div className="flex flex-col">
-                <strong>{s.ticker}</strong>
-                <span className="text-xs text-muted">{s.name}</span>
-              </div>
-            ),
+            header: t("cols.stock"),
+            cell: (s) => <strong title={s.name}>{s.ticker}</strong>,
           },
           {
             key: "in",
-            header: t("_pendingReview.colIn"),
+            header: t("cols.in"),
+            numeric: true,
+            // Ô hẹp, cho xuống dòng như bản phác ("GAFA, AI leaders") để bảng đủ chỗ cho cột Share.
             cell: (s) => (
-              <div className="flex flex-wrap gap-1">
-                {s.inIndexes.map((n) => (
-                  <span
-                    key={n}
-                    className="inline-flex rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold text-ink-2 whitespace-nowrap"
-                  >
-                    {n}
-                  </span>
-                ))}
-              </div>
+              <span className="inline-block max-w-[84px] text-xs whitespace-normal text-ink-2">
+                {s.inIndexes.join(", ")}
+              </span>
             ),
           },
           {
             key: "qty",
-            header: t("_pendingReview.colQty"),
+            header: t("cols.quantity"),
             numeric: true,
-            cell: (s) => <span className="tabular-nums">{s.quantity}</span>,
+            cell: (s) => {
+              const f = formatQuantity(s.quantity);
+              if (f === null) return <MissingValue />;
+              return f.full === null ? <>{f.text}</> : <span title={f.full}>{f.text}</span>;
+            },
           },
           {
             key: "price",
-            header: t("_pendingReview.colPrice"),
+            header: t("cols.price"),
             numeric: true,
             cell: (s) => <Money value={s.price} />,
           },
           {
             key: "value",
-            header: t("_pendingReview.colValue"),
+            header: t("cols.value"),
             numeric: true,
             cell: (s) => <Money value={s.value} />,
           },
           {
             key: "avgCost",
-            header: t("_pendingReview.colAvgCost"),
+            header: t("cols.avgCost"),
             numeric: true,
             cell: (s) => <Money value={s.avgCost} />,
           },
           {
             key: "result",
-            header: t("_pendingReview.colResult"),
+            header: t("cols.result"),
             numeric: true,
             cell: (s) => <Money value={s.result} signed />,
           },
           {
             key: "share",
-            header: t("_pendingReview.colShare"),
+            header: t("cols.share"),
             numeric: true,
             cell: (s) =>
-              s.sharePct === null ? (
-                <MissingValue />
-              ) : (
-                <span className="tabular-nums">{`${String(Math.round(s.sharePct))}%`}</span>
-              ),
+              s.sharePct === null ? <MissingValue /> : <>{`${s.sharePct.toFixed(1)}%`}</>,
           },
         ]}
       />
-      <p className="m-0 text-xs text-muted">{t("_pendingReview.stocksNote")}</p>
+      <p className="m-0 text-xs text-ink-2">{t("stocksNote")}</p>
     </div>
   );
 }
 
-function WhereSidebar() {
+/**
+ * "Where it also shows": chỉ giữ những chỗ đã có thật. Bản phác còn hai dòng Overview và Telegram, nhưng Overview chưa
+ * có dòng Stock Index và Telegram chưa gửi "buy done / order reduced / rebalanced" → không ghi (quy tắc 8).
+ */
+function WhereCard() {
   const t = useTranslations("myWealth.stockIndex");
+  const rows = [
+    { key: "agent", tone: "bg-accent-tint text-accent-ink" },
+    { key: "spot", tone: "bg-surface-2 text-ink-2" },
+  ] as const;
   return (
-    <Card title={t("_pendingReview.whereTitle")}>
-      <ul className="m-0 flex list-none flex-col gap-2 p-0 text-sm">
-        {(
-          [
-            "_pendingReview.whereSpot",
-            "_pendingReview.whereOrders",
-            "_pendingReview.whereBotAgent",
-            "_pendingReview.whereStrategyLab",
-          ] as const
-        ).map((key) => (
-          <li key={key} className="text-ink-2">
-            {t(key)}
+    <Card title={t("where.title")}>
+      <ul className="m-0 flex list-none flex-col p-0">
+        {rows.map((r) => (
+          <li
+            key={r.key}
+            className="flex items-center justify-between gap-3 border-t border-border py-2.5 first:border-t-0"
+          >
+            <div className="flex min-w-0 flex-col">
+              <strong className="text-sm">{t(`where.${r.key}.title`)}</strong>
+              <span className="text-xs text-ink-2">{t(`where.${r.key}.body`)}</span>
+            </div>
+            <span
+              className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap ${r.tone}`}
+            >
+              {t(`where.${r.key}.tag`)}
+            </span>
           </li>
         ))}
       </ul>
-      <div className="flex flex-col gap-1.5">
-        <p className="m-0 text-sm font-extrabold">{t("_pendingReview.shareTitle")}</p>
-        <button
-          type="button"
-          disabled
-          className="flex min-h-tap cursor-not-allowed items-center justify-between rounded-control border border-border-input bg-surface px-4 text-sm font-bold text-ink-2 opacity-60"
-        >
-          <span>{t("_pendingReview.shareCard")}</span>
-          <span className="text-xs font-normal text-muted">
-            {t("_pendingReview.shareComingSoon")}
-          </span>
-        </button>
-      </div>
     </Card>
   );
 }
 
-function SummaryTile({
-  total,
-  count,
-}: {
-  total: StockIndexPortfolioResponse["total"];
-  count: number;
-}) {
+/** "Share your index": chưa có tính năng tạo thẻ chia sẻ → nút khoá kèm "Coming soon" (không giả vờ chạy được). */
+function ShareCard() {
   const t = useTranslations("myWealth.stockIndex");
   return (
     <section
-      aria-label={t("_pendingReview.tileName")}
-      className="flex min-w-0 flex-col gap-1 rounded-tile border border-border bg-surface p-4"
+      aria-labelledby="stock-index-share-title"
+      className="flex flex-col gap-2 rounded-card border border-accent-tint bg-accent-tint p-5"
     >
-      <span className="text-xs font-extrabold tracking-[0.04em] uppercase text-muted">
-        {t("_pendingReview.tileName")}
-      </span>
-      <strong className="text-[26px] leading-tight font-extrabold tabular-nums">
-        <Money value={total.value} />
-      </strong>
-      <span className="text-xs text-ink-2">
-        {t("_pendingReview.tileIndexes", { n: count })} · {t("_pendingReview.tileHint")}
-      </span>
-      <div className="mt-1 flex gap-3 text-sm tabular-nums">
-        <span>
-          <span className="text-xs text-muted">{t("_pendingReview.tilePutIn")} </span>
-          <Money value={total.cost} />
-        </span>
-        <span>
-          <span className="text-xs text-muted">{t("_pendingReview.tileResult")} </span>
-          <Money value={total.result} signed />
-        </span>
+      <h2 id="stock-index-share-title" className="m-0 text-lg font-extrabold">
+        {t("share.title")}
+      </h2>
+      <p className="m-0 text-sm text-ink-2">{t("share.body")}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled
+          className="flex min-h-tap cursor-not-allowed items-center rounded-control border border-border-input bg-surface px-4 text-sm font-bold text-ink-2"
+        >
+          {t("share.button")}
+        </button>
+        <span className="text-xs text-ink-2">{t("shareComingSoon")}</span>
       </div>
     </section>
   );
 }
 
 /**
- * Khối "Stock Indexes" trong tab My Wealth (#632, DEC-413).
- * Bảo vệ bởi STOCK_INDEX_PORTFOLIO_ENABLED (feature flag mặc định false).
+ * Ba ô đầu hàng của My Wealth khi người dùng có index: Stock indexes (ô tối), Put in, Result (sau phí).
+ * Người gọi đặt chúng chung một hàng với ô "On SoDEX Wealth".
  */
-export function StockIndexPortfolioView() {
+export function StockIndexTiles({ data }: { data: Data }) {
   const t = useTranslations("myWealth.stockIndex");
-  const te = useTranslations("common.errors");
-  const q = useStockIndexPortfolio();
-
-  if (q.isPending) {
-    return (
-      <div aria-busy="true" className="flex flex-col gap-3">
-        <Skeleton className="h-[80px]" />
-        <div className="grid gap-4 md:grid-cols-2">
-          {[0, 1].map((i) => (
-            <Skeleton key={i} className="h-[200px]" />
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  if (q.isError) {
-    return (
-      <div
-        role="alert"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-5"
-      >
-        <p className="m-0 text-sm font-semibold">{t("_pendingReview.errorTitle")}</p>
-        <button
-          type="button"
-          onClick={() => {
-            void q.refetch();
-          }}
-          className="flex min-h-tap items-center rounded-control bg-accent-tint px-4 text-sm font-bold text-accent-ink"
-        >
-          {te("retry")}
-        </button>
-      </div>
-    );
-  }
-
-  const data = q.data;
-  if (data.indexes.length === 0) {
-    return <IndexGrid indexes={[]} />;
-  }
-
+  const fees = usd(data.total.feesTotal);
   return (
-    <div className="flex flex-col gap-5">
-      <SummaryTile total={data.total} count={data.indexes.length} />
+    <>
+      <WealthTile
+        hero
+        label={t("tiles.indexes")}
+        value={<Money value={data.total.value} />}
+        hint={t("tiles.indexesHint", { n: data.indexes.length })}
+      />
+      <WealthTile label={t("putIn")} value={<Money value={data.total.cost} />} />
+      <WealthTile
+        label={t("result")}
+        value={<Money value={data.total.result} signed />}
+        hint={fees === null ? undefined : t("tiles.afterFees", { fees })}
+      />
+    </>
+  );
+}
+
+function StoppedRow({ idx }: { idx: StoppedIndex }) {
+  const t = useTranslations("myWealth.stockIndex");
+  const ts = useTranslations("states");
+  const when =
+    idx.stoppedAt === null
+      ? ts("stopped")
+      : t("stoppedOn", { date: formatDate(Date.parse(idx.stoppedAt)) });
+  const held =
+    idx.holdingsAtStop === 0 ? t("sold") : t("holdingsAtStop", { n: idx.holdingsAtStop });
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-3 border-t border-border py-2.5 first:border-t-0">
+      <div className="flex min-w-0 flex-col">
+        <strong className="truncate text-sm">{idx.name}</strong>
+        <span className="text-xs text-ink-2">{idx.tickers.join(" · ")}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-xs text-ink-2">
+          {when} · {held}
+        </span>
+        <Link
+          href={`/agent/${idx.botId}`}
+          aria-label={`${t("open")} ${idx.name}`}
+          className="flex min-h-tap items-center rounded-control border border-border-input bg-surface px-4 text-sm font-bold text-ink no-underline"
+        >
+          {t("open")}
+        </Link>
+      </div>
+    </li>
+  );
+}
+
+/**
+ * Index đã dừng (DEC-414): sau Stop DeskLabs không còn theo dõi số cổ phiếu, nên chỉ hiện tên, mã, ngày dừng và số mã
+ * còn giữ lúc dừng ("Sold" khi Sell and stop đã bán hết). Không có giá trị hay kết quả sống.
+ */
+export function StoppedIndexList({ stopped }: { stopped: readonly StoppedIndex[] }) {
+  const t = useTranslations("myWealth.stockIndex");
+  if (stopped.length === 0) return null;
+  return (
+    <section
+      aria-labelledby="stock-index-stopped-title"
+      className="flex min-w-0 flex-col gap-1 rounded-card border border-border bg-surface px-5 py-4"
+    >
+      <h3 id="stock-index-stopped-title" className="m-0 text-[15px] font-extrabold">
+        {t("stoppedTitle")}
+      </h3>
+      <ul className="m-0 flex list-none flex-col p-0">
+        {stopped.map((idx) => (
+          <StoppedRow key={idx.botId} idx={idx} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function SectionHeader() {
+  const t = useTranslations("myWealth.stockIndex");
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 className="m-0 text-lg font-extrabold">{t("sectionTitle")}</h2>
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-xs text-ink-2">{t("priceNote")}</span>
+        <CreateIndexLink />
+      </div>
+    </div>
+  );
+}
+
+/** Chỉ còn index đã dừng: tiêu đề khối + danh sách đã dừng (không có ô tổng hay look-through). */
+export function StockIndexStoppedOnly({ data }: { data: Data }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <SectionHeader />
+      <StoppedIndexList stopped={data.stopped} />
+    </div>
+  );
+}
+
+/** Khối "Your stock indexes": thẻ từng index, index đã dừng, bảng look-through, cột phải Where / Share. */
+export function StockIndexSection({ data }: { data: Data }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <SectionHeader />
+      <div className="grid gap-4 md:grid-cols-2">
+        {data.indexes.map((idx) => (
+          <IndexCard key={idx.botId} idx={idx} />
+        ))}
+      </div>
+      <StoppedIndexList stopped={data.stopped} />
+      {/* Bảng 8 cột cần ~740px: cột trái rộng ~1,5 phần như bản phác; thiếu chỗ thì cột phải xuống dưới (#634). */}
       <div className="flex flex-wrap items-start gap-5">
-        <div className="flex min-w-0 flex-[1.6_1_480px] flex-col gap-5">
-          <IndexGrid indexes={data.indexes} />
+        <div className="flex min-w-0 flex-[1.5_1_760px] flex-col">
           <StocksTable stocks={data.stocks} />
         </div>
         <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-5">
-          <WhereSidebar />
+          <WhereCard />
+          <ShareCard />
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Chưa có index nào: thẻ nhỏ mời tạo index (đặt dưới phần Wealth). */
+export function StockIndexEmpty() {
+  const t = useTranslations("myWealth.stockIndex");
+  return (
+    <section
+      aria-labelledby="stock-indexes-empty-title"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-5"
+    >
+      <div className="flex min-w-0 flex-col gap-1">
+        <h2 id="stock-indexes-empty-title" className="m-0 text-[15px] font-extrabold">
+          {t("noIndexes")}
+        </h2>
+        <p className="m-0 text-[13px] text-ink-2">{t("noIndexesBody")}</p>
+      </div>
+      <CreateIndexLink />
+    </section>
+  );
+}
+
+export function StockIndexError({ onRetry }: { onRetry: () => void }) {
+  const t = useTranslations("myWealth.stockIndex");
+  const te = useTranslations("common.errors");
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-5"
+    >
+      <p className="m-0 text-sm font-semibold">{t("errorTitle")}</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="flex min-h-tap items-center rounded-control bg-accent-tint px-4 text-sm font-bold text-accent-ink"
+      >
+        {te("retry")}
+      </button>
+    </div>
+  );
+}
+
+export function StockIndexSkeleton() {
+  return (
+    <div aria-busy="true" className="grid gap-4 md:grid-cols-2">
+      {[0, 1].map((i) => (
+        <Skeleton key={i} className="h-[200px]" />
+      ))}
     </div>
   );
 }
