@@ -15,7 +15,13 @@ import {
   type StoppedStock,
 } from "@drift/shared";
 import type { SodexRestClient } from "@drift/sodex";
-import { type RebalancingConfig, rebalancingSchema } from "@drift/strategies";
+import {
+  REBAL_BUY_DONE_RE,
+  REBAL_BUY_SPENT_RE,
+  REBAL_LOG,
+  type RebalancingConfig,
+  rebalancingSchema,
+} from "@drift/strategies";
 import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { getAddress } from "viem";
 import { z } from "zod";
@@ -505,14 +511,13 @@ const STATE_KINDS: Readonly<Record<string, IndexActivity["kind"]>> = {
   Stopped: "stopped",
 };
 const LOG_KINDS: Readonly<Record<string, IndexActivity["kind"]>> = {
-  "Initial allocation": "initial",
-  Rebalanced: "rebalanced",
-  "Buy plan finished": "planFinished",
+  [REBAL_LOG.initial]: "initial",
+  [REBAL_LOG.rebalanced]: "rebalanced",
+  [REBAL_LOG.planFinished]: "planFinished",
 };
-/** Dòng nhật ký S6 "Buy {k} of {n} done" (`packages/strategies/src/rebalancing`). */
-const BUY_DONE = /^Buy [0-9]+ of [0-9]+ done$/;
-/** `why` của dòng đó: "{spent} vUSDC across …", spent làm tròn xuống 2 chữ số (`money`). */
-const BUY_SPENT = /^([0-9]+\.[0-9]{2}) vUSDC across /;
+/** Câu nhật ký S6 lấy từ `@drift/strategies` (rebalancing/log.ts): đổi câu ở đó thì ở đây đổi theo. */
+const BUY_DONE = REBAL_BUY_DONE_RE;
+const BUY_SPENT = REBAL_BUY_SPENT_RE;
 
 /**
  * Activity của các index (DEC-417): dòng nhật ký bot đã ghi (bật / tạm dừng / dừng, phân bổ đầu, rebalance, mua xong, hết

@@ -300,7 +300,7 @@ function Detail({ view }: { view: View }) {
             {...(view.kind === "stopped" ? { spotNow: true } : {})}
           />
           <p className="m-0 text-xs text-ink-2">
-            {view.kind === "stopped" ? ts("table.stoppedNote") : ts("table.note")}
+            {view.kind === "stopped" ? ts("table.stoppedSpotNote") : ts("table.note")}
           </p>
         </Card>
         <div className="grid min-w-0 content-start gap-4 md:grid-cols-2 min-[1600px]:grid-cols-1">

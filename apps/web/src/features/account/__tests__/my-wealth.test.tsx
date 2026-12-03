@@ -882,7 +882,7 @@ describe("Portfolio › My Wealth (#592)", () => {
       expect(row("AMD").getAllByText("Not available").length).toBeGreaterThan(0);
       expect(
         within(chips).getByText(
-          'Shares are what the bot held when it stopped. "In your Spot now" is read from SoDEX; it can be lower if you sold on SoDEX.',
+          "Shares are what the bot held when it stopped. “In your Spot now” is your whole SoDEX Spot balance of that stock, read from SoDEX, not only what this index bought. It can differ if you bought or sold that stock on SoDEX.",
         ),
       ).toBeVisible();
       const old = screen.getByRole("article", { name: "Old basket" });

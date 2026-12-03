@@ -461,7 +461,7 @@ function StoppedCard({ idx }: { idx: StoppedIndex }) {
         cash={idx.cash}
         spotNow
       />
-      <p className="m-0 text-xs text-ink-2">{t("table.stoppedNote")}</p>
+      <p className="m-0 text-xs text-ink-2">{t("table.stoppedSpotNote")}</p>
     </article>
   );
 }
