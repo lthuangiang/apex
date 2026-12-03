@@ -900,14 +900,16 @@ describe("Portfolio › My Wealth (#592)", () => {
     });
 
     it("#647: below-minimum Spot remainder gets a note; Start again explains it continues", async () => {
-      const body = mixedIndexes();
-      const chipsIdx = body.stopped[0];
+      const base = mixedIndexes();
+      const [chipsIdx, ...rest] = base.stopped;
       if (chipsIdx === undefined) throw new Error("fixture");
-      body.stopped[0] = {
-        ...chipsIdx,
-        stocks: chipsIdx.stocks.map((x, i) =>
-          i === 0 ? { ...x, spotNow: "0.001", belowMinOrder: true } : x,
-        ),
+      const [nvda, ...others] = chipsIdx.stocks;
+      const body = {
+        ...base,
+        stopped: [
+          { ...chipsIdx, stocks: [{ ...nvda, spotNow: "0.001", belowMinOrder: true }, ...others] },
+          ...rest,
+        ],
       };
       state.wealth = { kind: "ok", body: full() };
       state.indexes = { kind: "ok", body };
