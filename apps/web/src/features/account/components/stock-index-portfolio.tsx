@@ -300,7 +300,7 @@ export function IndexStocksTable({
   );
 }
 
-function IndexIcon({ name, muted = false }: { name: string; muted?: boolean }) {
+export function IndexIcon({ name, muted = false }: { name: string; muted?: boolean }) {
   return (
     <span
       aria-hidden="true"
@@ -314,7 +314,7 @@ function IndexIcon({ name, muted = false }: { name: string; muted?: boolean }) {
 const linkClass =
   "flex min-h-tap items-center justify-center rounded-control border border-border-input bg-surface px-4 text-sm font-bold text-ink no-underline";
 
-function StripItem({ label, children }: { label: string; children: ReactNode }) {
+export function StripItem({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-w-[140px] flex-1 flex-col gap-0.5 border-border px-4 py-3 [&:not(:first-child)]:border-l">
       <dt className="text-xs font-extrabold tracking-wide text-ink-2 uppercase">{label}</dt>
@@ -361,7 +361,7 @@ function IndexCard({ idx }: { idx: IndexEntry }) {
           <IndexIcon name={idx.name} />
           <div className="flex min-w-0 flex-col gap-0.5">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <IndexName name={idx.name} href={null} />
+              <IndexName name={idx.name} href={`/portfolio/indexes/${idx.botId}`} />
               <StatePill idx={idx} />
             </div>
             {rulesLine === null ? null : <span className="text-xs text-ink-2">{rulesLine}</span>}
@@ -429,7 +429,7 @@ function StoppedCard({ idx }: { idx: StoppedIndex }) {
           <IndexIcon name={idx.name} muted />
           <div className="flex min-w-0 flex-col gap-0.5">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <IndexName name={idx.name} href={null} />
+              <IndexName name={idx.name} href={`/portfolio/indexes/${idx.botId}`} />
               <span className="shrink-0 rounded-full bg-surface-2 px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap text-ink-2">
                 {sold ? `${when} · ${t("sold")}` : when}
               </span>
