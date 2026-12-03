@@ -2154,3 +2154,265 @@ describe("same action twice with two Idempotency-Keys (#318)", () => {
     expect(rows.rowCount).toBe(3);
   });
 });
+
+describe("S6 Start again and narrow edit locks (DEC-415, #635)", () => {
+  const basket = {
+    quoteAsset: "USDC",
+    assets: [
+      { asset: "BTC", market: "vBTC_vUSDC", weightPct: "60" },
+      { asset: "USDC", weightPct: "40" },
+    ],
+    rebalanceWhen: "threshold",
+    thresholdPct: "5",
+    investment: "300",
+    maxTradePct: "25",
+  };
+  /** State cuối của lần chạy trước: 1.8 BTC (60% của 300 ở giá 100) + 120 vUSDC. */
+  const lastRun = (extra: Record<string, unknown> = {}) => ({
+    phase: "running",
+    prices: { vBTC_vUSDC: "100" },
+    holdings: { BTC: "1.8" },
+    cash: "120",
+    fees: "0",
+    pending: {},
+    rebalances: 0,
+    lastRebalanceAt: 1,
+    round: 1,
+    building: null,
+    cost: { BTC: "180" },
+    realized: { BTC: "0" },
+    ...extra,
+  });
+  const realSpot = (btc: string) =>
+    env.sodex.setHistory(ADDRESS, {
+      spotBalances: [
+        { coin: "vUSDC", total: "100000", locked: "0" },
+        { coin: "vBTC", total: btc, locked: "0" },
+      ],
+    });
+
+  async function stoppedIndex(
+    email: string,
+    reasonCode: string | null,
+    state: Record<string, unknown> | null,
+  ) {
+    const { client, secret } = await connectedUser(email);
+    const made = await client.request("POST", "/api/v1/bots", {
+      body: { strategy: "rebalancing", name: "Index", paramSource: "manual", config: basket },
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    const id = made.json<{ id: string }>().id;
+    await env.pool.query("update bots set state = 'stopped', reason_code = $2 where id = $1", [
+      id,
+      reasonCode,
+    ]);
+    if (state !== null)
+      await env.pool.query(
+        "insert into bot_runtime (bot_id, version_id, state, epoch) select id, active_version_id, $2, 1 from bots where id = $1",
+        [id, JSON.stringify(state)],
+      );
+    env.sodex.setBuilder(ADDRESS, Number(TEST_BUILDER_ID), 50);
+    const start = async () => {
+      const code = nextTotp(secret);
+      env.prices.set("vBTC_vUSDC", { price: "100", at: env.clock.now.getTime() });
+      return client.request("POST", `/api/v1/bots/${id}/actions/start`, {
+        body: { acknowledged: true, twoFactorCode: code },
+      });
+    };
+    const versions = async () =>
+      (
+        await env.pool.query<{ id: string; version: number; status: string }>(
+          "select id, version, status from bot_versions where bot_id = $1 order by version",
+          [id],
+        )
+      ).rows;
+    return { client, id, start, versions };
+  }
+
+  it("continues a normally stopped index: writes the seeded state to bot_runtime with the new version", async () => {
+    // Số dư thật thấp hơn state đúng nửa bước khối lượng (0.0001): vẫn coi là đủ (bụi).
+    const { id, start, versions } = await stoppedIndex(
+      `s6-continue-${randomUUID()}@drift.test`,
+      null,
+      lastRun(),
+    );
+    realSpot("1.79995");
+    const res = await start();
+    expect(res.statusCode, res.body).toBe(202);
+    const vs = await versions();
+    expect(vs.map(({ version, status }) => ({ version, status }))).toEqual([
+      { version: 1, status: "superseded" },
+      { version: 2, status: "active" },
+    ]);
+    const { rows } = await env.pool.query<{ version_id: string; state: Record<string, unknown> }>(
+      "select version_id, state from bot_runtime where bot_id = $1",
+      [id],
+    );
+    expect(rows[0]?.version_id).toBe(vs[1]?.id);
+    expect(rows[0]?.state).toMatchObject({
+      phase: "halted",
+      continued: true,
+      holdings: { BTC: "1.8" },
+      cash: "120",
+      pending: {},
+    });
+    const b = await env.pool.query<{ state: string }>("select state from bots where id = $1", [id]);
+    expect(b.rows[0]?.state).toBe("starting");
+  });
+
+  it("STOPPED_BY_USER reason also continues", async () => {
+    const { start } = await stoppedIndex(
+      `s6-user-${randomUUID()}@drift.test`,
+      "STOPPED_BY_USER",
+      lastRun(),
+    );
+    realSpot("1.8");
+    expect((await start()).statusCode).toBe(202);
+  });
+
+  const refused: [string, string | null, Record<string, unknown> | null, string, string][] = [
+    [
+      "sold after Sell and stop",
+      null,
+      lastRun({ sell: { status: "done" } }),
+      "1.8",
+      "rebalancing_sold",
+    ],
+    [
+      "nothing held after buying",
+      null,
+      lastRun({ holdings: { BTC: "0" }, cash: "300" }),
+      "1.8",
+      "rebalancing_sold",
+    ],
+    ["BUDGET_DONE", "BUDGET_DONE", lastRun(), "1.8", "rebalancing_budget_done"],
+    ["STOP_LOSS", "STOP_LOSS", lastRun(), "1.8", "rebalancing_stopped_by_rule"],
+    ["TAKE_PROFIT", "TAKE_PROFIT", lastRun(), "1.8", "rebalancing_stopped_by_rule"],
+    [
+      "pending IOC orders",
+      null,
+      lastRun({ pending: { "rebal:1:BTC": { side: "buy", qty: "1" } } }),
+      "1.8",
+      "rebalancing_unknown",
+    ],
+    ["no saved state", null, null, "1.8", "rebalancing_unknown"],
+    [
+      "real Spot balance below the state (sold on SoDEX)",
+      null,
+      lastRun(),
+      "1.0",
+      "rebalancing_unknown",
+    ],
+  ];
+  for (const [name, reasonCode, state, btc, reason] of refused)
+    it(`refuses Start again: ${name}`, async () => {
+      const { id, start, versions } = await stoppedIndex(
+        `s6-refuse-${randomUUID()}@drift.test`,
+        reasonCode,
+        state,
+      );
+      realSpot(btc);
+      const res = await start();
+      expect(res.statusCode, res.body).toBe(409);
+      expect(errorOf(res.body)).toMatchObject({ code: "FEATURE_NOT_READY", details: { reason } });
+      expect((await versions()).map((v) => v.status)).toEqual(["active"]);
+      const { rows } = await env.pool.query<{ state: string }>(
+        "select state from bots where id = $1",
+        [id],
+      );
+      expect(rows[0]?.state).toBe("stopped");
+    });
+
+  it("locks investment, buy plan and asset removal once the bot has run; drafts stay editable", async () => {
+    const { client } = await connectedUser(`s6-locks-${randomUUID()}@drift.test`);
+    const wide = {
+      ...basket,
+      assets: [
+        { asset: "BTC", market: "vBTC_vUSDC", weightPct: "40" },
+        { asset: "ETH", market: "vETH_vUSDC", weightPct: "20" },
+        { asset: "USDC", weightPct: "40" },
+      ],
+    };
+    const made = await client.request("POST", "/api/v1/bots", {
+      body: { strategy: "rebalancing", name: "Index", paramSource: "manual", config: basket },
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    const id = made.json<{ id: string }>().id;
+    // Rổ ba mã ghi thẳng vào version (bỏ qua kiểm market lúc tạo, không phải phần đang thử).
+    await env.pool.query("update bot_versions set config = $2 where bot_id = $1", [
+      id,
+      JSON.stringify(wide),
+    ]);
+    const edit = (config: unknown) =>
+      client.request("POST", `/api/v1/bots/${id}/versions`, {
+        body: { paramSource: "manual", config },
+      });
+    const buyPlan = {
+      amountPerBuy: "100",
+      frequency: "weekly",
+      time: "09:00",
+      timeZone: "UTC",
+      buyCount: 3,
+    };
+    const removed = { ...wide, assets: basket.assets };
+    // Draft: mọi thay đổi được phép.
+    expect((await edit({ ...wide, investment: "400" })).statusCode).toBe(202);
+    expect((await edit(removed)).statusCode).toBe(202);
+    await env.pool.query("update bot_versions set config = $2 where bot_id = $1", [
+      id,
+      JSON.stringify(wide),
+    ]);
+    for (const state of ["running", "paused", "stopped"]) {
+      await env.pool.query("update bots set state = $2 where id = $1", [id, state]);
+      const cases: [unknown, string][] = [
+        [{ ...wide, investment: "400" }, "rebalancing_investment_locked"],
+        [{ ...wide, buyPlan }, "rebalancing_buy_plan_locked"],
+        [removed, "rebalancing_asset_removed"],
+      ];
+      for (const [config, reason] of cases) {
+        const res = await edit(config);
+        expect(res.statusCode, `${state} ${reason}`).toBe(409);
+        expect(errorOf(res.body)).toMatchObject({ code: "STATE_CONFLICT", details: { reason } });
+      }
+      // Sửa field khác vẫn được.
+      expect((await edit({ ...wide, thresholdPct: "8" })).statusCode, state).toBe(202);
+      await env.pool.query("update bot_versions set config = $2 where bot_id = $1", [
+        id,
+        JSON.stringify(wide),
+      ]);
+    }
+  });
+
+  it("with a buy plan: turning it off is locked, but the investment follows the plan", async () => {
+    const { client } = await connectedUser(`s6-plan-${randomUUID()}@drift.test`);
+    const buyPlan = {
+      amountPerBuy: "100",
+      frequency: "weekly",
+      time: "09:00",
+      timeZone: "UTC",
+      buyCount: 3,
+    };
+    const planned = { ...basket, buyPlan };
+    const made = await client.request("POST", "/api/v1/bots", {
+      body: { strategy: "rebalancing", name: "Index", paramSource: "manual", config: planned },
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    const id = made.json<{ id: string }>().id;
+    await env.pool.query("update bots set state = 'stopped' where id = $1", [id]);
+    const edit = (config: unknown) =>
+      client.request("POST", `/api/v1/bots/${id}/versions`, {
+        body: { paramSource: "manual", config },
+      });
+    const off = await edit(basket);
+    expect(errorOf(off.body)).toMatchObject({
+      code: "STATE_CONFLICT",
+      details: { reason: "rebalancing_buy_plan_locked" },
+    });
+    const more = await edit({
+      ...planned,
+      investment: "400",
+      buyPlan: { ...buyPlan, buyCount: 4 },
+    });
+    expect(more.statusCode, more.body).toBe(202);
+  });
+});

@@ -280,6 +280,16 @@ describe("MCP drafts", () => {
       });
       expect(r.statusCode, state).toBe(200);
     }
+    // DEC-415: khoá hẹp cũng áp cho bản nháp của Claude (cùng `checkVersionConfig`).
+    const locked = await post("/api/v1/mcp/me/drafts/change", u.token, {
+      botId,
+      changes: { investment: "400" },
+    });
+    expect(locked.statusCode).toBe(409);
+    expect(errorOf(locked.json())).toMatchObject({
+      code: "STATE_CONFLICT",
+      details: { reason: "rebalancing_investment_locked" },
+    });
     const { rows: drafts } = await env.pool.query<{ n: number }>(
       "select count(*)::int as n from bot_drafts where bot_id = $1",
       [botId],
