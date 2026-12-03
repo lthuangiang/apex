@@ -68,6 +68,9 @@ const indexes = (): StockIndexPortfolioResponse => ({
       feesTotal: "0.05",
       result: "-0.29",
       nextAction: { type: "rebalance", threshold: 5 },
+      cash: null,
+      rules: null,
+      lastRebalanceAt: null,
     },
     {
       botId: ID(2),
@@ -85,6 +88,9 @@ const indexes = (): StockIndexPortfolioResponse => ({
       feesTotal: "0.07",
       result: "-1.4",
       nextAction: null,
+      cash: null,
+      rules: null,
+      lastRebalanceAt: null,
     },
   ],
   stopped: [
@@ -94,6 +100,10 @@ const indexes = (): StockIndexPortfolioResponse => ({
       tickers: ["NVDA", "AMD", "TSM"],
       stoppedAt: "2026-11-30T05:00:00.000Z",
       holdingsAtStop: 3,
+      stocks: [],
+      cash: null,
+      rules: null,
+      lastRebalanceAt: null,
     },
   ],
   stocks: [
@@ -125,6 +135,7 @@ const indexes = (): StockIndexPortfolioResponse => ({
     result: result as string | null,
     sharePct: sharePct as number,
   })),
+  activity: [],
   total: { value: "248.31", cost: "250", result: "-1.69", feesTotal: "0.12" },
 });
 
