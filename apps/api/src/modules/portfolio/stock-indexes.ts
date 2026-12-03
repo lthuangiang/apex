@@ -1,7 +1,8 @@
-import { botEvents, bots, botRuntime, botVersions, type Db } from "@drift/db";
+import { botEvents, bots, botRuntime, botVersions, sodexAccounts, type Db } from "@drift/db";
 import {
   dec,
   Decimal,
+  type IndexRules,
   isStockIndexConfig,
   STOCK_TOKENS,
   Strategy,
@@ -10,20 +11,27 @@ import {
   type StockHolding,
   type StockIndexPortfolioResponse,
   type StoppedIndex,
+  type StoppedStock,
 } from "@drift/shared";
-import { rebalancingSchema } from "@drift/strategies";
+import type { SodexRestClient } from "@drift/sodex";
+import { type RebalancingConfig, rebalancingSchema } from "@drift/strategies";
 import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { getAddress } from "viem";
 import { z } from "zod";
 
 // GET /api/v1/portfolio/stock-indexes (#632, DEC-413): tổng hợp rổ cổ phiếu bot Rebalancing Stock Index đang giữ.
 // Chỉ đọc; không ghi gì vào DB. Quy tắc 8: trường không tính được → null (không bao giờ 0).
 // DEC-414: chỉ bot `live` (quy tắc 2: bot paper không phải tiền thật). Bot `stopped` không còn được DeskLabs theo dõi
 // (người dùng có thể bán trên SoDEX) → nằm ở danh sách `stopped` riêng, không cộng vào tổng hay look-through.
+// DEC-417: bot `stopped` có bảng từng mã (số lúc dừng theo sổ bot) + `spotNow` đọc số dư Spot thật (chỉ đọc, mỗi account
+// một lần đọc balances + một lần symbols, chỉ khi có bot đã dừng); đọc lỗi → `spotNow` null.
 
 export interface StockIndexPortfolioDeps {
   db: Db;
   /** Giá gần nhất của nhiều market một lần (MGET Redis `md:last:*`). */
   prices: (markets: readonly string[]) => Promise<Record<string, string>>;
+  /** Đọc số dư Spot thật cho index đã dừng (DEC-417), chỉ đọc. */
+  rest: Pick<SodexRestClient, "getSpotBalances" | "getSpotSymbols">;
   log: { warn(obj: Record<string, unknown>, msg: string): void };
 }
 
@@ -33,6 +41,8 @@ const runtimeStateSchema = z.object({
   fees: z.string().default("0"),
   cash: z.string().nullable().optional(),
   lastRebalanceAt: z.number().nullable().optional(),
+  /** Số lần rebalance (không tính lần phân bổ đầu); `lastRebalanceAt` cũng được ghi ở lần phân bổ đầu. */
+  rebalances: z.number().optional(),
   /** Sổ giá vốn từng mã (#615, DEC-410): tổng giá vốn (gồm phí mua) của số đang giữ. Thiếu ở bot cũ → "Not available". */
   cost: z.record(z.string(), z.string()).optional(),
   /** Ngân sách của kế hoạch mua chưa tới kỳ (#615): chưa "put in". */
@@ -72,23 +82,12 @@ export async function stockIndexPortfolio(
 
   // 2. Lọc chỉ Stock Index config (toàn cổ phiếu); tách bot đã dừng ra danh sách riêng (DEC-414).
   const allStockBots = rows.filter((r) => isStockIndexConfig(r.bot.strategy, r.config));
-  const stopped = await stoppedIndexes(
-    deps.db,
-    allStockBots.filter((r) => r.bot.state === "stopped"),
-  );
+  const stoppedBots = allStockBots.filter((r) => r.bot.state === "stopped");
   const stockBots = allStockBots.filter((r) => r.bot.state !== "stopped");
-  if (stockBots.length === 0) {
-    return {
-      indexes: [],
-      stopped,
-      stocks: [],
-      total: { value: null, cost: "0", result: null, feesTotal: "0" },
-    };
-  }
 
-  // 3. Thu thập tất cả market cần giá.
+  // 3. Thu thập tất cả market cần giá (cả bot đã dừng: bảng từng mã dùng giá spot mới nhất, DEC-417).
   const allMarkets = new Set<string>();
-  for (const r of stockBots) {
+  for (const r of allStockBots) {
     const parsed = rebalancingSchema.safeParse(r.config);
     if (!parsed.success) continue;
     for (const a of parsed.data.assets) {
@@ -98,18 +97,29 @@ export async function stockIndexPortfolio(
 
   // 4. Lấy giá spot.
   // Đọc giá lỗi: ghi log (không nuốt lỗi, quy định code 5) và để mọi giá null → "Not available".
-  const priceMap = await deps
-    .prices([...allMarkets])
-    .catch((error: unknown): Record<string, string> => {
-      deps.log.warn(
-        {
-          markets: allMarkets.size,
-          err: error instanceof Error ? error.message : "unknown",
-        },
-        "stock indexes: price read failed",
-      );
-      return {};
-    });
+  const priceMap =
+    allMarkets.size === 0
+      ? {}
+      : await deps.prices([...allMarkets]).catch((error: unknown): Record<string, string> => {
+          deps.log.warn(
+            {
+              markets: allMarkets.size,
+              err: error instanceof Error ? error.message : "unknown",
+            },
+            "stock indexes: price read failed",
+          );
+          return {};
+        });
+
+  const stopped = await stoppedIndexes(deps, stoppedBots, priceMap);
+  if (stockBots.length === 0) {
+    return {
+      indexes: [],
+      stopped,
+      stocks: [],
+      total: { value: null, cost: "0", result: null, feesTotal: "0" },
+    };
+  }
 
   // 5. Xây IndexEntry cho từng bot.
   const indexes: IndexEntry[] = [];
@@ -119,46 +129,21 @@ export async function stockIndexPortfolio(
     const cfg = parsed.data;
 
     // State runtime (holdings, fees, cash). Parse bằng zod (C2: dữ liệu ngoài đi qua zod).
-    const runtimeState: ParsedRuntimeState | null = runtimeStateSchema
-      .nullable()
-      .catch(null)
-      .parse(r.state);
-    const holdings = runtimeState?.holdings ?? {};
+    const runtimeState = parseState(r.state);
     const fees = runtimeState?.fees ?? "0";
     const investment = cfg.investment;
     // "Put in" = phần tiền đã đưa vào rổ: investment trừ ngân sách kế hoạch mua chưa tới kỳ (#615). Bot không có kế hoạch
     // mua thì reserve thiếu → bằng investment.
     const reserve = runtimeState?.reserve ?? "0";
     const putIn = Decimal.max(0, dec(investment).sub(dec(reserve))).toString();
-    const costBook = runtimeState?.cost;
 
     // Xây StockHolding cho từng tài sản (trừ quoteAsset).
-    const stockHoldings: StockHolding[] = [];
-    let valueSum: Decimal | null = new Decimal(0);
-
-    for (const a of cfg.assets) {
-      if (a.asset === cfg.quoteAsset || a.market === undefined) continue;
-      const qty = holdings[a.asset] ?? "0";
-      const price = priceMap[a.market] ?? null;
-      const value = price !== null ? dec(qty).mul(dec(price)).toString() : null;
-      if (value !== null && valueSum !== null) {
-        valueSum = valueSum.add(dec(value));
-      } else {
-        valueSum = null;
-      }
-      // avgCost = giá vốn đang giữ / số lượng (sổ giá vốn #615); bot cũ không có sổ hoặc không giữ gì → null.
-      const assetCost = costBook?.[a.asset];
-      const costHeld = assetCost !== undefined && dec(qty).gt(0) ? assetCost : null;
-      stockHoldings.push({
-        ticker: a.asset,
-        holding: qty,
-        targetPct: Number(a.weightPct),
-        avgCost: costHeld === null ? null : dec(costHeld).div(dec(qty)).toString(),
-        costHeld,
-        price,
-        value,
-      });
-    }
+    const { stocks: stockHoldings, valueSum: stocksValue } = holdingsOf(
+      cfg,
+      runtimeState,
+      priceMap,
+    );
+    let valueSum: Decimal | null = stocksValue;
 
     // Cộng thêm cash vào valueSum (tiền chưa đầu tư nằm trong cash).
     const cashVal = runtimeState?.cash ?? null;
@@ -201,6 +186,9 @@ export async function stockIndexPortfolio(
       feesTotal: fees,
       result,
       nextAction,
+      cash: cashVal,
+      rules: rulesOf(cfg, runtimeState),
+      lastRebalanceAt: lastRebalanceOf(runtimeState),
     });
   }
 
@@ -316,43 +304,189 @@ interface StockBotRow {
   config: unknown;
 }
 
-/** Bot đã dừng: tên, mã trong rổ, lúc dừng (sự kiện "Stopped" gần nhất) và số mã còn giữ lúc dừng. */
-async function stoppedIndexes(db: Db, list: readonly StockBotRow[]): Promise<StoppedIndex[]> {
-  if (list.length === 0) return [];
-  const events = await db
-    .selectDistinctOn([botEvents.botId], {
-      botId: botEvents.botId,
-      occurredAt: botEvents.occurredAt,
+const parseState = (raw: unknown): ParsedRuntimeState | null =>
+  runtimeStateSchema.nullable().catch(null).parse(raw);
+
+/** Bảng từng mã (trừ quote asset) theo sổ của bot + tổng giá trị cổ phiếu (null khi thiếu giá bất kỳ mã nào). */
+function holdingsOf(
+  cfg: RebalancingConfig,
+  state: ParsedRuntimeState | null,
+  priceMap: Record<string, string>,
+): { stocks: StockHolding[]; valueSum: Decimal | null } {
+  const holdings = state?.holdings ?? {};
+  const costBook = state?.cost;
+  const stocks: StockHolding[] = [];
+  let valueSum: Decimal | null = new Decimal(0);
+  for (const a of cfg.assets) {
+    if (a.asset === cfg.quoteAsset || a.market === undefined) continue;
+    const qty = holdings[a.asset] ?? "0";
+    const price = priceMap[a.market] ?? null;
+    const value = price !== null ? dec(qty).mul(dec(price)).toString() : null;
+    valueSum = value !== null && valueSum !== null ? valueSum.add(dec(value)) : null;
+    // avgCost = giá vốn đang giữ / số lượng (sổ giá vốn #615); bot cũ không có sổ hoặc không giữ gì → null.
+    const assetCost = costBook?.[a.asset];
+    const costHeld = assetCost !== undefined && dec(qty).gt(0) ? assetCost : null;
+    stocks.push({
+      ticker: a.asset,
+      holding: qty,
+      targetPct: Number(a.weightPct),
+      avgCost: costHeld === null ? null : dec(costHeld).div(dec(qty)).toString(),
+      costHeld,
+      price,
+      value,
+    });
+  }
+  return { stocks, valueSum };
+}
+
+/** Quy tắc của index (DEC-417): chép từ config + tiến độ kế hoạch mua trong state; thiếu → null. */
+function rulesOf(cfg: RebalancingConfig, state: ParsedRuntimeState | null): IndexRules {
+  const plan = cfg.buyPlan;
+  return {
+    rebalanceWhen: cfg.rebalanceWhen,
+    thresholdPct:
+      cfg.rebalanceWhen === "threshold" && cfg.thresholdPct !== undefined
+        ? Number(cfg.thresholdPct)
+        : null,
+    schedule: cfg.rebalanceWhen === "schedule" ? (cfg.schedule ?? null) : null,
+    buyPlan:
+      plan === undefined
+        ? null
+        : {
+            amount: plan.amountPerBuy,
+            frequency: plan.frequency,
+            dayOfWeek: plan.dayOfWeek ?? null,
+            dayOfMonth: plan.dayOfMonth ?? null,
+            time: plan.time,
+            timeZone: plan.timeZone,
+            buyCount: plan.buyCount,
+            buysDone: state?.buysDone ?? null,
+          },
+    reserve: plan === undefined ? null : (state?.reserve ?? null),
+  };
+}
+
+/**
+ * Lần rebalance gần nhất: state ghi `lastRebalanceAt` cả ở lần phân bổ đầu, nên chỉ trả khi đã có ít nhất một lần rebalance
+ * (`rebalances > 0`); không thì null.
+ */
+function lastRebalanceOf(state: ParsedRuntimeState | null): string | null {
+  const at = state?.lastRebalanceAt ?? null;
+  if (at === null || (state?.rebalances ?? 0) <= 0) return null;
+  return new Date(at).toISOString();
+}
+
+interface RealSpot {
+  /** Số dư Spot thật theo coin (`total`). */
+  balances: Map<string, string>;
+  /** market → baseCoin. */
+  baseCoin: Map<string, string>;
+}
+
+/**
+ * Số dư Spot thật cho mọi account có bot đã dừng (DEC-417): mỗi account một lần `getSpotBalances`, chung một lần
+ * `getSpotSymbols`. Đọc lỗi → account đó không có trong kết quả (UI "Not available"), có ghi log.
+ */
+async function realSpotByAccount(
+  deps: StockIndexPortfolioDeps,
+  accountIds: readonly string[],
+): Promise<Map<string, RealSpot>> {
+  const out = new Map<string, RealSpot>();
+  if (accountIds.length === 0) return out;
+  const accounts = await deps.db
+    .select({
+      id: sodexAccounts.id,
+      address: sodexAccounts.address,
+      sodexAccountId: sodexAccounts.sodexAccountId,
     })
-    .from(botEvents)
-    .where(
-      and(
-        inArray(
-          botEvents.botId,
-          list.map((r) => r.bot.id),
+    .from(sodexAccounts)
+    .where(inArray(sodexAccounts.id, [...accountIds]));
+  if (accounts.length === 0) return out;
+  const warn = (err: unknown, msg: string) => {
+    deps.log.warn({ err: err instanceof Error ? err.message : "unknown" }, msg);
+  };
+  let baseCoin: Map<string, string>;
+  try {
+    const symbols = await deps.rest.getSpotSymbols();
+    baseCoin = new Map(symbols.map((x) => [x.name, x.baseCoin] as const));
+  } catch (err) {
+    warn(err, "stock indexes: spot symbols read failed");
+    return out;
+  }
+  await Promise.all(
+    accounts.map(async (a) => {
+      try {
+        const balances = await deps.rest.getSpotBalances(getAddress(a.address), a.sodexAccountId);
+        out.set(a.id, {
+          balances: new Map(balances.map((b) => [b.coin, b.total] as const)),
+          baseCoin,
+        });
+      } catch (err) {
+        warn(err, "stock indexes: spot balances read failed");
+      }
+    }),
+  );
+  return out;
+}
+
+/**
+ * Bot đã dừng: tên, mã trong rổ, lúc dừng (sự kiện "Stopped" gần nhất), số mã còn giữ lúc dừng, bảng từng mã theo sổ bot
+ * + `spotNow` thật (DEC-417), tiền mặt, quy tắc.
+ */
+async function stoppedIndexes(
+  deps: StockIndexPortfolioDeps,
+  list: readonly StockBotRow[],
+  priceMap: Record<string, string>,
+): Promise<StoppedIndex[]> {
+  if (list.length === 0) return [];
+  const [events, real] = await Promise.all([
+    deps.db
+      .selectDistinctOn([botEvents.botId], {
+        botId: botEvents.botId,
+        occurredAt: botEvents.occurredAt,
+      })
+      .from(botEvents)
+      .where(
+        and(
+          inArray(
+            botEvents.botId,
+            list.map((r) => r.bot.id),
+          ),
+          eq(botEvents.type, "state"),
+          eq(botEvents.decision, "Stopped"),
         ),
-        eq(botEvents.type, "state"),
-        eq(botEvents.decision, "Stopped"),
-      ),
-    )
-    .orderBy(botEvents.botId, desc(botEvents.occurredAt));
+      )
+      .orderBy(botEvents.botId, desc(botEvents.occurredAt)),
+    realSpotByAccount(deps, [...new Set(list.map((r) => r.bot.sodexAccountId))]),
+  ]);
   const stoppedAt = new Map(events.map((e) => [e.botId, e.occurredAt] as const));
   const out: StoppedIndex[] = [];
   for (const r of list) {
     const parsed = rebalancingSchema.safeParse(r.config);
     if (!parsed.success) continue;
     const cfg = parsed.data;
-    const holdings = runtimeStateSchema.nullable().catch(null).parse(r.state)?.holdings ?? {};
-    const tickers = cfg.assets
-      .filter((a) => a.asset !== cfg.quoteAsset && a.market !== undefined)
-      .map((a) => a.asset);
+    const state = parseState(r.state);
+    const { stocks: held } = holdingsOf(cfg, state, priceMap);
+    const spot = real.get(r.bot.sodexAccountId);
+    const stocks: StoppedStock[] = held.map((h) => {
+      const market = cfg.assets.find((a) => a.asset === h.ticker)?.market;
+      const coin = market === undefined ? undefined : spot?.baseCoin.get(market);
+      // Đã đọc được số dư mà account không có dòng coin này = số dư thật là 0 (không phải đoán).
+      const spotNow =
+        spot === undefined || coin === undefined ? null : (spot.balances.get(coin) ?? "0");
+      return { ...h, spotNow };
+    });
     const at = stoppedAt.get(r.bot.id);
     out.push({
       botId: r.bot.id,
       name: r.bot.name,
-      tickers,
+      tickers: held.map((h) => h.ticker),
       stoppedAt: at === undefined ? null : at.toISOString(),
-      holdingsAtStop: tickers.filter((tk) => dec(holdings[tk] ?? "0").gt(0)).length,
+      holdingsAtStop: held.filter((h) => dec(h.holding).gt(0)).length,
+      stocks,
+      cash: state?.cash ?? null,
+      rules: rulesOf(cfg, state),
+      lastRebalanceAt: lastRebalanceOf(state),
     });
   }
   return out;

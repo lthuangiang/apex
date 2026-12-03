@@ -54,7 +54,7 @@ export function registerAccountRoutes(app: FastifyInstance, deps: AccountDeps): 
   // Stock Index portfolio summary (#632, DEC-413).
   app.get("/api/v1/portfolio/stock-indexes", async (request) =>
     stockIndexPortfolio(
-      { db: deps.db, prices: deps.prices, log: request.log },
+      { db: deps.db, prices: deps.prices, rest: deps.rest, log: request.log },
       requireAuth(request).userId,
     ),
   );

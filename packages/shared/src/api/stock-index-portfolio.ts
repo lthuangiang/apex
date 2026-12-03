@@ -42,6 +42,39 @@ export const indexNextActionSchema = z.discriminatedUnion("type", [
 ]);
 export type IndexNextAction = z.infer<typeof indexNextActionSchema>;
 
+/**
+ * Quy tắc của index (DEC-417), chép từ config S6 đang dùng + tiến độ trong state. Field không có trong config / state → null
+ * (quy tắc 8), không bao giờ đoán.
+ */
+export const indexRulesSchema = z.object({
+  /** `threshold` / `schedule` / `new_money` / `never` (config `rebalanceWhen`). */
+  rebalanceWhen: z.enum(["threshold", "schedule", "new_money", "never"]),
+  /** Ngưỡng lệch (%) khi `threshold`; null ở chế độ khác. */
+  thresholdPct: z.number().nullable(),
+  /** Chu kỳ lịch khi `schedule`; null khi config dùng `scheduleHours` cũ hoặc chế độ khác. */
+  schedule: z.enum(["daily", "weekly", "monthly"]).nullable(),
+  /** Kế hoạch mua theo lịch (#615); null khi bot mua một lần lúc start. */
+  buyPlan: z
+    .object({
+      amount: decimalStringSchema,
+      frequency: z.enum(["daily", "weekly", "monthly"]),
+      /** 0 = Chủ nhật … 6 = Thứ bảy (weekly); null = mặc định của lịch (thứ Hai). */
+      dayOfWeek: z.number().int().nullable(),
+      /** 1–28 (monthly); null = mặc định (ngày 1). */
+      dayOfMonth: z.number().int().nullable(),
+      /** `HH:mm` theo `timeZone`. */
+      time: z.string(),
+      timeZone: z.string(),
+      buyCount: z.number().int(),
+      /** Số lần mua đã tới kỳ (state `buysDone`); null khi state chưa có. */
+      buysDone: z.number().int().nullable(),
+    })
+    .nullable(),
+  /** Ngân sách kế hoạch mua chưa tới kỳ (state `reserve`); null khi bot không có kế hoạch mua hoặc state chưa có. */
+  reserve: decimalStringSchema.nullable(),
+});
+export type IndexRules = z.infer<typeof indexRulesSchema>;
+
 export const indexEntrySchema = z.object({
   botId: z.uuid(),
   name: z.string(),
@@ -59,12 +92,27 @@ export const indexEntrySchema = z.object({
   result: decimalStringSchema.nullable(),
   /** Hành động kế tiếp của bot; null nếu không xác định. */
   nextAction: indexNextActionSchema.nullable(),
+  /** Tiền mặt trong bot (state `cash`); null khi state chưa có (DEC-417). */
+  cash: decimalStringSchema.nullable().default(null),
+  /** Quy tắc của index (DEC-417); null ở client cũ / config không đọc được. */
+  rules: indexRulesSchema.nullable().default(null),
+  /** Lần rebalance gần nhất (không tính lần phân bổ đầu); null khi chưa có (DEC-417). */
+  lastRebalanceAt: isoDateTimeSchema.nullable().default(null),
 });
 export type IndexEntry = z.infer<typeof indexEntrySchema>;
 
 /**
- * Bot Stock Index đã dừng (DEC-414): sau Stop DeskLabs không còn theo dõi số cổ phiếu (người dùng có thể bán trên SoDEX),
- * nên không có giá trị / kết quả sống và không cộng vào tổng hay look-through.
+ * Một mã của index đã dừng (DEC-417): số giữ lúc dừng theo sổ bot (`holding`, giá / giá trị theo giá spot mới nhất) và
+ * `spotNow` = số dư Spot thật đọc từ SoDEX (chỉ đọc); đọc lỗi hoặc không biết coin của market → null ("Not available").
+ */
+export const stoppedStockSchema = stockHoldingSchema.extend({
+  spotNow: decimalStringSchema.nullable(),
+});
+export type StoppedStock = z.infer<typeof stoppedStockSchema>;
+
+/**
+ * Bot Stock Index đã dừng (DEC-414, sửa bởi DEC-417): sau Stop DeskLabs không còn giao dịch các mã này (người dùng có thể
+ * bán trên SoDEX), nên không cộng vào tổng hay look-through. Từ DEC-417 có bảng từng mã + số dư Spot thật.
  */
 export const stoppedIndexSchema = z.object({
   botId: z.uuid(),
@@ -75,6 +123,12 @@ export const stoppedIndexSchema = z.object({
   stoppedAt: isoDateTimeSchema.nullable(),
   /** Số mã còn giữ (> 0) lúc dừng, theo sổ của bot. 0 = đã bán hết ("Sold"). */
   holdingsAtStop: z.number().int().nonnegative(),
+  /** Bảng từng mã lúc dừng + `spotNow` (DEC-417). */
+  stocks: z.array(stoppedStockSchema).default([]),
+  /** Tiền mặt trong bot lúc dừng (state `cash`); null khi state chưa có. */
+  cash: decimalStringSchema.nullable().default(null),
+  rules: indexRulesSchema.nullable().default(null),
+  lastRebalanceAt: isoDateTimeSchema.nullable().default(null),
 });
 export type StoppedIndex = z.infer<typeof stoppedIndexSchema>;
 

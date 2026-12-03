@@ -84,6 +84,8 @@ export interface SodexMock {
       }[];
     },
   ): void;
+  /** Thêm một market spot (test Stock Index, DEC-417): `baseCoin` như `vNVDA`. vBTC_vUSDC luôn có sẵn. */
+  addSpotSymbol(name: string, baseCoin: string): void;
   /** Đặt approval builder trực tiếp (test). */
   setBuilder(address: string, builderID: number, rate: number): void;
   /** Lệnh đã nhận (P7): để test xem / cho khớp. */
@@ -356,6 +358,7 @@ export function buildSodexMock(
   });
 
   // ---------- Market info + lệnh (P7) ----------
+  const extraSpot: { name: string; baseCoin: string }[] = [];
   const extraPerps: ({ name: string } & Parameters<SodexMock["addPerpSymbol"]>[1])[] = [];
   const symbol = (id: number, name: string) => ({
     id,
@@ -387,7 +390,14 @@ export function buildSodexMock(
     ]),
   );
   app.get("/api/v1/spot/markets/symbols", (_request, reply) =>
-    ok(reply, [{ ...symbol(1, "vBTC_vUSDC"), baseCoin: "vBTC", quoteCoin: "vUSDC" }]),
+    ok(reply, [
+      { ...symbol(1, "vBTC_vUSDC"), baseCoin: "vBTC", quoteCoin: "vUSDC" },
+      ...extraSpot.map((x, i) => ({
+        ...symbol(200 + i, x.name),
+        baseCoin: x.baseCoin,
+        quoteCoin: "vUSDC",
+      })),
+    ]),
   );
   app.get("/api/v1/perps/markets/symbols", (_request, reply) =>
     ok(reply, [
@@ -604,6 +614,11 @@ export function buildSodexMock(
 
   return {
     app,
+    addSpotSymbol(name, baseCoin) {
+      const i = extraSpot.findIndex((x) => x.name === name);
+      if (i >= 0) extraSpot.splice(i, 1);
+      extraSpot.push({ name, baseCoin });
+    },
     addPerpSymbol(name, opts) {
       const i = extraPerps.findIndex((p) => p.name === name);
       if (i >= 0) extraPerps.splice(i, 1);
