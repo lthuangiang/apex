@@ -10,7 +10,7 @@ import { useQuoteColumns } from "@/features/us-market/components/quote-columns";
 // Cùng URL "Open SoDEX Wealth ↗" và cùng query key với dải "Your SoDEX Wealth" của `/markets/us` (#591): một lần đọc.
 import { SODEX_WEALTH_URL } from "@/features/us-market/links";
 import { isWealthBusy, useWealthMe } from "@/features/us-market/queries";
-import { formatAmount, formatDateTime, formatMoney } from "@/lib/format";
+import { formatDateTime, formatQuantity, formatUsd, moneySign } from "@/lib/format";
 
 import { useStockIndexPortfolio } from "../stock-index-portfolio";
 
@@ -19,6 +19,7 @@ import {
   StockIndexError,
   StockIndexSection,
   StockIndexSkeleton,
+  StockIndexStoppedOnly,
   StockIndexTiles,
 } from "./stock-index-portfolio";
 import { WealthAlertsCard } from "./wealth-alerts";
@@ -38,15 +39,8 @@ export const useMyWealth = (enabled: boolean) => useWealthMe(enabled);
 
 export const isBusy = isWealthBusy;
 
-/** "$1,234.56"; `signed` thêm + / −. null → null (người gọi hiện "Not provided"). */
-export function usd(value: string | null, signed = false): string | null {
-  if (value === null) return null;
-  const negative = dec(value).isNegative() && !dec(value).isZero();
-  const abs = formatMoney(dec(value).abs().toString());
-  if (abs === null) return null;
-  const sign = negative ? "−" : signed && abs !== "0.00" ? "+" : "";
-  return `${sign}$${abs}`;
-}
+/** "$1,234.56"; `signed` thêm + / −. Dấu xét sau khi làm tròn (#634). null → null (người gọi hiện "Not provided"). */
+const usd = formatUsd;
 
 function Missing() {
   const tm = useTranslations("common.missing");
@@ -57,22 +51,21 @@ function Money({ value, signed = false }: { value: string | null; signed?: boole
   const text = usd(value, signed);
   if (text === null) return <Missing />;
   if (!signed) return <>{text}</>;
-  const tone = dec(value ?? "0").isZero()
-    ? "text-ink-2"
-    : dec(value ?? "0").isNegative()
-      ? "text-neg-ink"
-      : "text-pos";
+  // Màu theo dấu SAU khi làm tròn, khớp với chữ (−0.0004 → "$0.00" màu trung tính).
+  const sign = moneySign(value ?? "0");
+  const tone = sign === 0 ? "text-ink-2" : sign < 0 ? "text-neg-ink" : "text-pos";
   return <span className={`font-semibold ${tone}`}>{text}</span>;
 }
 
+/** Số cổ phần: tối đa 6 chữ số thập phân (0.004042 không thành "0.00", #634). */
 function Shares({ value }: { value: string | null }) {
-  const f = formatAmount(value, 2);
+  const f = formatQuantity(value);
   if (f === null) return <Missing />;
   return f.full === null ? <>{f.text}</> : <span title={f.full}>{f.text}</span>;
 }
 
 function sharesText(value: string): string {
-  return formatAmount(value, 2)?.text ?? value;
+  return formatQuantity(value)?.text ?? value;
 }
 
 /** Tổng `count` của các ô in-flight; null khi không đọc được hoặc có ô thiếu `count` (không đoán). */
@@ -422,6 +415,7 @@ export function MyWealthView({ query }: { query: ReturnType<typeof useMyWealth> 
 
   // Sau hai nhánh trên: hoặc lỗi, hoặc dữ liệu "ok".
   const wealthOk = query.isError ? null : query.data;
+  // Ô tổng và look-through chỉ khi có index đang được theo dõi; chỉ còn index đã dừng thì hiện danh sách đã dừng (DEC-414).
   const indexData = si.isSuccess && si.data.indexes.length > 0 ? si.data : null;
   const emptyWealth = wealthOk !== null && isEmptyWealth(wealthOk);
 
@@ -486,7 +480,14 @@ export function MyWealthView({ query }: { query: ReturnType<typeof useMyWealth> 
       {wealthOk !== null && !emptyWealth ? <Summary w={wealthOk} /> : null}
       {wealthError}
       {wealthBody}
-      {indexState ?? (si.isSuccess ? <StockIndexEmpty /> : null)}
+      {indexState ??
+        (si.isSuccess ? (
+          si.data.stopped.length > 0 ? (
+            <StockIndexStoppedOnly data={si.data} />
+          ) : (
+            <StockIndexEmpty />
+          )
+        ) : null)}
     </div>
   );
 }

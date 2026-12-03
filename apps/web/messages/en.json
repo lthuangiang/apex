@@ -2938,7 +2938,16 @@
     "usMarket.newListings.investOn",
     "usMarket.newListings.startBotOn",
     "usMarket.newListings.empty",
-    "usMarket.newListings.loadError"
+    "usMarket.newListings.loadError",
+    "myWealth.stockIndex.noIndexes",
+    "myWealth.stockIndex.noIndexesBody",
+    "myWealth.stockIndex.shareComingSoon",
+    "myWealth.stockIndex.notAvailable",
+    "myWealth.stockIndex.errorTitle",
+    "myWealth.stockIndex.stoppedTitle",
+    "myWealth.stockIndex.stoppedOn",
+    "myWealth.stockIndex.holdingsAtStop",
+    "myWealth.stockIndex.sold"
   ],
   "beta": {
     "label": "Beta",
@@ -4301,7 +4310,6 @@
       "sectionTitle": "Your stock indexes",
       "priceNote": "Values use the latest SoDEX spot price of each stock",
       "createIndex": "Create an index",
-      "stateRunning": "Running",
       "rebalanceAt": "rebalance at {pct} points",
       "buyOf": "{freq, select, daily {daily} weekly {weekly} monthly {monthly} other {}} buy {k} of {n}",
       "nextCheck": "Next check at {pct} points drift",
@@ -4338,16 +4346,15 @@
         "body": "A card with the index name and weights for X. It shows no amounts and no results unless you turn them on.",
         "button": "Make a share card"
       },
-      "_pendingReview": {
-        "noIndexes": "No stock indexes yet",
-        "noIndexesBody": "Create a Stock Index bot in Strategy Lab to track and rebalance a custom basket of stocks.",
-        "statePaused": "Paused",
-        "stateStopped": "Stopped",
-        "stateDraft": "Draft",
-        "shareComingSoon": "Coming soon",
-        "notAvailable": "Not available",
-        "errorTitle": "Couldn't load stock indexes. Try again."
-      }
+      "noIndexes": "No stock indexes yet",
+      "noIndexesBody": "Create a Stock Index bot in Strategy Lab to track and rebalance a custom basket of stocks.",
+      "shareComingSoon": "Coming soon",
+      "notAvailable": "Not available",
+      "errorTitle": "Couldn't load stock indexes. Try again.",
+      "stoppedTitle": "Stopped indexes",
+      "stoppedOn": "Stopped {date}",
+      "holdingsAtStop": "Holdings at stop: {n, plural, one {# stock} other {# stocks}}",
+      "sold": "Sold"
     },
     "alerts": {
       "title": "Alerts",

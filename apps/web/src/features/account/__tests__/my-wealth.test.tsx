@@ -80,7 +80,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../../lib/api")>();
   return {
     ...real,
-    api: (_method: string, path: string) => {
+    // Parse bằng schema như `api` thật (giá trị mặc định của zod, ví dụ `stopped: []`, có mặt như trên prod).
+    api: (_method: string, path: string, schema: { parse: (v: unknown) => unknown }) => {
       state.calls.push(path);
       const r =
         path === "/api/v1/wealth/me"
@@ -90,7 +91,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
             : ({ kind: "pending" } as const);
       if (r.kind === "pending") return new Promise(() => undefined);
       if (r.kind === "error") return Promise.reject(r.error);
-      return Promise.resolve(r.body);
+      return Promise.resolve(schema.parse(r.body));
     },
   };
 });
@@ -363,6 +364,33 @@ const indexes = () => ({
   ],
   total: { value: "248.31", cost: "250", result: "-1.69", feesTotal: "0.12" },
 });
+
+/** Một index đang chạy, một đang "Sell and stop", hai đã dừng (một còn giữ, một đã bán hết). Dữ liệu giả. */
+const mixedIndexes = () => {
+  const base = indexes();
+  const [gafa, ai] = base.indexes;
+  if (gafa === undefined || ai === undefined) throw new Error("fixture");
+  return {
+    ...base,
+    indexes: [gafa, { ...ai, state: "stopping", selling: true }],
+    stopped: [
+      {
+        botId: "00000000-0000-4000-8000-000000000003",
+        name: "Chips",
+        tickers: ["NVDA", "AMD"],
+        stoppedAt: "2026-11-30T05:00:00.000Z",
+        holdingsAtStop: 2,
+      },
+      {
+        botId: "00000000-0000-4000-8000-000000000004",
+        name: "Old basket",
+        tickers: ["MSFT"],
+        stoppedAt: "2026-11-20T05:00:00.000Z",
+        holdingsAtStop: 0,
+      },
+    ],
+  };
+};
 
 const noIndexes = () => ({
   indexes: [],
@@ -662,9 +690,122 @@ describe("Portfolio › My Wealth (#592)", () => {
       expect(within(hero).queryByText("$0.00")).toBeNull();
     });
 
+    it("state labels come from the shared bot states; Sell and stop shows Selling…", async () => {
+      const base = indexes();
+      const [gafa, ai] = base.indexes;
+      if (gafa === undefined || ai === undefined) throw new Error("fixture");
+      for (const [st, selling, label] of [
+        ["running", false, "Running"],
+        ["paused", false, "Paused"],
+        ["starting", false, "Starting…"],
+        ["pausing", false, "Pausing…"],
+        ["resuming", false, "Resuming…"],
+        ["stopping", false, "Stopping…"],
+        ["stopping", true, "Selling…"],
+      ] as const) {
+        state.wealth = { kind: "ok", body: full() };
+        state.indexes = {
+          kind: "ok",
+          body: { ...base, indexes: [gafa, { ...ai, state: st, selling }] },
+        };
+        show();
+        const card = await screen.findByRole("article", { name: "AI leaders" });
+        expect(within(card).getByText(label)).toBeVisible();
+        expect(within(card).queryByText("Draft")).toBeNull();
+        cleanup();
+      }
+    });
+
+    it("stopped indexes: own list, no live value, Sold when nothing is held", async () => {
+      state.wealth = { kind: "ok", body: full() };
+      state.indexes = { kind: "ok", body: mixedIndexes() };
+      show();
+      const list = await screen.findByRole("region", { name: "Stopped indexes" });
+      const items = within(list).getAllByRole("listitem");
+      expect(items).toHaveLength(2);
+      const [chips, old] = items;
+      if (chips === undefined || old === undefined) throw new Error("rows");
+      expect(within(chips).getByText("Chips")).toBeVisible();
+      expect(within(chips).getByText("NVDA · AMD")).toBeVisible();
+      expect(
+        within(chips).getByText("Stopped Nov 30, 2026 · Holdings at stop: 2 stocks"),
+      ).toBeVisible();
+      expect(within(chips).getByRole("link", { name: "Open Chips" })).toHaveAttribute(
+        "href",
+        "/agent/00000000-0000-4000-8000-000000000003",
+      );
+      expect(within(chips).queryByText(/\$/)).toBeNull();
+      expect(within(old).getByText("Stopped Nov 20, 2026 · Sold")).toBeVisible();
+      // Không có thẻ index cho bot đã dừng; hint đếm index đang theo dõi.
+      expect(screen.queryByRole("article", { name: "Chips" })).toBeNull();
+      expect(
+        within(screen.getByRole("region", { name: "Stock indexes" })).getByText(
+          "2 indexes · held in your Spot account",
+        ),
+      ).toBeVisible();
+      expect(
+        within(screen.getByRole("article", { name: "AI leaders" })).getByText("Selling…"),
+      ).toBeVisible();
+    });
+
+    it("only stopped indexes: stopped list, no index tiles", async () => {
+      state.wealth = { kind: "ok", body: full() };
+      state.indexes = {
+        kind: "ok",
+        body: { ...noIndexes(), stopped: mixedIndexes().stopped },
+      };
+      show();
+      expect(await screen.findByRole("region", { name: "Stopped indexes" })).toBeVisible();
+      expect(screen.queryByRole("region", { name: "Stock indexes" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "No stock indexes yet" })).toBeNull();
+      expect(screen.getByRole("region", { name: "Total value" })).toBeVisible();
+    });
+
+    it("tiny amounts: no −$0.00, quantities keep up to 6 decimals", async () => {
+      const w = full();
+      const [fund] = w.holdings;
+      if (fund === undefined) throw new Error("fixture");
+      const activity = w.activity.status === "ok" ? w.activity.items : [];
+      const tiny: Ok = {
+        ...w,
+        holdings: [
+          {
+            ...fund,
+            name: "Tiny Fund",
+            shares: "0.004042",
+            unrealizedPnl: "-0.0004",
+            pnl24h: "-0.0004",
+          },
+        ],
+        activity: {
+          status: "ok",
+          items: activity.map((a) => (a.shares === null ? a : { ...a, shares: "0.004042" })),
+        },
+      };
+      const base = indexes();
+      const [nvda, ...rest] = base.stocks;
+      if (nvda === undefined) throw new Error("fixture");
+      state.wealth = { kind: "ok", body: tiny };
+      state.indexes = {
+        kind: "ok",
+        body: { ...base, stocks: [{ ...nvda, quantity: "0.004042", result: "-0.0004" }, ...rest] },
+      };
+      show();
+      await screen.findByRole("heading", { name: "Funds you hold" });
+      const funds = table("Funds you hold");
+      expect(within(funds).getByText("0.004042")).toBeVisible();
+      expect(within(funds).queryByText("−$0.00")).toBeNull();
+      expect(within(funds).getAllByText("$0.00").length).toBeGreaterThan(0);
+      expect(within(table("Activity")).getByText("0.004042 shares")).toBeVisible();
+      const stocks = table("All stocks you hold through indexes");
+      expect(within(stocks).getByText("0.004042")).toBeVisible();
+      expect(within(stocks).queryByText("−$0.00")).toBeNull();
+      expect(document.body.textContent).not.toContain("−$0.00");
+    });
+
     it("has no axe violations", async () => {
       state.wealth = { kind: "ok", body: full() };
-      state.indexes = { kind: "ok", body: indexes() };
+      state.indexes = { kind: "ok", body: mixedIndexes() };
       show();
       await screen.findByRole("heading", { name: "Your stock indexes" });
       const r = await axe.run(document.body, {

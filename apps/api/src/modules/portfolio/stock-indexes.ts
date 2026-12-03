@@ -1,4 +1,4 @@
-import { bots, botRuntime, botVersions, type Db } from "@drift/db";
+import { botEvents, bots, botRuntime, botVersions, type Db } from "@drift/db";
 import {
   dec,
   Decimal,
@@ -9,18 +9,22 @@ import {
   type StockAggregate,
   type StockHolding,
   type StockIndexPortfolioResponse,
+  type StoppedIndex,
 } from "@drift/shared";
 import { rebalancingSchema } from "@drift/strategies";
-import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 
 // GET /api/v1/portfolio/stock-indexes (#632, DEC-413): tổng hợp rổ cổ phiếu bot Rebalancing Stock Index đang giữ.
 // Chỉ đọc; không ghi gì vào DB. Quy tắc 8: trường không tính được → null (không bao giờ 0).
+// DEC-414: chỉ bot `live` (quy tắc 2: bot paper không phải tiền thật). Bot `stopped` không còn được DeskLabs theo dõi
+// (người dùng có thể bán trên SoDEX) → nằm ở danh sách `stopped` riêng, không cộng vào tổng hay look-through.
 
 export interface StockIndexPortfolioDeps {
   db: Db;
   /** Giá gần nhất của nhiều market một lần (MGET Redis `md:last:*`). */
   prices: (markets: readonly string[]) => Promise<Record<string, string>>;
+  log: { warn(obj: Record<string, unknown>, msg: string): void };
 }
 
 /** Subset của RebalancingState mà endpoint này cần; parse bằng zod (C2). */
@@ -59,16 +63,24 @@ export async function stockIndexPortfolio(
       and(
         eq(bots.userId, userId),
         eq(bots.strategy, Strategy.rebalancing),
+        eq(bots.mode, "live"),
         ne(bots.state, "archived"),
+        ne(bots.state, "draft"),
       ),
     )
     .orderBy(desc(bots.updatedAt));
 
-  // 2. Lọc chỉ Stock Index config (toàn cổ phiếu).
-  const stockBots = rows.filter((r) => isStockIndexConfig(r.bot.strategy, r.config));
+  // 2. Lọc chỉ Stock Index config (toàn cổ phiếu); tách bot đã dừng ra danh sách riêng (DEC-414).
+  const allStockBots = rows.filter((r) => isStockIndexConfig(r.bot.strategy, r.config));
+  const stopped = await stoppedIndexes(
+    deps.db,
+    allStockBots.filter((r) => r.bot.state === "stopped"),
+  );
+  const stockBots = allStockBots.filter((r) => r.bot.state !== "stopped");
   if (stockBots.length === 0) {
     return {
       indexes: [],
+      stopped,
       stocks: [],
       total: { value: null, cost: "0", result: null, feesTotal: "0" },
     };
@@ -85,7 +97,19 @@ export async function stockIndexPortfolio(
   }
 
   // 4. Lấy giá spot.
-  const priceMap = await deps.prices([...allMarkets]).catch((): Record<string, string> => ({}));
+  // Đọc giá lỗi: ghi log (không nuốt lỗi, quy định code 5) và để mọi giá null → "Not available".
+  const priceMap = await deps
+    .prices([...allMarkets])
+    .catch((error: unknown): Record<string, string> => {
+      deps.log.warn(
+        {
+          markets: allMarkets.size,
+          err: error instanceof Error ? error.message : "unknown",
+        },
+        "stock indexes: price read failed",
+      );
+      return {};
+    });
 
   // 5. Xây IndexEntry cho từng bot.
   const indexes: IndexEntry[] = [];
@@ -169,6 +193,8 @@ export async function stockIndexPortfolio(
       botId: r.bot.id,
       name: r.bot.name,
       state: r.bot.state,
+      // "Sell and stop" đang chạy (DEC-409), cùng công thức với `selling` của bots API.
+      selling: r.bot.state === "stopping" && r.bot.closeOnStop,
       stocks: stockHoldings,
       value: totalValue,
       cost: putIn,
@@ -273,6 +299,7 @@ export async function stockIndexPortfolio(
 
   return {
     indexes,
+    stopped,
     stocks,
     total: {
       value: totalValue,
@@ -281,4 +308,52 @@ export async function stockIndexPortfolio(
       feesTotal: totalFees.toString(),
     },
   };
+}
+
+interface StockBotRow {
+  bot: typeof bots.$inferSelect;
+  state: unknown;
+  config: unknown;
+}
+
+/** Bot đã dừng: tên, mã trong rổ, lúc dừng (sự kiện "Stopped" gần nhất) và số mã còn giữ lúc dừng. */
+async function stoppedIndexes(db: Db, list: readonly StockBotRow[]): Promise<StoppedIndex[]> {
+  if (list.length === 0) return [];
+  const events = await db
+    .selectDistinctOn([botEvents.botId], {
+      botId: botEvents.botId,
+      occurredAt: botEvents.occurredAt,
+    })
+    .from(botEvents)
+    .where(
+      and(
+        inArray(
+          botEvents.botId,
+          list.map((r) => r.bot.id),
+        ),
+        eq(botEvents.type, "state"),
+        eq(botEvents.decision, "Stopped"),
+      ),
+    )
+    .orderBy(botEvents.botId, desc(botEvents.occurredAt));
+  const stoppedAt = new Map(events.map((e) => [e.botId, e.occurredAt] as const));
+  const out: StoppedIndex[] = [];
+  for (const r of list) {
+    const parsed = rebalancingSchema.safeParse(r.config);
+    if (!parsed.success) continue;
+    const cfg = parsed.data;
+    const holdings = runtimeStateSchema.nullable().catch(null).parse(r.state)?.holdings ?? {};
+    const tickers = cfg.assets
+      .filter((a) => a.asset !== cfg.quoteAsset && a.market !== undefined)
+      .map((a) => a.asset);
+    const at = stoppedAt.get(r.bot.id);
+    out.push({
+      botId: r.bot.id,
+      name: r.bot.name,
+      tickers,
+      stoppedAt: at === undefined ? null : at.toISOString(),
+      holdingsAtStop: tickers.filter((tk) => dec(holdings[tk] ?? "0").gt(0)).length,
+    });
+  }
+  return out;
 }
