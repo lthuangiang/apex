@@ -21,6 +21,11 @@ export interface MarketRules {
   takerFee?: string;
   /** Perps: đòn bẩy tối đa của market (`/perps/markets/symbols`). */
   maxLeverage?: number;
+  /**
+   * Trạng thái symbol SoDEX (`TRADING` / `HALT`) lần đọc gần nhất. Engine chỉ làm mới cho bot Stock Index đang "Sell and
+   * stop" (DEC-416); thiếu = không biết, chiến lược coi như không HALT.
+   */
+  status?: "TRADING" | "HALT";
   /** Perps: bậc ký quỹ duy trì theo notional (DEC-172), để ước tính khoảng thanh lý isolated (#458). */
   marginTiers?: readonly {
     maxNotionalValue: string;
@@ -86,6 +91,11 @@ export type StrategyEvent =
       positionNotFound?: boolean;
       /** Câu lỗi SoDEX trả kèm mã (nếu có), để Decisions ghi lý do bằng lời. */
       message?: string;
+      /**
+       * DEC-416: true khi chính SoDEX từ chối lệnh (phản hồi gửi lệnh, user stream, đối soát). Lệnh DeskLabs tự chặn trước
+       * khi gửi (`SELF_TRADE_BLOCKED`, `RISK_PER_TRADE`, chưa rời DeskLabs…) không có field này.
+       */
+      sodex?: boolean;
     }
   /**
    * Nhịp đồng hồ. Volume Farm nhận kèm dữ liệu thị trường (engine đọc `candles_1m` và orderbook REST, tối đa
@@ -97,6 +107,11 @@ export type StrategyEvent =
       market?: MarketSnapshot;
       /** Đỉnh sổ lệnh của mọi market chiến lược dùng (Rebalancing đặt IOC theo ask / bid); null khi đọc lỗi. */
       books?: Readonly<Record<string, BookTop | null>>;
+      /**
+       * DEC-416: phía mua của market mà `books` trả null vì chỉ phía bán rỗng (có bid, không có ask). Engine chỉ đọc cho bot
+       * Stock Index đang "Sell and stop"; lệnh bán chỉ cần phía mua.
+       */
+      bids?: Readonly<Record<string, BidTop>>;
     }
   | { type: "fundingPaid"; at: number; market: string; amount: string }
   /** Funding của market (engine lấy từ market_stats / marketdata). */
@@ -244,6 +259,9 @@ export interface BookTop {
   bidNotional: string;
   askNotional: string;
 }
+
+/** Phía mua của sổ lệnh (giá mua tốt nhất + notional 10 mức), đủ cho lệnh bán (DEC-416). */
+export type BidTop = Pick<BookTop, "bid" | "bidNotional">;
 
 export interface MarketSnapshot {
   market: string;

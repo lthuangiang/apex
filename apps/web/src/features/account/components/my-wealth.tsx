@@ -3,7 +3,6 @@
 import { dec, type WealthHolding, type WealthMeResponse } from "@drift/shared";
 import { DataTable, Skeleton } from "@drift/ui";
 import { useTranslations } from "next-intl";
-import type { ReactNode } from "react";
 
 import { NotConnected } from "@/components/not-connected";
 import { Card } from "@/components/workspace";
@@ -11,10 +10,20 @@ import { useQuoteColumns } from "@/features/us-market/components/quote-columns";
 // Cùng URL "Open SoDEX Wealth ↗" và cùng query key với dải "Your SoDEX Wealth" của `/markets/us` (#591): một lần đọc.
 import { SODEX_WEALTH_URL } from "@/features/us-market/links";
 import { isWealthBusy, useWealthMe } from "@/features/us-market/queries";
-import { formatAmount, formatDateTime, formatMoney } from "@/lib/format";
+import { formatDateTime, formatQuantity, formatUsd, moneySign } from "@/lib/format";
 
-import { StockIndexPortfolioView } from "./stock-index-portfolio";
+import { useStockIndexPortfolio } from "../stock-index-portfolio";
+
+import {
+  StockIndexEmpty,
+  StockIndexError,
+  StockIndexSection,
+  StockIndexSkeleton,
+  StockIndexStoppedOnly,
+  StockIndexTiles,
+} from "./stock-index-portfolio";
 import { WealthAlertsCard } from "./wealth-alerts";
+import { WealthTile as Tile } from "./wealth-tile";
 
 // Portfolio › My Wealth (#592, DEC-402, bản phác `docs/mockups/us-market` màn 05): CHỈ ĐỌC những gì SoDEX Wealth trả
 // cho master wallet của tài khoản (`GET /api/v1/wealth/me`, mặc định không đọc recurring-buys / pnl-history).
@@ -30,15 +39,8 @@ export const useMyWealth = (enabled: boolean) => useWealthMe(enabled);
 
 export const isBusy = isWealthBusy;
 
-/** "$1,234.56"; `signed` thêm + / −. null → null (người gọi hiện "Not provided"). */
-export function usd(value: string | null, signed = false): string | null {
-  if (value === null) return null;
-  const negative = dec(value).isNegative() && !dec(value).isZero();
-  const abs = formatMoney(dec(value).abs().toString());
-  if (abs === null) return null;
-  const sign = negative ? "−" : signed && abs !== "0.00" ? "+" : "";
-  return `${sign}$${abs}`;
-}
+/** "$1,234.56"; `signed` thêm + / −. Dấu xét sau khi làm tròn (#634). null → null (người gọi hiện "Not provided"). */
+const usd = formatUsd;
 
 function Missing() {
   const tm = useTranslations("common.missing");
@@ -49,22 +51,21 @@ function Money({ value, signed = false }: { value: string | null; signed?: boole
   const text = usd(value, signed);
   if (text === null) return <Missing />;
   if (!signed) return <>{text}</>;
-  const tone = dec(value ?? "0").isZero()
-    ? "text-ink-2"
-    : dec(value ?? "0").isNegative()
-      ? "text-neg-ink"
-      : "text-pos";
+  // Màu theo dấu SAU khi làm tròn, khớp với chữ (−0.0004 → "$0.00" màu trung tính).
+  const sign = moneySign(value ?? "0");
+  const tone = sign === 0 ? "text-ink-2" : sign < 0 ? "text-neg-ink" : "text-pos";
   return <span className={`font-semibold ${tone}`}>{text}</span>;
 }
 
+/** Số cổ phần: tối đa 6 chữ số thập phân (0.004042 không thành "0.00", #634). */
 function Shares({ value }: { value: string | null }) {
-  const f = formatAmount(value, 2);
+  const f = formatQuantity(value);
   if (f === null) return <Missing />;
   return f.full === null ? <>{f.text}</> : <span title={f.full}>{f.text}</span>;
 }
 
 function sharesText(value: string): string {
-  return formatAmount(value, 2)?.text ?? value;
+  return formatQuantity(value)?.text ?? value;
 }
 
 /** Tổng `count` của các ô in-flight; null khi không đọc được hoặc có ô thiếu `count` (không đoán). */
@@ -86,35 +87,6 @@ export function isEmptyWealth(w: WealthOk): boolean {
     w.inFlight.items.length === 0 &&
     w.activity.status === "ok" &&
     w.activity.items.length === 0
-  );
-}
-
-function Tile({
-  label,
-  value,
-  hint,
-  hero = false,
-}: {
-  label: string;
-  value: ReactNode;
-  hint?: ReactNode;
-  hero?: boolean;
-}) {
-  return (
-    <section
-      aria-label={label}
-      className={`flex min-w-0 flex-col gap-1 rounded-tile border p-4 ${hero ? "border-ink bg-ink text-surface" : "border-border bg-surface"}`}
-    >
-      <span
-        className={`text-xs font-extrabold tracking-[0.04em] uppercase ${hero ? "text-surface/75" : "text-muted"}`}
-      >
-        {label}
-      </span>
-      <strong className="text-[26px] leading-tight font-extrabold tabular-nums">{value}</strong>
-      {hint === undefined || hint === null ? null : (
-        <span className={`text-xs ${hero ? "text-surface/75" : "text-ink-2"}`}>{hint}</span>
-      )}
-    </section>
   );
 }
 
@@ -389,10 +361,48 @@ function EmptyWealth() {
   );
 }
 
-/** Nội dung tab My Wealth (dưới hàng tab của Portfolio). */
-export function MyWealthView({ query }: { query: ReturnType<typeof useMyWealth> }) {
+/** Ô "On SoDEX Wealth" đứng chung hàng với ba ô Stock Index (bản phác wealth-v2 màn 12). */
+function WealthValueTile({ w }: { w: WealthOk }) {
+  const t = useTranslations("myWealth");
+  const total = usd(w.summary.totalValue);
+  return (
+    <Tile
+      label={t("stockIndex.tiles.wealth")}
+      value={total ?? <Missing />}
+      hint={t("stockIndex.tiles.wealthHint", { n: w.holdings.length })}
+    />
+  );
+}
+
+function WealthError({ busy, onRetry }: { busy: boolean; onRetry: () => void }) {
   const t = useTranslations("myWealth");
   const te = useTranslations("common.errors");
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-5"
+    >
+      <p className="m-0 text-sm font-semibold">{busy ? t("busy") : te("generic")}</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="flex min-h-tap items-center rounded-control bg-accent-tint px-4 text-sm font-bold text-accent-ink"
+      >
+        {te("retry")}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Nội dung tab My Wealth (dưới hàng tab của Portfolio).
+ * Có Stock Index (#632, bản phác wealth-v2 màn 12): hàng ô = Stock indexes · Put in · Result · On SoDEX Wealth, rồi
+ * khối "Your stock indexes", rồi phần Wealth như cũ. Không có index: phần Wealth như bản phác us-market màn 05, thêm
+ * thẻ mời tạo index ở cuối. Hai nguồn đọc độc lập: Wealth lỗi không che Stock Index và ngược lại.
+ */
+export function MyWealthView({ query }: { query: ReturnType<typeof useMyWealth> }) {
+  const t = useTranslations("myWealth");
+  const si = useStockIndexPortfolio();
   if (query.isPending)
     return (
       <div aria-busy="true" className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3">
@@ -401,30 +411,16 @@ export function MyWealthView({ query }: { query: ReturnType<typeof useMyWealth> 
         ))}
       </div>
     );
-  if (query.isError) {
-    const busy = isBusy(query.error);
-    return (
-      <div
-        role="alert"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-5"
-      >
-        <p className="m-0 text-sm font-semibold">{busy ? t("busy") : te("generic")}</p>
-        <button
-          type="button"
-          onClick={() => {
-            void query.refetch();
-          }}
-          className="flex min-h-tap items-center rounded-control bg-accent-tint px-4 text-sm font-bold text-accent-ink"
-        >
-          {te("retry")}
-        </button>
-      </div>
-    );
-  }
-  const w = query.data;
-  if (w.status === "not_connected") return <NotConnected message={t("notConnected")} />;
-  if (isEmptyWealth(w))
-    return (
+  if (query.data?.status === "not_connected") return <NotConnected message={t("notConnected")} />;
+
+  // Sau hai nhánh trên: hoặc lỗi, hoặc dữ liệu "ok".
+  const wealthOk = query.isError ? null : query.data;
+  // Ô tổng và look-through chỉ khi có index đang được theo dõi; chỉ còn index đã dừng thì hiện danh sách đã dừng (DEC-414).
+  const indexData = si.isSuccess && si.data.indexes.length > 0 ? si.data : null;
+  const emptyWealth = wealthOk !== null && isEmptyWealth(wealthOk);
+
+  const wealthBody =
+    wealthOk === null ? null : emptyWealth ? (
       <div className="flex flex-wrap items-start gap-5">
         <div className="flex min-w-0 flex-[1.6_1_480px] flex-col">
           <EmptyWealth />
@@ -434,24 +430,64 @@ export function MyWealthView({ query }: { query: ReturnType<typeof useMyWealth> 
           <CanDo />
         </div>
       </div>
-    );
-  return (
-    <div className="flex flex-col gap-5">
-      <Summary w={w} />
-      {/* Stock Index portfolio (#632, DEC-413): bảo vệ bởi STOCK_INDEX_PORTFOLIO_ENABLED, mặc định false */}
-      {process.env.NEXT_PUBLIC_STOCK_INDEX_PORTFOLIO_ENABLED === "true" ? (
-        <StockIndexPortfolioView />
-      ) : null}
+    ) : (
       <div className="flex flex-wrap items-start gap-5">
         <div className="flex min-w-0 flex-[1.6_1_480px] flex-col gap-5">
-          <Holdings w={w} />
-          <ActivityTable w={w} />
+          <Holdings w={wealthOk} />
+          <ActivityTable w={wealthOk} />
         </div>
         <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-5">
           <WealthAlertsCard />
           <CanDo />
         </div>
       </div>
+    );
+
+  const wealthError = query.isError ? (
+    <WealthError
+      busy={isBusy(query.error)}
+      onRetry={() => {
+        void query.refetch();
+      }}
+    />
+  ) : null;
+
+  const indexState = si.isPending ? (
+    <StockIndexSkeleton />
+  ) : si.isError ? (
+    <StockIndexError
+      onRetry={() => {
+        void si.refetch();
+      }}
+    />
+  ) : null;
+
+  if (indexData !== null)
+    return (
+      <div className="flex flex-col gap-5">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3">
+          <StockIndexTiles data={indexData} />
+          {wealthOk === null ? null : <WealthValueTile w={wealthOk} />}
+        </div>
+        <StockIndexSection data={indexData} />
+        {wealthError}
+        {wealthBody}
+      </div>
+    );
+
+  return (
+    <div className="flex flex-col gap-5">
+      {wealthOk !== null && !emptyWealth ? <Summary w={wealthOk} /> : null}
+      {wealthError}
+      {wealthBody}
+      {indexState ??
+        (si.isSuccess ? (
+          si.data.stopped.length > 0 ? (
+            <StockIndexStoppedOnly data={si.data} />
+          ) : (
+            <StockIndexEmpty />
+          )
+        ) : null)}
     </div>
   );
 }

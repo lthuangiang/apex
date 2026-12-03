@@ -290,6 +290,16 @@ const engine = new Engine({
       askNotional: sideNotional(b.asks),
     };
   },
+  // "Sell and stop" (DEC-416): sổ Spot có bid mà không có ask vẫn bán được; chỉ đọc khi `orderbook` trả null.
+  bids: async (market) => {
+    const b = await rest.getOrderbook("spot", market, 10);
+    const [bid] = b.bids;
+    if (bid === undefined) return null;
+    return { bid: bid[0], bidNotional: sideNotional(b.bids) };
+  },
+  // Trạng thái symbol (TRADING / HALT) từ danh sách symbol Spot, client REST đã cache (MARKET_INFO_TTL_MS).
+  symbolStatus: async (market) =>
+    (await rest.getSpotSymbols()).find((x) => x.name === market)?.status ?? null,
 });
 
 const nc = await connect({ servers: env.NATS_URL });

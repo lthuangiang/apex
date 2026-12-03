@@ -752,6 +752,13 @@ export async function stopDetailsOf(
   return out;
 }
 
+/** State S6 báo "Sell and stop" đã xong (`sell.status = done`, DEC-416). */
+function sellDone(state: unknown): boolean {
+  if (typeof state !== "object" || state === null || !("sell" in state)) return false;
+  const sell: unknown = state.sell;
+  return typeof sell === "object" && sell !== null && "status" in sell && sell.status === "done";
+}
+
 export function summary(
   b: typeof bots.$inferSelect,
   version: number | null,
@@ -781,8 +788,13 @@ export function summary(
     mode: b.mode,
     stopDetail,
     // "Sell and stop" đang chạy (DEC-409): web hiện "Selling…" theo trạng thái backend (quy tắc 6). closeOnStop của bot
-    // Spot chỉ bật được bằng lựa chọn đó (stopBot), và chỉ có nghĩa khi bot đang `stopping`.
-    selling: b.state === BotState.stopping && b.closeOnStop && b.strategy === Strategy.rebalancing,
+    // Spot chỉ bật được bằng lựa chọn đó (stopBot), và chỉ có nghĩa khi bot đang `stopping`. DEC-416: chiến lược đã báo
+    // bán xong (`sell.status = done`) thì thôi "Selling…" dù engine còn đối soát trước khi ghi `stopped`.
+    selling:
+      b.state === BotState.stopping &&
+      b.closeOnStop &&
+      b.strategy === Strategy.rebalancing &&
+      !sellDone(state),
     summary: botSummaryLine(b.strategy, config),
     createdAt: iso(b.createdAt),
     updatedAt: iso(b.updatedAt),

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { BotState } from "../enums";
-import { decimalStringSchema } from "../schemas";
+import { decimalStringSchema, isoDateTimeSchema } from "../schemas";
 
 // Stock Index summary trong Portfolio › My Wealth (#632, DEC-413).
 // Endpoint: GET /api/v1/portfolio/stock-indexes (cần đăng nhập).
@@ -16,6 +16,8 @@ export const stockHoldingSchema = z.object({
   targetPct: z.number(),
   /** Giá vốn trung bình; null nếu không dựng được (holdings = 0 hoặc không có dữ liệu). */
   avgCost: decimalStringSchema.nullable(),
+  /** Tổng giá vốn (gồm phí mua) của số đang giữ; null khi bot không có sổ giá vốn (#615) hoặc không giữ gì. */
+  costHeld: decimalStringSchema.nullable().default(null),
   /** Giá spot gần nhất; null nếu chưa có. */
   price: decimalStringSchema.nullable(),
   /** Giá trị hiện tại = holding × price; null nếu thiếu price. */
@@ -25,7 +27,18 @@ export type StockHolding = z.infer<typeof stockHoldingSchema>;
 
 export const indexNextActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("rebalance"), threshold: z.number() }),
-  z.object({ type: z.literal("buy"), at: z.number() }),
+  z.object({
+    type: z.literal("buy"),
+    /** Lúc mua kế tiếp (ms, `nextBuyAt` của kế hoạch mua #615). */
+    at: z.number(),
+    /** Số tiền mỗi lần mua (`buyPlan.amountPerBuy`). */
+    amount: decimalStringSchema,
+    /** Lần mua kế tiếp là lần thứ mấy (1-based) trên `buyCount`. */
+    buyNumber: z.number().int(),
+    buyCount: z.number().int(),
+    /** Nhịp của kế hoạch mua (`buyPlan.frequency`). */
+    frequency: z.enum(["daily", "weekly", "monthly"]),
+  }),
 ]);
 export type IndexNextAction = z.infer<typeof indexNextActionSchema>;
 
@@ -33,19 +46,37 @@ export const indexEntrySchema = z.object({
   botId: z.uuid(),
   name: z.string(),
   state: z.enum(BotState),
+  /** "Sell and stop" đang chạy (DEC-409): `stopping` + closeOnStop; UI hiện "Selling…" theo backend (quy tắc 6). */
+  selling: z.boolean().default(false),
   stocks: z.array(stockHoldingSchema),
   /** Tổng giá trị danh mục; null nếu thiếu giá bất kỳ mã nào. */
   value: decimalStringSchema.nullable(),
-  /** Vốn đầu tư ban đầu (investment từ config). */
+  /** "Put in": investment trừ ngân sách kế hoạch mua chưa tới kỳ (`reserve`, #615). */
   cost: decimalStringSchema,
   /** Tổng phí đã trả. */
   feesTotal: decimalStringSchema,
-  /** Lãi/lỗ = value - cost; null nếu value null. */
+  /** Lãi/lỗ = value - cost (đã gồm phí); null nếu value null. */
   result: decimalStringSchema.nullable(),
   /** Hành động kế tiếp của bot; null nếu không xác định. */
   nextAction: indexNextActionSchema.nullable(),
 });
 export type IndexEntry = z.infer<typeof indexEntrySchema>;
+
+/**
+ * Bot Stock Index đã dừng (DEC-414): sau Stop DeskLabs không còn theo dõi số cổ phiếu (người dùng có thể bán trên SoDEX),
+ * nên không có giá trị / kết quả sống và không cộng vào tổng hay look-through.
+ */
+export const stoppedIndexSchema = z.object({
+  botId: z.uuid(),
+  name: z.string(),
+  /** Mã cổ phiếu trong rổ (không có tiền tố v). */
+  tickers: z.array(z.string()),
+  /** Lúc dừng (sự kiện "Stopped" gần nhất); null khi không biết. */
+  stoppedAt: isoDateTimeSchema.nullable(),
+  /** Số mã còn giữ (> 0) lúc dừng, theo sổ của bot. 0 = đã bán hết ("Sold"). */
+  holdingsAtStop: z.number().int().nonnegative(),
+});
+export type StoppedIndex = z.infer<typeof stoppedIndexSchema>;
 
 export const stockAggregateSchema = z.object({
   /** Mã cổ phiếu không có tiền tố v (`NVDA`). */
@@ -64,13 +95,16 @@ export const stockAggregateSchema = z.object({
   avgCost: decimalStringSchema.nullable(),
   /** Lãi/lỗ chưa chốt = value - avgCost × quantity; null nếu thiếu giá hoặc avgCost. */
   result: decimalStringSchema.nullable(),
-  /** % trên tổng value danh mục; null nếu tổng value null. */
+  /** % trên tổng giá trị cổ phiếu (không tính tiền mặt của bot); null nếu thiếu giá. */
   sharePct: z.number().nullable(),
 });
 export type StockAggregate = z.infer<typeof stockAggregateSchema>;
 
 export const stockIndexPortfolioResponseSchema = z.object({
+  /** Index đang được theo dõi (mọi trạng thái trừ stopped / draft / archived). */
   indexes: z.array(indexEntrySchema),
+  /** Index đã dừng: danh sách riêng, không vào tổng hay look-through (DEC-414). */
+  stopped: z.array(stoppedIndexSchema).default([]),
   stocks: z.array(stockAggregateSchema),
   total: z.object({
     /** Tổng value qua mọi index; null nếu bất kỳ index nào null. */

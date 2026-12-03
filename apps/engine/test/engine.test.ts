@@ -6571,6 +6571,385 @@ describe("Stock Index Sell and stop (DEC-409)", () => {
     expect(isSellStopOrder({ ...base, side: "buy", tag: "close:sell:NVDA:1" })).toBe(false);
     expect(isSellStopOrder({ ...base, engine: "perps", tag: "close:sell:NVDA:1" })).toBe(false);
   });
+
+  // ── DEC-416 (#635 mục 4): lỗ hổng của Sell and stop ─────────────────────────────────────────────────────────────
+
+  /** Engine với nguồn phía mua riêng (`bids`) và trạng thái symbol (`symbolStatus`) tuỳ test. */
+  const engineWithExtras = (
+    gw: FakeGateway,
+    id: string,
+    books: () => Record<string, Book>,
+    extra: {
+      bids?: (market: string) => Promise<{ bid: string; bidNotional: string } | null>;
+      symbolStatus?: (market: string) => Promise<"TRADING" | "HALT" | null>;
+    },
+  ) =>
+    new Engine({
+      db,
+      redis: newRedis(),
+      gateway: gw,
+      workerId: id,
+      log,
+      now,
+      leaseTtlMs: 30_000,
+      shards: SHARDS,
+      rules: () => Promise.resolve(rules),
+      feeCheckMs: 0,
+      orderbook: (market) => Promise.resolve(books()[market] ?? null),
+      ...extra,
+    });
+
+  /** Lệnh bán Sell and stop của bot đã rời DeskLabs (dòng `orders`; lệnh bị engine giữ không bao giờ được ghi). */
+  async function sellRows(botId: string) {
+    const { eq } = await import("drizzle-orm");
+    return (await db.select().from(orders).where(eq(orders.botId, botId))).filter((o) =>
+      o.tag.startsWith("close:sell:"),
+    );
+  }
+
+  /** Chạy vòng tick (mỗi vòng tiến đồng hồ 61 s để có sổ lệnh) tới khi `done` hoặc hết `n` vòng. */
+  async function rounds(
+    e: Engine,
+    n: number,
+    done: () => Promise<boolean> = () => Promise.resolve(false),
+  ) {
+    for (let i = 0; i < n; i += 1) {
+      if (await done()) return;
+      clock += 61_000;
+      await e.tick();
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+
+  /** Bot không còn chạy ở engine của test sau (DB chung). */
+  async function retire(botId: string) {
+    const { eq } = await import("drizzle-orm");
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  }
+
+  interface SellView {
+    sell?: {
+      since: number;
+      status: string;
+      proceeds: string;
+      n: Record<string, number>;
+      rejects: Record<string, number>;
+    };
+  }
+  const sellOf = async (botId: string) => ((await runtimeState(botId)) as unknown as SellView).sell;
+
+  /** Dòng `orders` `unknown` của bot ở market NVDA. `fed`: chiến lược đã được báo kết thúc (bỏ cuộc từ lâu). */
+  async function unknownRow(botId: string, accountId: string, clOrdId: string, fed: boolean) {
+    await db.insert(orders).values({
+      botId,
+      sodexAccountId: accountId,
+      clOrdId,
+      market: "vNVDA_vUSDC",
+      engine: "spot",
+      side: "sell",
+      type: "limit",
+      timeInForce: "IOC",
+      price: "100",
+      size: "0.5",
+      status: "unknown",
+      reduceOnly: false,
+      tag: "rebal:NVDA",
+      epoch: 1,
+      ...(fed
+        ? {
+            sodexOrderId: 777n,
+            submittedAt: new Date(clock - 3 * 3_600_000),
+            missingConfirmedAt: new Date(clock - 3 * 3_600_000),
+            unknownGaveUpAt: new Date(clock - 2 * 3_600_000),
+            doneFedAt: new Date(clock - 2 * 3_600_000),
+          }
+        : // Chưa được SoDEX nhận, gửi "vừa xong" (sau đồng hồ của test): đối soát chưa kết luận gì lúc test chạy.
+          { submittedAt: new Date(clock + 3_600_000) }),
+    });
+  }
+
+  /** Ghi `sell` (đang bán) vào state đã lưu: engine nạp lại giữa lúc bán. */
+  async function seedSelling(botId: string, sell: Record<string, unknown>) {
+    const { eq } = await import("drizzle-orm");
+    const [rt] = await db.select().from(botRuntime).where(eq(botRuntime.botId, botId));
+    await db
+      .update(botRuntime)
+      .set({
+        state: {
+          ...(rt?.state as Record<string, unknown>),
+          sell: {
+            status: "selling",
+            n: {},
+            proceeds: "0",
+            waiting: {},
+            rejects: {},
+            retryAt: {},
+            ...sell,
+          },
+        },
+      })
+      .where(eq(botRuntime.botId, botId));
+  }
+
+  const books100 = () => ({ vNVDA_vUSDC: deep("100"), vAAPL_vUSDC: deep("50") });
+  const nvdaSells = (gw: FakeGateway) =>
+    gw.received.filter((o) => o.tag.startsWith("close:sell:") && o.market === "vNVDA_vUSDC");
+
+  it("an old given-up unknown order already reported to the strategy does not block selling (DEC-416)", async () => {
+    const gw = new FakeGateway();
+    const { botId, accountId } = await seedStopping({ NVDA: "1" }, true);
+    await unknownRow(botId, accountId, `old-gave-up-${botId}`, true);
+    const e = engineWith(gw, "sell-416-old", books100);
+    await rounds(e, 10, async () => (await sellRows(botId)).length > 0);
+    expect((await sellRows(botId)).map((o) => o.tag)).toEqual(["close:sell:NVDA:1"]);
+    expect((await decisions(botId)).map((x) => x.decision)).not.toContain("Waiting: earlier order");
+    await e.stop();
+    await retire(botId);
+  });
+
+  it("a fresh unknown order on that market holds the sell, with one Decisions line and no reject counted (DEC-416)", async () => {
+    const gw = new FakeGateway();
+    const { botId, accountId } = await seedStopping({ NVDA: "1" }, true);
+    await unknownRow(botId, accountId, `fresh-unknown-${botId}`, false);
+    const e = engineWith(gw, "sell-416-fresh", books100);
+    // Đủ nhiều nhịp 60 s để lệnh bán được dựng và bị giữ nhiều lần.
+    await rounds(e, 8);
+    expect(await sellRows(botId)).toEqual([]);
+    const sell = await sellOf(botId);
+    expect(sell?.status).toBe("selling");
+    expect(sell?.n.NVDA ?? 0).toBeGreaterThan(1);
+    expect(sell?.rejects.NVDA ?? 0).toBe(0);
+    expect((await decisions(botId)).filter((x) => x.decision === "Waiting: earlier order")).toEqual(
+      [
+        {
+          decision: "Waiting: earlier order",
+          why: "NVDA: waiting for an earlier order on vNVDA_vUSDC to settle. Other stocks keep selling.",
+        },
+      ],
+    );
+    await e.stop();
+    await retire(botId);
+  });
+
+  it("an engine restart mid-sell does not feed sellStop again and keeps the 24 h start (DEC-416)", async () => {
+    const gw = new FakeGateway();
+    const { botId } = await seedStopping({ NVDA: "1" }, true);
+    const since = clock - 2 * 3_600_000;
+    await seedSelling(botId, { since, n: { NVDA: 2 }, proceeds: "50" });
+    const e = engineWith(gw, "sell-416-restart", books100);
+    await rounds(e, 10, async () => (await sellRows(botId)).length > 0);
+    // Đánh số tiếp từ state đã lưu: không có `sellStop` mới (sẽ đặt lại `n` và `since`).
+    expect((await sellRows(botId)).map((o) => o.tag)).toEqual(["close:sell:NVDA:3"]);
+    expect(await sellOf(botId)).toMatchObject({ since, status: "selling", proceeds: "50" });
+    await e.stop();
+    await retire(botId);
+  });
+
+  it("sells from the bid side when the book has bids but no asks (DEC-416)", async () => {
+    const gw = new FakeGateway();
+    const { botId } = await seedStopping({ NVDA: "1" }, true);
+    const asked: string[] = [];
+    const e = engineWithExtras(
+      gw,
+      "sell-416-bids",
+      // `orderbook` (main.ts) trả null khi một phía rỗng.
+      () => ({ vNVDA_vUSDC: null, vAAPL_vUSDC: deep("50") }),
+      {
+        bids: (market) => {
+          asked.push(market);
+          return Promise.resolve(
+            market === "vNVDA_vUSDC" ? { bid: "100", bidNotional: "100000" } : null,
+          );
+        },
+      },
+    );
+    await rounds(e, 10, async () => (await sellRows(botId)).length > 0);
+    expect((await sellRows(botId)).map((o) => [o.tag, dec(o.size).toString()])).toEqual([
+      ["close:sell:NVDA:1", "1"],
+    ]);
+    expect(asked).toContain("vNVDA_vUSDC");
+    expect((await decisions(botId)).map((x) => x.decision)).not.toContain("Waiting: no bids");
+    await e.stop();
+    await retire(botId);
+  });
+
+  it("a HALT market waits without counting rejects, then sells when SoDEX trades it again (DEC-416)", async () => {
+    const gw = new FakeGateway();
+    const { botId } = await seedStopping({ NVDA: "1" }, true);
+    let status: "TRADING" | "HALT" = "HALT";
+    const e = engineWithExtras(gw, "sell-416-halt", books100, {
+      symbolStatus: (m) => Promise.resolve(m === "vNVDA_vUSDC" ? status : "TRADING"),
+    });
+    await rounds(e, 8);
+    expect(await sellRows(botId)).toEqual([]);
+    const sell = await sellOf(botId);
+    expect(sell?.status).toBe("selling");
+    expect(sell?.rejects).toEqual({});
+    expect(
+      (await decisions(botId)).filter((x) => x.decision === "Waiting: trading paused"),
+    ).toHaveLength(1);
+    status = "TRADING";
+    await rounds(e, 5, async () => (await sellRows(botId)).length > 0);
+    expect((await sellRows(botId)).map((o) => o.tag)).toEqual(["close:sell:NVDA:1"]);
+    await e.stop();
+    await retire(botId);
+  });
+
+  it("a DeskLabs-internal reject (SELF_TRADE_BLOCKED) does not count toward the 3-reject give-up (DEC-416)", async () => {
+    const { eq } = await import("drizzle-orm");
+    const gw = new FakeGateway();
+    const { botId, accountId } = await seedStopping({ NVDA: "1" }, true);
+    // Lệnh mua đang mở của chính account ở 100 (bot khác, đã dừng): lệnh bán ở 100 sẽ khớp với nó.
+    const [own] = await db.select().from(bots).where(eq(bots.id, botId));
+    const [other] = await db
+      .insert(bots)
+      .values({
+        userId: own?.userId ?? "",
+        sodexAccountId: accountId,
+        strategy: "spot_grid",
+        market: "vNVDA_vUSDC",
+        engine: "spot",
+        name: "Other",
+        state: "stopped",
+      })
+      .returning();
+    await db.insert(orders).values({
+      botId: other?.id ?? "",
+      sodexAccountId: accountId,
+      clOrdId: `own-buy-${botId}`,
+      market: "vNVDA_vUSDC",
+      engine: "spot",
+      side: "buy",
+      type: "limit",
+      timeInForce: "GTC",
+      price: "100",
+      size: "1",
+      status: "open",
+      reduceOnly: false,
+      tag: "grid:1:buy",
+      epoch: 1,
+    });
+    const e = engineWith(gw, "sell-416-self", books100);
+    // Mỗi lần bị chặn chờ 5 phút: khoảng 30 phút đủ cho hơn 3 lần.
+    await rounds(e, 30);
+    const blocked = (await sellRows(botId)).filter((o) => o.rejectCode === "SELF_TRADE_BLOCKED");
+    expect(blocked.length).toBeGreaterThan(3);
+    expect(nvdaSells(gw).filter((o) => blocked.some((x) => x.clOrdId === o.clOrdID))).toEqual([]);
+    const sell = await sellOf(botId);
+    expect(sell?.status).toBe("selling");
+    expect(sell?.rejects.NVDA ?? 0).toBe(0);
+    expect((await botState(botId))?.state).toBe("stopping");
+    await e.stop();
+    await retire(botId);
+  });
+
+  it("a SoDEX reject of a sell counts toward the give-up (DEC-416)", async () => {
+    const gw = new FakeGateway();
+    gw.reject = { code: "-1", message: "rejected" };
+    const { botId } = await seedStopping({ NVDA: "1" }, true);
+    const e = engineWith(gw, "sell-416-sodex", books100);
+    await rounds(e, 10, async () => (await sellRows(botId)).length > 0);
+    expect((await sellOf(botId))?.rejects.NVDA).toBe(1);
+    await e.stop();
+    await retire(botId);
+  });
+
+  /**
+   * Trạng thái bot đổi đúng lúc engine lưu state của bước chiến lược (cùng transaction, trước `#execute`): như Stop chen
+   * vào giữa bước. Trigger chỉ cho đúng bot này và chỉ khi state đổi (ghi epoch lúc nạp không tính).
+   */
+  async function flipOnPersist(botId: string, to: "stopping" | "stopped") {
+    const { sql } = await import("drizzle-orm");
+    const fn = `flip_${botId.replaceAll("-", "")}`;
+    await db.execute(
+      sql.raw(`create function ${fn}() returns trigger language plpgsql as $$
+        begin
+          if new.bot_id = '${botId}' and (tg_op = 'INSERT' or new.state is distinct from old.state) then
+            update bots set state = '${to}' where id = new.bot_id;
+          end if;
+          return new;
+        end $$`),
+    );
+    await db.execute(
+      sql.raw(
+        `create trigger ${fn} after insert or update on bot_runtime for each row execute function ${fn}()`,
+      ),
+    );
+    return async () => {
+      await db.execute(sql.raw(`drop trigger if exists ${fn} on bot_runtime`));
+      await db.execute(sql.raw(`drop function if exists ${fn}()`));
+    };
+  }
+
+  it("#execute drops a close:sell: produced while stopping once the bot is stopped (DEC-255, DEC-416)", async () => {
+    const gw = new FakeGateway();
+    const { botId } = await seedStopping({ NVDA: "1" }, true);
+    await seedSelling(botId, { since: clock - 60_000 });
+    const drop = await flipOnPersist(botId, "stopped");
+    try {
+      const e = engineWith(gw, "sell-416-dec255-sell", books100);
+      const produced = async () => (await sellOf(botId))?.n.NVDA !== undefined;
+      await rounds(e, 10, produced);
+      // Chiến lược đã dựng lệnh bán (`n` tăng) nhưng bot đã `stopped` lúc gửi: không ghi, không tới SoDEX.
+      expect(await produced()).toBe(true);
+      expect((await botState(botId))?.state).toBe("stopped");
+      expect(await sellRows(botId)).toEqual([]);
+      expect(nvdaSells(gw).filter((o) => o.tag === "close:sell:NVDA:1")).toEqual([]);
+      await e.stop();
+    } finally {
+      await drop();
+    }
+  });
+
+  it("#execute drops a strategy buy once the bot is stopping, even with Sell and stop chosen (DEC-255, DEC-416)", async () => {
+    const { eq } = await import("drizzle-orm");
+    const gw = new FakeGateway();
+    const seeded = await seedBot("running", INDEX);
+    const b = await botState(seeded.botId);
+    const seededAt = clock - 86_400_000;
+    // Bot đang chạy, toàn tiền mặt, lần rebalance cuối từ lâu: nhịp có sổ đầu tiên mua cả hai mã.
+    await db.insert(botRuntime).values({
+      botId: seeded.botId,
+      versionId: b?.activeVersionId ?? "",
+      epoch: 1,
+      state: {
+        phase: "running",
+        prices: { vNVDA_vUSDC: "100", vAAPL_vUSDC: "50" },
+        holdings: { NVDA: "0", AAPL: "0" },
+        cash: "1000",
+        fees: "0",
+        pending: {},
+        rebalances: 1,
+        lastRebalanceAt: seededAt,
+        round: 1,
+        building: null,
+        cost: { NVDA: "0", AAPL: "0" },
+        realized: { NVDA: "0", AAPL: "0" },
+      },
+    });
+    await db.update(bots).set({ closeOnStop: true }).where(eq(bots.id, seeded.botId));
+    const drop = await flipOnPersist(seeded.botId, "stopping");
+    try {
+      const e = engineWith(gw, "sell-416-dec255-buy", books100);
+      await rounds(e, 6, async () => (await botState(seeded.botId))?.state !== "running");
+      await rounds(e, 4);
+      expect((await botState(seeded.botId))?.state).not.toBe("running");
+      const rows = await db.select().from(orders).where(eq(orders.botId, seeded.botId));
+      expect(rows.filter((o) => o.side === "buy")).toEqual([]);
+      expect(
+        gw.received.filter(
+          (o) => o.side === "buy" && ["vNVDA_vUSDC", "vAAPL_vUSDC"].includes(o.market),
+        ),
+      ).toEqual([]);
+      // Chiến lược đã dựng lần rebalance (lệnh mua) trước khi lệnh bị bỏ: mốc rebalance đã đổi.
+      const after = (await runtimeState(seeded.botId)) as unknown as { lastRebalanceAt: number };
+      expect(after.lastRebalanceAt).toBeGreaterThan(seededAt);
+      await e.stop();
+    } finally {
+      await drop();
+      await retire(seeded.botId);
+    }
+  });
 });
 
 /**

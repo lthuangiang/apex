@@ -1030,6 +1030,17 @@ describe("Start again and Archive (DEC-84, DEC-86)", () => {
       (await client.request("GET", `/api/v1/bots/${index}`)).json(),
     );
     expect(detail.bot.selling).toBe(true);
+    // DEC-416: chiến lược báo bán xong (`sell.status = done`) mà engine còn đối soát (bot vẫn `stopping`): thôi "Selling…".
+    await env.pool.query(
+      `insert into bot_runtime (bot_id, version_id, state, epoch)
+       values ($1, (select id from bot_versions where bot_id = $1 order by version desc limit 1), $2::jsonb, 1)
+       on conflict (bot_id) do update set state = excluded.state`,
+      [index, JSON.stringify({ phase: "halted", sell: { status: "done", outcome: "sold" } })],
+    );
+    const done = botDetailSchema.parse(
+      (await client.request("GET", `/api/v1/bots/${index}`)).json(),
+    );
+    expect(done.bot).toMatchObject({ state: "stopping", selling: false });
 
     // Stop thường của bot Stock Index: giữ cổ phiếu.
     const kept = await bot("Index keep", "rebalancing", basket, stocks);

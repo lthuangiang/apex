@@ -55,6 +55,52 @@ export function formatMoney(value: string | null, signed = false): string | null
   return out?.replace("-", "−") ?? null;
 }
 
+/**
+ * Tiền đô có ký hiệu: "$1,234.56" / "−$1.69"; `signed` thêm "+" cho số dương. Dấu xét SAU khi làm tròn 2 chữ số
+ * (dựa vào `formatMoney`), nên −0.0004 ra "$0.00", không "−$0.00" (#634). null → null.
+ */
+export function formatUsd(value: string | null | undefined, signed = false): string | null {
+  if (value == null) return null;
+  const out = formatMoney(value, signed);
+  if (out === null) return null;
+  const sign = out.startsWith("−") || out.startsWith("+") ? out.slice(0, 1) : "";
+  return `${sign}$${out.slice(sign.length)}`;
+}
+
+/** Dấu của số tiền sau khi làm tròn 2 chữ số (−1 / 0 / 1), để tô màu khớp với chữ của `formatUsd`. */
+export function moneySign(value: string): -1 | 0 | 1 {
+  const out = formatMoney(value, true);
+  if (out === null) return 0;
+  if (out.startsWith("−")) return -1;
+  return out.startsWith("+") ? 1 : 0;
+}
+
+/** Ngưỡng dưới của `formatQuantity` (6 chữ số thập phân). */
+export const QTY_TINY = "0.000001";
+
+/**
+ * Số lượng (cổ phần quỹ, cổ phiếu): tối đa 6 chữ số thập phân, bỏ số 0 thừa nhưng giữ ít nhất 2 ("12.50", "0.402",
+ * "0.004042"). Nhỏ hơn 0.000001 mà khác 0 → "< 0.000001". `full` là giá trị gốc cho tooltip khi bị làm tròn (#634).
+ */
+export function formatQuantity(
+  value: string | null | undefined,
+): { text: string; full: string | null } | null {
+  if (value == null) return null;
+  const abs = value.replace(/^-/, "");
+  if (Number(abs) !== 0 && Number(abs) < Number(QTY_TINY)) {
+    return { text: `< ${QTY_TINY}`, full: value };
+  }
+  const text = formatDecimal(value, {
+    locale: LOCALE,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+    signDisplay: "negative",
+  })?.replace("-", "−");
+  if (text === undefined) return null;
+  const [, frac = ""] = abs.split(".");
+  return { text, full: frac.replace(/0+$/, "").length > 6 ? value : null };
+}
+
 /** Tỷ lệ thô (0.46) → "46%". */
 export function formatRatio(value: string | null, digits = 0): string | null {
   if (value === null) return null;
