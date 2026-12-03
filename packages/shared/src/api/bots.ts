@@ -28,6 +28,11 @@ export const LAUNCHED_STRATEGIES = [
 export const REBALANCING_SOLD_REASON = "rebalancing_sold";
 /** State không xác định được (còn lệnh IOC đang chờ, hoặc state không đọc được). */
 export const REBALANCING_UNKNOWN_REASON = "rebalancing_unknown";
+/**
+ * Số dư Spot thật thấp hơn số cổ phiếu trong state quá một `stepSize` (người dùng đã bán trên SoDEX sau khi Stop, #647):
+ * không Start again, tạo index mới nếu muốn đầu tư tiếp. Không đọc được số dư / market vẫn là `rebalancing_unknown`.
+ */
+export const REBALANCING_SPOT_SHORT_REASON = "rebalancing_spot_short";
 /** Bot đã dừng vì hết ngân sách mua (`BUDGET_DONE`): không Start again, tạo bot mới nếu muốn tiếp tục. */
 export const REBALANCING_BUDGET_DONE_REASON = "rebalancing_budget_done";
 /**

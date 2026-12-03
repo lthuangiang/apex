@@ -899,6 +899,41 @@ describe("Portfolio › My Wealth (#592)", () => {
       ).toBeVisible();
     });
 
+    it("#647: below-minimum Spot remainder gets a note; Start again explains it continues", async () => {
+      const base = mixedIndexes();
+      const [chipsIdx, ...rest] = base.stopped;
+      if (chipsIdx === undefined) throw new Error("fixture");
+      const [nvda, ...others] = chipsIdx.stocks;
+      const body = {
+        ...base,
+        stopped: [
+          { ...chipsIdx, stocks: [{ ...nvda, spotNow: "0.001", belowMinOrder: true }, ...others] },
+          ...rest,
+        ],
+      };
+      state.wealth = { kind: "ok", body: full() };
+      state.indexes = { kind: "ok", body };
+      show();
+      const chips = await screen.findByRole("article", { name: "Chips" });
+      const t = table("Stocks in Chips");
+      const rowOf = (tk: string) => {
+        const tr = within(t).getAllByText(tk)[0]?.closest("tr") ?? null;
+        if (tr === null) throw new Error(tk);
+        return within(tr);
+      };
+      const note = "Below SoDEX's minimum order, can't be sold";
+      expect(rowOf("NVDA").getByText(note)).toBeVisible();
+      expect(rowOf("AMD").queryByText(note)).toBeNull();
+      fireEvent.click(within(chips).getByRole("button", { name: "Start again" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(
+        within(dialog).getByText(
+          "It continues from the stocks this bot holds and doesn't buy the basket again. Cost basis and buy plan progress carry over. DeskLabs checks your SoDEX Spot balance first.",
+        ),
+      ).toBeVisible();
+      expect(within(dialog).queryByText(/fresh session/)).toBeNull();
+    });
+
     it("only stopped indexes: stopped cards, funds-only totals, no invite card", async () => {
       state.wealth = { kind: "ok", body: full() };
       state.indexes = {

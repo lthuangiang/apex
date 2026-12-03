@@ -139,9 +139,9 @@ const indexes = (): StockIndexPortfolioResponse => ({
       stoppedAt: "2026-11-30T05:00:00.000Z",
       holdingsAtStop: 3,
       stocks: [
-        { ...stock("NVDA", "0.402", 40, "148.12"), spotNow: "0.402" },
-        { ...stock("AMD", "0.12", 30, "201.5"), spotNow: null },
-        { ...stock("TSM", "0.087", 30, "290.07"), spotNow: "0.05" },
+        { ...stock("NVDA", "0.402", 40, "148.12"), spotNow: "0.402", belowMinOrder: false },
+        { ...stock("AMD", "0.12", 30, "201.5"), spotNow: null, belowMinOrder: null },
+        { ...stock("TSM", "0.087", 30, "290.07"), spotNow: "0.05", belowMinOrder: false },
       ],
       cash: "0.42",
       rules: {

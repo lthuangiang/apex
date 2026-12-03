@@ -1,6 +1,6 @@
 "use client";
 
-import { BotState, type StockIndexPortfolioResponse } from "@drift/shared";
+import { BotState, type StockIndexPortfolioResponse, Strategy } from "@drift/shared";
 import { DataTable, Skeleton, StatusPill } from "@drift/ui";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
@@ -23,7 +23,10 @@ type Data = StockIndexPortfolioResponse;
 type IndexEntry = Data["indexes"][number];
 type StoppedIndex = Data["stopped"][number];
 type Rules = NonNullable<IndexEntry["rules"]>;
-type Holding = IndexEntry["stocks"][number] & { spotNow?: string | null };
+type Holding = IndexEntry["stocks"][number] & {
+  spotNow?: string | null;
+  belowMinOrder?: boolean | null;
+};
 
 /** "$1,234.56" / "−$1.69"; dấu xét sau khi làm tròn (#634). */
 const usd = formatUsd;
@@ -291,7 +294,16 @@ export function IndexStocksTable({
                 key: "spotNow",
                 header: t("table.spotNow"),
                 numeric: true,
-                cell: (r: Row) => stockCell(r, (s) => <Quantity value={s.spotNow ?? null} />),
+                cell: (r: Row) =>
+                  stockCell(r, (s) => (
+                    <div className="flex flex-col items-end">
+                      <Quantity value={s.spotNow ?? null} />
+                      {/* #647: số lẻ dưới mức lệnh tối thiểu SoDEX không bán được. */}
+                      {s.belowMinOrder === true ? (
+                        <span className="text-xs text-ink-2">{t("table.belowMin")}</span>
+                      ) : null}
+                    </div>
+                  )),
               },
             ]
           : []),
@@ -369,7 +381,12 @@ function IndexCard({ idx }: { idx: IndexEntry }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <BotControls
-            bot={{ id: idx.botId, name: idx.name, state: idx.state }}
+            bot={{
+              id: idx.botId,
+              name: idx.name,
+              state: idx.state,
+              strategy: Strategy.rebalancing,
+            }}
             controls={["edit"]}
             refetch={[STOCK_INDEX_PORTFOLIO_KEY]}
             labels={{ edit: t("edit") }}
@@ -441,7 +458,12 @@ function StoppedCard({ idx }: { idx: StoppedIndex }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <BotControls
-            bot={{ id: idx.botId, name: idx.name, state: BotState.stopped }}
+            bot={{
+              id: idx.botId,
+              name: idx.name,
+              state: BotState.stopped,
+              strategy: Strategy.rebalancing,
+            }}
             controls={["start"]}
             refetch={[STOCK_INDEX_PORTFOLIO_KEY]}
             labels={{ start: t("startAgain") }}

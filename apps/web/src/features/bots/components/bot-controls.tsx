@@ -7,6 +7,7 @@ import {
   botSummarySchema,
   BotState,
   type BotSummary,
+  Strategy,
 } from "@drift/shared";
 import { Button, ConfirmDialog } from "@drift/ui";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
@@ -47,7 +48,8 @@ export function BotControls({
   refetch,
   labels,
 }: {
-  bot: Pick<BotSummary, "id" | "name" | "state">;
+  /** `strategy` chọn câu của hộp Start cho bot đã dừng (Rebalancing chạy tiếp từ cổ phiếu đang giữ, DEC-412 / #647). */
+  bot: Pick<BotSummary, "id" | "name" | "state" | "strategy">;
   /** Nút nào được phép hiện (mỗi nút chỉ hiện khi trạng thái hiện tại cho phép). */
   controls: readonly BotControl[];
   /** Query cần đọc lại sau thao tác (ví dụ My Wealth), ngoài bot và danh sách bot. */
@@ -180,7 +182,13 @@ export function BotControls({
           dialog === "stop"
             ? [t("stopDialog.stockIndexChoice"), t("stopDialog.noNew"), t("env")]
             : [
-                ...(bot.state === BotState.stopped ? [t("startDialog.again")] : []),
+                ...(bot.state === BotState.stopped
+                  ? [
+                      bot.strategy === Strategy.rebalancing
+                        ? t("startDialog.againStockIndex")
+                        : t("startDialog.again"),
+                    ]
+                  : []),
                 t("startDialog.limits"),
                 t("env"),
               ]

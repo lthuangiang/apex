@@ -4,6 +4,7 @@ import {
   REBALANCING_BUY_PLAN_LOCKED_REASON,
   REBALANCING_INVESTMENT_LOCKED_REASON,
   REBALANCING_SOLD_REASON,
+  REBALANCING_SPOT_SHORT_REASON,
   REBALANCING_STOPPED_BY_RULE_REASON,
   REBALANCING_UNKNOWN_REASON,
 } from "@drift/shared";
@@ -38,6 +39,8 @@ export function useBotErrorText() {
       const reason = (e.details as { reason?: unknown }).reason;
       if (reason === REBALANCING_SOLD_REASON) return tf("rebalancingSold");
       if (reason === REBALANCING_UNKNOWN_REASON) return tf("rebalancingUnknown");
+      // #647: số dư Spot thật thấp hơn sổ bot (đã bán trên SoDEX) có câu riêng, không dùng "orders may still be settling".
+      if (reason === REBALANCING_SPOT_SHORT_REASON) return tf("rebalancingSpotShort");
       if (reason === REBALANCING_BUDGET_DONE_REASON) return tf("rebalancingBudgetDone");
       if (reason === REBALANCING_STOPPED_BY_RULE_REASON) return tf("rebalancingStoppedByRule");
     }

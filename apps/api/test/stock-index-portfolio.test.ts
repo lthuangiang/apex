@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { stockIndexPortfolioResponseSchema } from "@drift/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { belowMinOrderOf } from "../src/modules/portfolio/stock-indexes";
+
 import { signIn, startTestEnv, TestClient, type TestEnv } from "./helpers";
 
 // Tests cho GET /api/v1/portfolio/stock-indexes (#632, DEC-413).
@@ -464,6 +466,7 @@ describe("GET /api/v1/portfolio/stock-indexes", () => {
         price: "100",
         value: "50",
         spotNow: "0.3",
+        belowMinOrder: false,
       },
       {
         ticker: "AAPL",
@@ -474,6 +477,7 @@ describe("GET /api/v1/portfolio/stock-indexes", () => {
         price: "200",
         value: "20",
         spotNow: "0",
+        belowMinOrder: null,
       },
     ]);
     expect(stopped?.cash).toBe("0.42");
@@ -485,6 +489,33 @@ describe("GET /api/v1/portfolio/stock-indexes", () => {
       buyPlan: null,
       reserve: null,
     });
+  });
+
+  it("#647: a Spot remainder below SoDEX's minimum order is flagged belowMinOrder", async () => {
+    env.prices.clear();
+    const email = "si-stopped-dust@example.com";
+    const { client, sodexAccountId } = await signedInUser(email);
+    await insertBot(await userIdOf(email), sodexAccountId, "Dust", "stopped", STOCK_CONFIG, {
+      holdings: { NVDA: "0.5", AAPL: "0.1" },
+      cash: "0.1",
+    });
+    // Mock: minQuantity 0.0001, minNotional 5. NVDA 0.001 × 100 = 0.1 < 5 → không bán được; AAPL có số dư nhưng chưa
+    // có giá → không biết (null).
+    env.sodex.setHistory(ADDRESS, {
+      spotBalances: [
+        { coin: "vNVDA", total: "0.001", locked: "0" },
+        { coin: "vAAPL", total: "0.1", locked: "0" },
+      ],
+    });
+    env.prices.set("vNVDA_vUSDC", { price: "100", at: Date.now() });
+    const res = await client.request("GET", "/api/v1/portfolio/stock-indexes");
+    expect(res.statusCode).toBe(200);
+    const data = stockIndexPortfolioResponseSchema.parse(res.json());
+    const stocks = data.stopped[0]?.stocks ?? [];
+    expect(stocks.map((x) => [x.ticker, x.spotNow, x.belowMinOrder])).toEqual([
+      ["NVDA", "0.001", true],
+      ["AAPL", "0.1", null],
+    ]);
   });
 
   it("DEC-417: Spot balance read failure → spotNow null (Not available), never 0", async () => {
@@ -505,9 +536,9 @@ describe("GET /api/v1/portfolio/stock-indexes", () => {
     expect(res.statusCode).toBe(200);
     const data = stockIndexPortfolioResponseSchema.parse(res.json());
     const stocks = data.stopped[0]?.stocks ?? [];
-    expect(stocks.map((x) => [x.ticker, x.holding, x.spotNow])).toEqual([
-      ["NVDA", "0.5", null],
-      ["AAPL", "0", null],
+    expect(stocks.map((x) => [x.ticker, x.holding, x.spotNow, x.belowMinOrder])).toEqual([
+      ["NVDA", "0.5", null, null],
+      ["AAPL", "0", null, null],
     ]);
     // Không có giá → value null, không phải 0.
     expect(stocks[0]?.value).toBeNull();
@@ -633,5 +664,21 @@ describe("GET /api/v1/portfolio/stock-indexes", () => {
     const client = new TestClient(env.app);
     const res = await client.request("GET", "/api/v1/portfolio/stock-indexes");
     expect(res.statusCode).toBe(401);
+  });
+});
+
+describe("belowMinOrderOf (#647)", () => {
+  const rules = { minQuantity: "0.001", minNotional: "5" };
+  it("true below minQuantity or minNotional, false when sellable", () => {
+    expect(belowMinOrderOf("0.0005", "100000", rules)).toBe(true);
+    expect(belowMinOrderOf("0.01", "100", rules)).toBe(true);
+    expect(belowMinOrderOf("0.05", "100", rules)).toBe(false);
+    expect(belowMinOrderOf("0.001", "5000", rules)).toBe(false);
+  });
+  it("null when the balance is 0 or the balance, price or rules are unknown", () => {
+    expect(belowMinOrderOf("0", "100", rules)).toBeNull();
+    expect(belowMinOrderOf(null, "100", rules)).toBeNull();
+    expect(belowMinOrderOf("0.01", null, rules)).toBeNull();
+    expect(belowMinOrderOf("0.01", "100", undefined)).toBeNull();
   });
 });

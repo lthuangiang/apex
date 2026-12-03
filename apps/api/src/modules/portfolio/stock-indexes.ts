@@ -393,6 +393,28 @@ interface RealSpot {
   balances: Map<string, string>;
   /** market → baseCoin. */
   baseCoin: Map<string, string>;
+  /** market → mức lệnh tối thiểu của SoDEX (#647). */
+  minOrder: Map<string, MinOrder>;
+}
+
+interface MinOrder {
+  minQuantity: string;
+  minNotional: string;
+}
+
+/**
+ * #647: số dư Spot thật dưới mức lệnh tối thiểu của market (không bán được). null khi số dư = 0 hoặc thiếu số dư, giá
+ * hay quy tắc market (không đoán).
+ */
+export function belowMinOrderOf(
+  spotNow: string | null,
+  price: string | null,
+  rules: MinOrder | undefined,
+): boolean | null {
+  if (spotNow === null || price === null || rules === undefined) return null;
+  const qty = dec(spotNow);
+  if (!qty.gt(0)) return null;
+  return qty.lt(rules.minQuantity) || qty.mul(price).lt(rules.minNotional);
 }
 
 /**
@@ -418,9 +440,15 @@ async function realSpotByAccount(
     deps.log.warn({ err: err instanceof Error ? err.message : "unknown" }, msg);
   };
   let baseCoin: Map<string, string>;
+  let minOrder: Map<string, MinOrder>;
   try {
     const symbols = await deps.rest.getSpotSymbols();
     baseCoin = new Map(symbols.map((x) => [x.name, x.baseCoin] as const));
+    minOrder = new Map(
+      symbols.map(
+        (x) => [x.name, { minQuantity: x.minQuantity, minNotional: x.minNotional }] as const,
+      ),
+    );
   } catch (err) {
     warn(err, "stock indexes: spot symbols read failed");
     return out;
@@ -432,6 +460,7 @@ async function realSpotByAccount(
         out.set(a.id, {
           balances: new Map(balances.map((b) => [b.coin, b.total] as const)),
           baseCoin,
+          minOrder,
         });
       } catch (err) {
         warn(err, "stock indexes: spot balances read failed");
@@ -486,7 +515,8 @@ async function stoppedIndexes(
       // Đã đọc được số dư mà account không có dòng coin này = số dư thật là 0 (không phải đoán).
       const spotNow =
         spot === undefined || coin === undefined ? null : (spot.balances.get(coin) ?? "0");
-      return { ...h, spotNow };
+      const rules = market === undefined ? undefined : spot?.minOrder.get(market);
+      return { ...h, spotNow, belowMinOrder: belowMinOrderOf(spotNow, h.price, rules) };
     });
     const at = stoppedAt.get(r.bot.id);
     out.push({
