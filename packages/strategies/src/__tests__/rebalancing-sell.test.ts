@@ -10,7 +10,7 @@ import {
   type RebalancingState,
 } from "../rebalancing";
 import { rebalancingSchema, type RebalancingConfig } from "../rebalancing/schema";
-import { isDust, sellSize, SELL_REJECT_WAIT_MS } from "../rebalancing/sell";
+import { isDust, sellSize, SELL_REJECT_WAIT_MS, SELL_WAIT_UNKNOWN } from "../rebalancing/sell";
 
 // #615 PR2 (DEC-409): "Sell and stop" của Stock Index. Hàm thuần, thời gian / giá / sổ lệnh cố định.
 
@@ -289,7 +289,7 @@ describe("S6 Sell and stop (DEC-409)", () => {
     let at = T0 + MIN;
     for (let k = 1; k <= 3; k++) {
       const id = clOrdId("bot-index", 3, `close:sell:NVDA:${String(k)}`);
-      const r = step(s, { type: "orderReject", at, clOrdID: id, code: "REJECTED" });
+      const r = step(s, { type: "orderReject", at, clOrdID: id, code: "REJECTED", sodex: true });
       expect(r.actions.some((a) => a.type === "pause" || a.type === "stop")).toBe(false);
       s = r.state;
       if (k === 3) {
@@ -354,5 +354,108 @@ describe("S6 Sell and stop (DEC-409)", () => {
     expect(late.actions).toEqual([]);
     expect(late.state.holdings.NVDA).toBe("9");
     expect(step(late.state, timer(T0 + SELL_MAX_MS + 17 * MIN, BOOKS)).actions).toEqual([]);
+  });
+
+  // ── DEC-416 (#635 mục 4) ──────────────────────────────────────────────────────────────────────────────────────────
+
+  it("sells from the bid side when the ask side is empty (engine sends bids only)", () => {
+    const a = step(held({ NVDA: "10" }), { type: "sellStop", at: T0 });
+    const r = step(a.state, {
+      type: "timer",
+      at: T0 + MIN,
+      books: { vNVDA_vUSDC: null, vAAPL_vUSDC: book("50") },
+      bids: { vNVDA_vUSDC: { bid: "100", bidNotional: "1000" } },
+    });
+    // 25% × 1000 / 100 = 2.5 ở 100 × 0.997 = 99.7.
+    expect(places(r.actions).map((o) => [o.tag, o.quantity, o.price])).toEqual([
+      ["close:sell:NVDA:1", "2.5", "99.7"],
+    ]);
+    expect(logs(r.actions)).toEqual([]);
+  });
+
+  it("a HALT market waits (logged once) without counting a reject, then sells when trading resumes", () => {
+    const halted = {
+      ...ctx,
+      rules: { ...ctx.rules, vNVDA_vUSDC: { ...rules, status: "HALT" as const } },
+    };
+    const a = rebalancing.step(cfg(), held({ NVDA: "10" }), { type: "sellStop", at: T0 }, halted);
+    const r = rebalancing.step(cfg(), a.state, timer(T0 + MIN, BOOKS), halted);
+    expect(places(r.actions)).toEqual([]);
+    expect(logs(r.actions)).toEqual([
+      {
+        decision: "Waiting: trading paused",
+        why: "NVDA: SoDEX has paused trading in this stock. Selling goes on when it reopens. Other stocks keep selling.",
+      },
+    ]);
+    expect(r.state.sell?.rejects).toEqual({});
+    let s = r.state;
+    for (let k = 2; k <= 10; k++) {
+      const again = rebalancing.step(cfg(), s, timer(T0 + k * MIN, BOOKS), halted);
+      expect(again.actions).toEqual([]);
+      s = again.state;
+    }
+    expect(s.sell?.status).toBe("selling");
+    const trading = {
+      ...ctx,
+      rules: { ...ctx.rules, vNVDA_vUSDC: { ...rules, status: "TRADING" as const } },
+    };
+    const back = rebalancing.step(cfg(), s, timer(T0 + 11 * MIN, BOOKS), trading);
+    expect(places(back.actions).map((o) => o.tag)).toEqual(["close:sell:NVDA:1"]);
+  });
+
+  it("a DeskLabs-internal reject waits and retries but never counts toward the 3-reject give-up", () => {
+    let s = startAndTick(held({ NVDA: "10" })).state;
+    let at = T0 + MIN;
+    for (let k = 1; k <= 5; k++) {
+      const id = clOrdId("bot-index", 3, `close:sell:NVDA:${String(k)}`);
+      const r = step(s, { type: "orderReject", at, clOrdID: id, code: "SELF_TRADE_BLOCKED" });
+      expect(r.actions).toEqual([]);
+      s = r.state;
+      expect(s.sell?.rejects.NVDA ?? 0).toBe(0);
+      expect(s.sell?.status).toBe("selling");
+      at += SELL_REJECT_WAIT_MS;
+      const retry = step(s, timer(at, BOOKS));
+      expect(places(retry.actions).map((o) => o.tag)).toEqual([`close:sell:NVDA:${String(k + 1)}`]);
+      s = retry.state;
+    }
+  });
+
+  it("an engine hold for an earlier unknown order logs one line, counts no reject, and clears once a sell goes out", () => {
+    let s = startAndTick(held({ NVDA: "10" })).state;
+    const wait = {
+      decision: "Waiting: earlier order",
+      why: "NVDA: waiting for an earlier order on vNVDA_vUSDC to settle. Other stocks keep selling.",
+    };
+    let at = T0 + MIN;
+    const lines: { decision: string; why: string }[] = [];
+    for (let k = 1; k <= 4; k++) {
+      const id = clOrdId("bot-index", 3, `close:sell:NVDA:${String(k)}`);
+      const r = step(s, { type: "orderReject", at, clOrdID: id, code: SELL_WAIT_UNKNOWN });
+      lines.push(...logs(r.actions));
+      s = r.state;
+      // Thử lại ngay nhịp sau, không chờ 5 phút; Decisions không lặp.
+      at += MIN;
+      const next = step(s, timer(at, BOOKS));
+      expect(places(next.actions).map((o) => o.tag)).toEqual([`close:sell:NVDA:${String(k + 1)}`]);
+      lines.push(...logs(next.actions));
+      s = next.state;
+    }
+    expect(lines).toEqual([wait]);
+    expect(s.sell?.rejects.NVDA ?? 0).toBe(0);
+    // Lệnh bán thật đi (SoDEX nhận, IOC không khớp): hết đợt chờ, lần giữ sau ghi lại một dòng.
+    const done = step(s, {
+      type: "orderDone",
+      at,
+      clOrdID: clOrdId("bot-index", 3, "close:sell:NVDA:5"),
+    });
+    expect(done.state.sell?.waiting.NVDA).toBeUndefined();
+    const t = step(done.state, timer(at + MIN, BOOKS));
+    const held2 = step(t.state, {
+      type: "orderReject",
+      at: at + MIN,
+      clOrdID: clOrdId("bot-index", 3, "close:sell:NVDA:6"),
+      code: SELL_WAIT_UNKNOWN,
+    });
+    expect(logs(held2.actions)).toEqual([wait]);
   });
 });

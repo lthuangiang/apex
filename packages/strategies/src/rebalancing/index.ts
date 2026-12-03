@@ -1443,7 +1443,7 @@ function soldLine(s: RebalancingState, o: RebalOrder): StrategyAction[] {
  */
 function settled(s: RebalancingState, o: RebalOrder): RebalancingState {
   const sell = s.sell ?? null;
-  if (o.close !== true || sell === null || sell.waiting[o.asset] !== "unsettled") return s;
+  if (o.close !== true || sell?.waiting[o.asset] !== "unsettled") return s;
   return { ...s, sell: { ...sell, waiting: without(sell.waiting, o.asset) } };
 }
 

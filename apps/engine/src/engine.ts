@@ -2142,11 +2142,10 @@ export class Engine {
   #setRuleStatus(r: Runner, market: string, status: "TRADING" | "HALT" | null): void {
     const cur = r.ctx.rules[market];
     if (cur === undefined || cur.status === (status ?? undefined)) return;
-    const { status: _old, ...rest } = cur;
-    r.ctx = {
-      ...r.ctx,
-      rules: { ...r.ctx.rules, [market]: status === null ? rest : { ...rest, status } },
-    };
+    const next: MarketRules = { ...cur };
+    if (status === null) delete next.status;
+    else next.status = status;
+    r.ctx = { ...r.ctx, rules: { ...r.ctx.rules, [market]: next } };
   }
 
   /** Đỉnh sổ lệnh của một market, dùng chung giữa các bot trong `BOOK_CACHE_MS`; đọc lỗi → null. */

@@ -160,7 +160,7 @@ export function waitLine(
     case "halt":
       return {
         decision: "Waiting: trading paused",
-        why: `${asset}: SoDEX has paused trading on ${market}. Selling goes on when it reopens. Other stocks keep selling.`,
+        why: `${asset}: SoDEX has paused trading in this stock. Selling goes on when it reopens. Other stocks keep selling.`,
       };
     case "unsettled":
       return {
