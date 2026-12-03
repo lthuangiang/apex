@@ -1,7 +1,7 @@
 import { dec, Decimal, ENTRY_DEPTH_SHARE, RoundMode, roundToStep } from "@drift/shared";
 
 import { meetsMinimum, roundPrice, roundQty } from "../core/rounding";
-import type { BookTop, MarketRules } from "../core/types";
+import type { BidTop, MarketRules } from "../core/types";
 
 import { money } from "./plan";
 
@@ -19,6 +19,17 @@ export const SELL_MAX_MS = 24 * 3_600_000;
 /** SoDEX từ chối lệnh bán của một mã: mã đó chờ chừng này rồi thử lại; quá `SELL_MAX_REJECTS` lần thì thôi bán mã đó. */
 export const SELL_REJECT_WAIT_MS = 5 * 60_000;
 export const SELL_MAX_REJECTS = 3;
+/**
+ * DEC-416: mã `orderReject` engine báo khi giữ lại một lệnh bán vì market đó còn lệnh `unknown` mà chiến lược chưa được
+ * báo kết thúc (quy tắc 7). Không phải SoDEX từ chối: không tính vào `SELL_MAX_REJECTS`, mã đó thử lại nhịp sau.
+ */
+export const SELL_WAIT_UNKNOWN = "EARLIER_ORDER_UNKNOWN";
+
+/**
+ * Lý do một mã đang chờ: `no_bids` sổ không có phía mua / đọc lỗi, `thin` 25% phía mua < tối thiểu, `halt` SoDEX tạm
+ * ngừng giao dịch market (HALT, DEC-416), `unsettled` lệnh trước ở market đó chưa rõ kết quả (DEC-416).
+ */
+export type SellWait = "no_bids" | "thin" | "halt" | "unsettled";
 
 /** Trạng thái "Sell and stop" trong state của S6. Thiếu / null = không bán. */
 export interface SellStop {
@@ -32,9 +43,12 @@ export interface SellStop {
   n: Record<string, number>;
   /** vUSDC về Spot từ các lệnh bán này (giá × khối lượng − phí). */
   proceeds: string;
-  /** Mã đang chờ (đã ghi Decisions một lần cho đợt chờ này): `no_bids` sổ rỗng / HALT, `thin` 25% phía mua < tối thiểu. */
-  waiting: Record<string, "no_bids" | "thin">;
-  /** Số lần SoDEX từ chối lệnh bán và lúc được thử lại của từng mã. */
+  /** Mã đang chờ (đã ghi Decisions một lần cho đợt chờ này), xem `SellWait`. */
+  waiting: Record<string, SellWait>;
+  /**
+   * Số lần SoDEX từ chối lệnh bán và lúc được thử lại của từng mã. Lệnh DeskLabs tự chặn (không phải SoDEX) chỉ đặt
+   * `retryAt`, không tăng `rejects` (DEC-416).
+   */
   rejects: Record<string, number>;
   retryAt: Record<string, number>;
 }
@@ -76,25 +90,27 @@ function minSellable(price: string, rules: MarketRules): Decimal {
 export type SellSize =
   | { kind: "sell"; price: string; quantity: string }
   | { kind: "dust" }
-  | { kind: "wait"; reason: "no_bids" | "thin" };
+  | { kind: "wait"; reason: "no_bids" | "thin" | "halt" };
 
 /**
  * Cỡ một lần bán của một mã: `min(holding, 25% × bidNotional 10 mức / bid)`, làm tròn xuống theo lot, ở giá
  * `bid × (1 − 0,3%)`. Không bao giờ quá số đang giữ. Lần này bị trần cắt mà phần còn lại sẽ thành phần lẻ không bán được
  * thì bớt lần này đi đúng một khối lượng tối thiểu để lần sau bán nốt (khi lần này vẫn đạt tối thiểu).
  * - `dust`: số đang giữ dưới mức tối thiểu (ở giá bán) → mã này xong, phần lẻ giữ lại.
- * - `wait`: `no_bids` khi không có sổ (rỗng / HALT / đọc lỗi), `thin` khi 25% phía mua nhỏ hơn mức tối thiểu.
+ * - `wait`: `halt` khi SoDEX báo market HALT (`rules.status`, DEC-416); `no_bids` khi không có phía mua (rỗng / đọc lỗi);
+ *   `thin` khi 25% phía mua nhỏ hơn mức tối thiểu. Chỉ cần phía mua: sổ có bid mà không có ask vẫn bán (DEC-416).
  */
 export function sellSize(
   holding: string,
-  book: BookTop | null,
+  book: BidTop | null,
   rules: MarketRules,
   fallbackPrice: string | null,
 ): SellSize {
-  if (book === null || !dec(book.bid).gt(0)) {
+  const halted = rules.status === "HALT";
+  if (halted || book === null || !dec(book.bid).gt(0)) {
     return isDust(holding, fallbackPrice, rules)
       ? { kind: "dust" }
-      : { kind: "wait", reason: "no_bids" };
+      : { kind: "wait", reason: halted ? "halt" : "no_bids" };
   }
   const price = sellPrice(book.bid, rules);
   const h = Decimal.max(0, dec(holding));
@@ -119,6 +135,40 @@ export const qtyText = (v: string): string =>
 /** "1.2 NVDA, 0.5 AAPL" (chỉ mã có số > 0). */
 export const amountsText = (list: readonly { asset: string; qty: string }[]): string =>
   list.map((x) => `${qtyText(x.qty)} ${x.asset}`).join(", ");
+
+/**
+ * Câu Decisions khi một mã bắt đầu chờ (một lần mỗi đợt chờ). "Waiting: no bids" (tiêu đề PM đã duyệt) và "Waiting: order
+ * book too thin" từ DEC-409; "Waiting: trading paused" và "Waiting: earlier order" mới (DEC-416, chờ PM duyệt).
+ */
+export function waitLine(
+  reason: SellWait,
+  asset: string,
+  market: string,
+  rules: MarketRules | undefined,
+): { decision: string; why: string } {
+  switch (reason) {
+    case "no_bids":
+      return {
+        decision: "Waiting: no bids",
+        why: `${asset}: the order book has no bids right now. Other stocks keep selling.`,
+      };
+    case "thin":
+      return {
+        decision: "Waiting: order book too thin",
+        why: `${asset}: 25% of the top 10 bid levels is below SoDEX's minimum of ${rules?.minNotional ?? ""}. Other stocks keep selling.`,
+      };
+    case "halt":
+      return {
+        decision: "Waiting: trading paused",
+        why: `${asset}: SoDEX has paused trading on ${market}. Selling goes on when it reopens. Other stocks keep selling.`,
+      };
+    case "unsettled":
+      return {
+        decision: "Waiting: earlier order",
+        why: `${asset}: waiting for an earlier order on ${market} to settle. Other stocks keep selling.`,
+      };
+  }
+}
 
 /** Câu Decisions "Selling" · "{T}: sold {q}; {left} left." (PM duyệt). */
 export const sellingWhy = (asset: string, sold: string, left: string): string =>
