@@ -286,6 +286,29 @@ for (const narrow of [false, true]) {
         }
       }
     }
+    // Review PM #644: "Funds you hold" chiếm cả hàng; ở 1280 / 1440 mọi cột hiện đủ (không cuộn trong khung, cột "24h"
+    // nằm trọn theo chiều ngang); ở 1024 và 390 bảng cuộn trong khung riêng, không cắt cột.
+    const funds = page.getByRole("table", { name: "Funds you hold" });
+    const fundsBox = await funds.evaluate((el) => {
+      let b: HTMLElement | null = el.parentElement;
+      while (b !== null && getComputedStyle(b).overflowX !== "auto") b = b.parentElement;
+      return b === null ? null : { overflow: b.scrollWidth - b.clientWidth };
+    });
+    expect.soft(fundsBox, "funds table has its own scroll box").not.toBeNull();
+    // 1024: ~10 cột số không vừa ~670px (thiếu ~235px) nên bảng cuộn trong khung riêng (không cắt cột, trang không cuộn
+    // ngang); chờ PM chọn cách gộp cột cho 1024.
+    if (!narrow && info.project.name !== "w1024") {
+      expect.soft(fundsBox?.overflow ?? 1, "funds table fits its box").toBeLessThanOrEqual(0);
+      const head = await funds
+        .getByRole("columnheader", { name: "24h", exact: true })
+        .boundingBox();
+      const width = page.viewportSize()?.width ?? 0;
+      expect.soft(head, "funds 24h column is rendered").not.toBeNull();
+      if (head !== null) {
+        expect.soft(head.x, "funds 24h starts inside").toBeGreaterThanOrEqual(0);
+        expect.soft(head.x + head.width, "funds 24h ends inside").toBeLessThanOrEqual(width);
+      }
+    }
     const dir = process.env.MY_WEALTH_SHOTS;
     if (dir !== undefined && dir !== "")
       await page.screenshot({

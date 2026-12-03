@@ -25,7 +25,7 @@ function Signed({ value }: { value: string | null }) {
   return <span className={`font-semibold ${tone}`}>{text}</span>;
 }
 
-function Session({ status }: { status: string | null }) {
+export function Session({ status }: { status: string | null }) {
   const t = useTranslations("usMarket.quote.session");
   if (status === null) return <Missing />;
   const key = status.toLowerCase();
@@ -38,7 +38,7 @@ function Session({ status }: { status: string | null }) {
   );
 }
 
-function Source({ quote }: { quote: WealthQuote }) {
+export function Source({ quote }: { quote: WealthQuote }) {
   const t = useTranslations("usMarket.quote");
   const tm = useTranslations("common.missing");
   const line = (source: string | null, at: string | null) => {
