@@ -866,7 +866,15 @@ export function AgentPage({ botId }: { botId?: string }) {
                       t("env"),
                     ]
                   : [
-                      ...(bot.state === BotState.stopped ? [t("startDialog.again")] : []),
+                      // Rebalancing (gồm Stock Index) đã dừng chạy tiếp từ cổ phiếu đang giữ, không mua lại rổ
+                      // (DEC-412 / DEC-415, #647); chiến lược khác là lần chạy mới (DEC-86).
+                      ...(bot.state === BotState.stopped
+                        ? [
+                            bot.strategy === Strategy.rebalancing
+                              ? t("startDialog.againStockIndex")
+                              : t("startDialog.again"),
+                          ]
+                        : []),
                       t("startDialog.limits"),
                       t("env"),
                     ]

@@ -2313,7 +2313,7 @@ describe("S6 Start again and narrow edit locks (DEC-415, #635)", () => {
       null,
       lastRun(),
       "1.0",
-      "rebalancing_unknown",
+      "rebalancing_spot_short",
     ],
   ];
   for (const [name, reasonCode, state, btc, reason] of refused)

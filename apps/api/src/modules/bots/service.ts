@@ -41,6 +41,7 @@ import {
   ReasonCode,
   REBALANCING_BUDGET_DONE_REASON,
   REBALANCING_SOLD_REASON,
+  REBALANCING_SPOT_SHORT_REASON,
   REBALANCING_UNKNOWN_REASON,
   REBALANCING_STOPPED_BY_RULE_REASON,
   REBALANCING_INVESTMENT_LOCKED_REASON,
@@ -1934,7 +1935,8 @@ const rebalancingUnknown = () =>
  * - bot không dừng bằng Stop thường (`reasonCode` khác null / `STOPPED_BY_USER`): `BUDGET_DONE` → budget done; mọi lý do
  *   khác (STOP_LOSS, TAKE_PROFIT, EMERGENCY_HALT…) → stopped by rule;
  * - `sold`: state có `sell` hoặc không còn giữ mã nào sau khi đã mua;
- * - `unknown`: còn lệnh IOC đang chờ / state không đọc được, hoặc số dư Spot thật thấp hơn state quá một bước khối lượng.
+ * - `unknown`: còn lệnh IOC đang chờ / state không đọc được, hoặc không đọc được số dư Spot thật / market;
+ * - `spot_short` (`assertHoldingsReal`, #647): số dư Spot thật thấp hơn state quá một bước khối lượng.
  * "continue" và "fresh" được phép. Trả state cuối (đã kiểm) để gieo lần chạy mới.
  */
 function rebalancingStartGate(
@@ -1967,7 +1969,8 @@ function rebalancingStartGate(
 
 /**
  * Số dư Spot thật của từng mã đang giữ không được thấp hơn state quá một `stepSize` của market (DEC-415): người dùng đã
- * bán bớt trên SoDEX sau khi Stop thì bot không được chạy tiếp với số cổ phiếu không còn. Mã không còn trong config (xoá
+ * bán bớt trên SoDEX sau khi Stop thì bot không được chạy tiếp với số cổ phiếu không còn (409 `rebalancing_spot_short`,
+ * #647). Config không đọc được hoặc thiếu market → `rebalancing_unknown` (không đoán). Mã không còn trong config (xoá
  * trước khi có khoá hẹp) không được bot giao dịch nên bỏ qua.
  */
 function assertHoldingsReal(config: unknown, state: RebalancingState, real: RealSpot): void {
@@ -1980,7 +1983,12 @@ function assertHoldingsReal(config: unknown, state: RebalancingState, real: Real
     const symbol = real.symbols.find((x) => x.name === market);
     if (symbol === undefined) throw rebalancingUnknown();
     const total = real.balances.find((x) => x.coin === symbol.baseCoin)?.total ?? "0";
-    if (dec(total).add(symbol.stepSize).lt(held)) throw rebalancingUnknown();
+    if (dec(total).add(symbol.stepSize).lt(held))
+      throw new AppError(
+        ErrorCode.featureNotReady,
+        "Your SoDEX Spot account holds fewer shares than this bot's record, so it can't continue. To invest again, create a new index.",
+        { reason: REBALANCING_SPOT_SHORT_REASON },
+      );
   }
 }
 

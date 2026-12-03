@@ -129,6 +129,22 @@ describe("Rebalancing edit and start-again (DEC-412 — DEC-408 lifted)", () => 
     expect(text).toContain("settling");
   });
 
+  it("maps API 409 spot short to its own sentence (#647)", () => {
+    const { result } = renderHook(() => useBotErrorText(), {
+      wrapper: ({ children }) => (
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+          {children}
+        </NextIntlClientProvider>
+      ),
+    });
+    const text = result.current(
+      new ApiError("FEATURE_NOT_READY", 409, { reason: "rebalancing_spot_short" }),
+    );
+    expect(text).toBe(
+      "Your SoDEX Spot account holds fewer shares than this bot's record, so it can't continue. To invest again, create a new index.",
+    );
+  });
+
   it("maps API 409 budget done to its sentence", () => {
     const { result } = renderHook(() => useBotErrorText(), {
       wrapper: ({ children }) => (

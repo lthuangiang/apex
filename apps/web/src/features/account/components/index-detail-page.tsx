@@ -1,6 +1,6 @@
 "use client";
 
-import { BotState, type StockIndexPortfolioResponse } from "@drift/shared";
+import { BotState, type StockIndexPortfolioResponse, Strategy } from "@drift/shared";
 import { Skeleton } from "@drift/ui";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
@@ -188,7 +188,7 @@ function RulesCard({
         ))}
       </dl>
       <BotControls
-        bot={{ id: idx.botId, name: idx.name, state: idx.state }}
+        bot={{ id: idx.botId, name: idx.name, state: idx.state, strategy: Strategy.rebalancing }}
         controls={stopped ? ["edit", "start"] : ["edit", "pause", "resume", "stop"]}
         refetch={[STOCK_INDEX_PORTFOLIO_KEY]}
         labels={{

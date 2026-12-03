@@ -2942,7 +2942,10 @@
     "usMarket.newListings.investOn",
     "usMarket.newListings.startBotOn",
     "usMarket.newListings.empty",
-    "usMarket.newListings.loadError"
+    "usMarket.newListings.loadError",
+    "agent.finished.rebalancingSpotShort",
+    "agent.startDialog.againStockIndex",
+    "myWealth.stockIndex.table.belowMin"
   ],
   "beta": {
     "label": "Beta",
@@ -3197,7 +3200,8 @@
       "limits": "Server-enforced risk limits apply from the first order.",
       "cancel": "Not now",
       "cta": "Start agent",
-      "again": "It runs again as this same bot with a fresh session. PnL and session volume start from zero; past orders stay in history. A position you kept open is not managed by this run."
+      "again": "It runs again as this same bot with a fresh session. PnL and session volume start from zero; past orders stay in history. A position you kept open is not managed by this run.",
+      "againStockIndex": "It continues from the stocks this bot holds and doesn't buy the basket again. Cost basis and buy plan progress carry over. DeskLabs checks your SoDEX Spot balance first."
     },
     "consequences": "What happens",
     "env": "Environment: Mainnet, real funds. The status changes only after SoDEX confirms.",
@@ -3441,7 +3445,8 @@
       "rebalancingUnknown": "_pendingReview Holdings can't be confirmed right now — orders may still be settling. Wait a moment and try again.",
       "rebalancingBudgetDone": "_pendingReview All scheduled buys are done. To invest more, create a new index.",
       "archive": "Archive",
-      "rebalancingStoppedByRule": "This bot was stopped by one of its rules (stop loss or take profit), so it can't continue. To invest again, create a new index."
+      "rebalancingStoppedByRule": "This bot was stopped by one of its rules (stop loss or take profit), so it can't continue. To invest again, create a new index.",
+      "rebalancingSpotShort": "Your SoDEX Spot account holds fewer shares than this bot's record, so it can't continue. To invest again, create a new index."
     },
     "archived": {
       "title": "This bot is archived",
@@ -4408,7 +4413,8 @@
         "spotNow": "In your Spot now",
         "cash": "Cash in the bot",
         "note": "\"Now\" is each stock's share of the stocks' value today; the mark is its target. Result is value minus what you paid, fees included.",
-        "stoppedSpotNote": "Shares are what the bot held when it stopped. “In your Spot now” is your whole SoDEX Spot balance of that stock, read from SoDEX, not only what this index bought. It can differ if you bought or sold that stock on SoDEX."
+        "stoppedSpotNote": "Shares are what the bot held when it stopped. “In your Spot now” is your whole SoDEX Spot balance of that stock, read from SoDEX, not only what this index bought. It can differ if you bought or sold that stock on SoDEX.",
+        "belowMin": "Below SoDEX's minimum order, can't be sold"
       },
       "noStocks": "No stocks in this index.",
       "stoppedBody": "DeskLabs no longer trades these stocks. They stay in your SoDEX Spot account.",

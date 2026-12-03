@@ -107,6 +107,12 @@ export type IndexEntry = z.infer<typeof indexEntrySchema>;
  */
 export const stoppedStockSchema = stockHoldingSchema.extend({
   spotNow: decimalStringSchema.nullable(),
+  /**
+   * #647: `spotNow` > 0 nhưng dưới mức lệnh tối thiểu của market SoDEX (`spotNow < minQuantity` hoặc
+   * `spotNow × price < minNotional`) nên không bán được. false = bán được; null khi `spotNow` = 0 hoặc thiếu `spotNow`,
+   * giá hay quy tắc market (không đoán).
+   */
+  belowMinOrder: z.boolean().nullable().default(null),
 });
 export type StoppedStock = z.infer<typeof stoppedStockSchema>;
 
