@@ -2942,10 +2942,7 @@
     "usMarket.newListings.investOn",
     "usMarket.newListings.startBotOn",
     "usMarket.newListings.empty",
-    "usMarket.newListings.loadError",
-    "agent.finished.rebalancingSpotShort",
-    "agent.startDialog.againStockIndex",
-    "myWealth.stockIndex.table.belowMin"
+    "usMarket.newListings.loadError"
   ],
   "beta": {
     "label": "Beta",
@@ -3441,9 +3438,9 @@
       "title": "This bot has stopped",
       "body": "Start it again with the same settings, archive it to move it out of My bots, or export its data to analyse the run.",
       "startAgain": "Start again",
-      "rebalancingSold": "_pendingReview Your stocks have been sold. To invest again, create a new index.",
-      "rebalancingUnknown": "_pendingReview Holdings can't be confirmed right now — orders may still be settling. Wait a moment and try again.",
-      "rebalancingBudgetDone": "_pendingReview All scheduled buys are done. To invest more, create a new index.",
+      "rebalancingSold": "Your stocks have been sold. To invest again, create a new index.",
+      "rebalancingUnknown": "Holdings can't be confirmed right now — orders may still be settling. Wait a moment and try again.",
+      "rebalancingBudgetDone": "All scheduled buys are done. To invest more, create a new index.",
       "archive": "Archive",
       "rebalancingStoppedByRule": "This bot was stopped by one of its rules (stop loss or take profit), so it can't continue. To invest again, create a new index.",
       "rebalancingSpotShort": "Your SoDEX Spot account holds fewer shares than this bot's record, so it can't continue. To invest again, create a new index."
