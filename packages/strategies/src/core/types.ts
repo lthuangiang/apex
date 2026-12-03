@@ -394,8 +394,10 @@ export interface StrategyModule<C, S> {
   applyVersion?: (config: C, state: S, ctx: StepContext) => S | null;
   /**
    * Start again (DEC-86) chạy tiếp thay vì bắt đầu lại (DEC-412, chỉ Rebalancing S6): gieo state của lần chạy mới từ state
-   * cuối của lần trước (`bot_runtime` còn mang version cũ). Engine gửi `resumed` kèm giá mới nhất ở sự kiện thị trường đầu
-   * tiên. Thiếu hàm thì lần chạy mới bắt đầu từ `initialState(config)` như DEC-86.
+   * cuối của lần trước. API ghi kết quả vào `bot_runtime` với version mới ngay lúc Start (DEC-415); engine chỉ tự gọi hàm
+   * này cho bot `starting` còn row version cũ, và có hàm này thì không bao giờ dựng lại `initialState` khi đã có runtime
+   * row. Engine gửi `resumed` kèm giá mới nhất ở sự kiện thị trường đầu tiên. Thiếu hàm thì lần chạy mới bắt đầu từ
+   * `initialState(config)` như DEC-86.
    */
   continueRun?: (config: C, lastState: S) => S;
   /**

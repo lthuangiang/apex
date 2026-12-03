@@ -1316,7 +1316,10 @@
       "invalidFields": "Fix these fields: {fields}.",
       "archiveOpenTrades": "This bot still has open trades. Close them first, then archive.",
       "depthTooLarge": "Too large for {market}'s order book: max position is {limit} USD here (the thinner side of the top 10 levels).",
-      "depthEmpty": "{market} has no orders on one side of the order book. Try again when it trades."
+      "depthEmpty": "{market} has no orders on one side of the order book. Try again when it trades.",
+      "rebalancingInvestmentLocked": "The investment can't change after the bot has run. To invest a different amount, create a new index.",
+      "rebalancingBuyPlanLocked": "The buy plan can't be turned on or off after the bot has run. To change it, create a new index.",
+      "rebalancingAssetRemoved": "Stocks the bot already holds can't be removed from the basket. To change the basket, create a new index."
     },
     "ai": {
       "filled": "✦ Filled by AI",
@@ -1570,7 +1573,8 @@
       "rowAsset": "Asset {n}",
       "rowWeight": "Weight {n}",
       "rowRemove": "Remove asset {n}",
-      "add": "+ Add asset"
+      "add": "+ Add asset",
+      "keptHint": "Assets the bot already holds can't be removed or swapped. You can change their weights or add assets."
     },
     "sections": {
       "amount": "Amount",
@@ -2938,7 +2942,13 @@
     "usMarket.newListings.investOn",
     "usMarket.newListings.startBotOn",
     "usMarket.newListings.empty",
-    "usMarket.newListings.loadError"
+    "usMarket.newListings.loadError",
+    "agent.finished.rebalancingStoppedByRule",
+    "createBot.errors.rebalancingInvestmentLocked",
+    "createBot.errors.rebalancingBuyPlanLocked",
+    "createBot.errors.rebalancingAssetRemoved",
+    "createBot.assetPicker.keptHint",
+    "botEdit.lockedAfterRunHint"
   ],
   "beta": {
     "label": "Beta",
@@ -3436,7 +3446,8 @@
       "rebalancingSold": "_pendingReview Your stocks have been sold. To invest again, create a new index.",
       "rebalancingUnknown": "_pendingReview Holdings can't be confirmed right now — orders may still be settling. Wait a moment and try again.",
       "rebalancingBudgetDone": "_pendingReview All scheduled buys are done. To invest more, create a new index.",
-      "archive": "Archive"
+      "archive": "Archive",
+      "rebalancingStoppedByRule": "This bot was stopped by one of its rules (stop loss or take profit), so it can't continue. To invest again, create a new index."
     },
     "archived": {
       "title": "This bot is archived",
@@ -3944,7 +3955,8 @@
       "title": "Retune with AI",
       "body": "Fills the editable fields with AI parameters for current market conditions. Changed fields are marked, and you review the diff before applying.",
       "cta": "✦ Suggest new parameters"
-    }
+    },
+    "lockedAfterRunHint": "The investment can't change after the bot has run."
   },
   "reasons": {
     "STOPPED_BY_USER": "Stopped by you",

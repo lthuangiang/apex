@@ -135,6 +135,7 @@ export function RebalanceAssets({
   quoteAsset,
   onChange,
   disabled,
+  keep,
   label,
   hint,
   error,
@@ -143,6 +144,8 @@ export function RebalanceAssets({
   quoteAsset: string;
   onChange: (rows: AssetRow[]) => void;
   disabled?: boolean | undefined;
+  /** Mã bot đã chạy đang giữ (DEC-415): không xoá, không đổi sang mã khác; tỷ trọng vẫn sửa được. */
+  keep?: readonly string[] | undefined;
   label: string;
   hint: string;
   error?: string | undefined;
@@ -160,6 +163,8 @@ export function RebalanceAssets({
     return out;
   }, [markets.data, quoteAsset]);
   const assets = [quoteAsset, ...[...byAsset.keys()].sort(popularFirst)];
+  const kept = new Set(keep ?? []);
+  const anyKept = rows.some((r) => kept.has(r.asset));
 
   return (
     <div className="flex flex-col gap-2">
@@ -170,6 +175,7 @@ export function RebalanceAssets({
         const items: PickItem[] = assets
           .filter((a) => !taken.has(a))
           .map((a) => ({ value: a, label: a, keys: byAsset.has(a) ? [byAsset.get(a) ?? ""] : [] }));
+        const locked = kept.has(r.asset);
         const update = (patch: Partial<AssetRow>) => {
           onChange(rows.map((x, j) => (j === i ? { ...x, ...patch } : x)));
         };
@@ -182,7 +188,7 @@ export function RebalanceAssets({
                 onChange={(a) => {
                   update({ asset: a, market: a === quoteAsset ? "" : (byAsset.get(a) ?? "") });
                 }}
-                disabled={disabled}
+                disabled={disabled === true || locked}
                 inputProps={{ "aria-label": t("rowAsset", { n }) }}
                 placeholder={t("placeholder")}
                 loading={markets.isPending}
@@ -208,7 +214,7 @@ export function RebalanceAssets({
                 %
               </span>
             </div>
-            {rows.length > 2 && disabled !== true ? (
+            {rows.length > 2 && disabled !== true && !locked ? (
               <button
                 type="button"
                 aria-label={t("rowRemove", { n })}
@@ -235,6 +241,7 @@ export function RebalanceAssets({
         </button>
       ) : null}
       <p className="m-0 text-xs text-muted">{hint}</p>
+      {anyKept ? <p className="m-0 text-xs text-muted">{t("keptHint")}</p> : null}
       {error === undefined ? null : <p className="m-0 text-sm text-neg-ink">⚠ {error}</p>}
     </div>
   );

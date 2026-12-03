@@ -2183,13 +2183,14 @@ describe("S6 Start again and narrow edit locks (DEC-415, #635)", () => {
     realized: { BTC: "0" },
     ...extra,
   });
-  const realSpot = (btc: string) =>
+  const realSpot = (btc: string) => {
     env.sodex.setHistory(ADDRESS, {
       spotBalances: [
         { coin: "vUSDC", total: "100000", locked: "0" },
         { coin: "vBTC", total: btc, locked: "0" },
       ],
     });
+  };
 
   async function stoppedIndex(
     email: string,

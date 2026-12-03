@@ -31,6 +31,11 @@ export interface FieldSpec {
   optional?: boolean;
   /** Không sửa được sau khi tạo (SCREENS.md mục 8.4). */
   locked?: boolean;
+  /**
+   * Không sửa được khi sửa bot đã chạy (khoá hẹp S6, DEC-415); draft vẫn sửa được (màn Create). Khác `locked`: Clear
+   * parameters ở màn Create vẫn xoá field này.
+   */
+  lockedAfterRun?: boolean;
   type: FieldKind;
   /** Giá trị cố định, không sửa được (ví dụ đòn bẩy 1× của Volume Maker). */
   fixed?: string;
@@ -430,7 +435,9 @@ export const FIELDS: Record<Exclude<Strategy, "news_signal">, readonly FieldSpec
   ],
   rebalancing: [
     { key: "quoteAsset", group: 2, locked: true, type: enumOf("quoteAsset", ["USDC", "USDT"]) },
-    { key: "investment", group: 3, amount: true, type: dec("quote") },
+    // Khoá khi sửa bot đã chạy (DEC-415): đổi khoản đầu tư dời ngưỡng stop / take profit. Mã đang giữ không xoá được
+    // (form Edit truyền `keepAssets`).
+    { key: "investment", group: 3, amount: true, lockedAfterRun: true, type: dec("quote") },
     { key: "assets", group: 3, type: { kind: "assets" } },
     { key: "rebalanceWhen", group: 3, type: enumOf("rebalanceWhen", ["threshold", "schedule"]) },
     {
@@ -765,6 +772,39 @@ export const FIELDS: Record<Exclude<Strategy, "news_signal">, readonly FieldSpec
     },
   ],
 };
+
+/** Field không sửa được ở màn Edit của bot đã chạy: `locked` (mọi lúc sau khi tạo) hoặc `lockedAfterRun` (DEC-415). */
+export const lockedOnEdit = (f: FieldSpec): boolean =>
+  f.locked === true || f.lockedAfterRun === true;
+
+/**
+ * Mã của rổ S6 đã lưu (trừ quote asset): bot đã chạy không được xoá / đổi các mã này (DEC-415), vì số đang giữ sẽ bị bỏ
+ * rơi trong Spot.
+ */
+export function keptAssets(config: Record<string, unknown>): string[] {
+  const quote = config.quoteAsset;
+  const assets = Array.isArray(config.assets) ? (config.assets as unknown[]) : [];
+  return assets.flatMap((a) => {
+    const asset = (a as { asset?: unknown } | null)?.asset;
+    return typeof asset === "string" && asset !== quote ? [asset] : [];
+  });
+}
+
+/**
+ * Field của config mà form không hiện nhưng phải giữ khi sửa (DEC-415): kế hoạch mua của Stock Index. Thiếu chúng thì
+ * bản sửa tắt kế hoạch mua (server từ chối).
+ */
+export function keptConfig(
+  strategy: keyof typeof FIELDS,
+  stored: Record<string, unknown>,
+): Record<string, unknown> {
+  if (strategy !== "rebalancing") return {};
+  return Object.fromEntries(
+    (["buyPlan", "dipWait"] as const).flatMap((k) =>
+      stored[k] === undefined ? [] : [[k, stored[k]] as const],
+    ),
+  );
+}
 
 export type FormValues = Record<string, string | boolean | AssetRow[]>;
 export interface AssetRow {

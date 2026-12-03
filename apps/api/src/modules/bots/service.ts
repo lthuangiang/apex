@@ -2158,13 +2158,13 @@ function assertRebalancingEditAllowed(before: RebalancingConfig, after: Rebalanc
     throw new AppError(
       ErrorCode.stateConflict,
       "The buy plan can't be turned on or off after the bot has run.",
-      { reason: REBALANCING_BUY_PLAN_LOCKED_REASON, fieldErrors: { buyPlan: ["locked"] } },
+      { reason: REBALANCING_BUY_PLAN_LOCKED_REASON },
     );
   if (before.buyPlan === undefined && !dec(before.investment).eq(after.investment))
     throw new AppError(
       ErrorCode.stateConflict,
       "The investment can't change after the bot has run.",
-      { reason: REBALANCING_INVESTMENT_LOCKED_REASON, fieldErrors: { investment: ["locked"] } },
+      { reason: REBALANCING_INVESTMENT_LOCKED_REASON },
     );
   const kept = new Set(after.assets.map((a) => a.asset));
   const removed = before.assets
@@ -2177,7 +2177,6 @@ function assertRebalancingEditAllowed(before: RebalancingConfig, after: Rebalanc
       {
         reason: REBALANCING_ASSET_REMOVED_REASON,
         assets: removed,
-        fieldErrors: { assets: ["locked"] },
       },
     );
 }

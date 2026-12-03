@@ -15,7 +15,14 @@ import {
   optionKeyOf,
   rendered,
 } from "../field-copy";
-import { FIELDS, visible, type AssetRow, type FieldSpec, type FormValues } from "../fields";
+import {
+  FIELDS,
+  lockedOnEdit,
+  visible,
+  type AssetRow,
+  type FieldSpec,
+  type FormValues,
+} from "../fields";
 import { advancedSummary, fallbackQuote, sectionOf, SECTIONS, type Section } from "../form-layout";
 import { unitsOf } from "../preview";
 
@@ -47,12 +54,13 @@ export function BotForm({
   focusKey,
   preview,
   afterMarket,
+  keepAssets,
 }: {
   strategy: keyof typeof FIELDS;
   values: FormValues;
   onChange: (next: FormValues) => void;
   errors: Record<string, string[]>;
-  /** Có giá trị ở màn Edit: field `locked` không hiện. */
+  /** Có giá trị ở màn Edit: field `locked` / `lockedAfterRun` không hiện. */
   lockedReason?: string;
   disabled?: boolean;
   /** Chip nguồn giá trị từng field: "ai" (AI điền) hoặc "edited" (người dùng sửa giá trị AI). */
@@ -69,6 +77,8 @@ export function BotForm({
   preview?: { node: ReactNode; at: "amount" | "advanced" } | undefined;
   /** Mobile (IMP-05): chart nằm ngay dưới ô Market. */
   afterMarket?: ReactNode;
+  /** Màn Edit bot S6 đã chạy (DEC-415): mã đang giữ, không xoá / đổi được. */
+  keepAssets?: readonly string[] | undefined;
 }) {
   const t = useTranslations("createBot");
   const has = (key: string) => t.has(key);
@@ -91,7 +101,7 @@ export function BotForm({
       f.hidden !== true &&
       visible(f, values) &&
       rendered(f, values, errors) &&
-      (lockedReason === undefined || f.locked !== true),
+      (lockedReason === undefined || !lockedOnEdit(f)),
   );
   // Field có `slot` vẽ trong khối riêng (Position loss limit trong "How your losses are capped").
   const lossCapFields = shown.filter((f) => f.slot === "lossCaps");
@@ -231,6 +241,7 @@ export function BotForm({
           rows={Array.isArray(v) ? v : []}
           quoteAsset={typeof quote === "string" ? quote : ""}
           disabled={disabled}
+          keep={keepAssets}
           label={labelText}
           hint={hint}
           error={error}
