@@ -261,6 +261,28 @@ describe("S6 Start again: continueRebalancingRun (DEC-412)", () => {
     expect(seeded).toMatchObject({ phase: "waiting_prices", cash: c.investment });
   });
 
+  it("marks the seeded state `continued` until the first resumed (DEC-415)", () => {
+    const c = configOf("threshold-resumed");
+    const last = saved("threshold-resumed");
+    const seeded = continueRebalancingRun(c, last);
+    expect(seeded.continued).toBe(true);
+    // Pause (BUILDER_FEE_REVOKED…) trước bước đầu: state vẫn gieo, không mua gì.
+    const paused = rebalancing.step(c, seeded, { type: "paused", at: 1 }, ctx2);
+    expect(paused.actions).toEqual([]);
+    expect(paused.state.holdings).toEqual(last.holdings);
+    const out = rebalancing.step(
+      c,
+      paused.state,
+      { type: "resumed", at: (last.lastRebalanceAt ?? 0) + 2 * H, prices: { ...last.prices } },
+      ctx2,
+    );
+    expect(out.actions).toEqual([]);
+    expect(out.state.continued).toBeUndefined();
+    expect(out.state.phase).toBe("running");
+    // Bot chưa mua gì: không gieo cờ (lần chạy mới như bot mới).
+    expect(continueRebalancingRun(c, rebalancing.initialState(c)).continued).toBeUndefined();
+  });
+
   it("is the module hook the engine calls on Start again", () => {
     const c = configOf("schedule-mid-week");
     const last = saved("schedule-mid-week");
