@@ -104,7 +104,7 @@ describe("WealthAlertsCard", () => {
 
   it("turning on: POST with an Idempotency-Key, 'Turning on…' until the backend answers", async () => {
     show();
-    const sw = await screen.findByRole("switch", { name: A.toggle });
+    const sw = await screen.findByRole("switch", { name: A.compactLabel });
     expect(sw).not.toBeChecked();
     fireEvent.click(sw);
     await screen.findByText(A.turningOn);
@@ -112,22 +112,22 @@ describe("WealthAlertsCard", () => {
     expect(post?.path).toBe("/api/v1/wealth/watch");
     expect(post?.idempotencyKey).toBeTruthy();
     // Chưa có xác nhận: công tắc chưa đổi, đang khoá.
-    expect(screen.getByRole("switch", { name: A.toggle })).not.toBeChecked();
-    expect(screen.getByRole("switch", { name: A.toggle })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: A.compactLabel })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: A.compactLabel })).toBeDisabled();
     state.get = { status: "active", lastCheckedAt: null, delayed: false };
     await act(async () => {
       state.pending[0]?.resolve({ status: "active", lastCheckedAt: null, delayed: false });
       await Promise.resolve();
     });
     await vi.waitFor(() => {
-      expect(screen.getByRole("switch", { name: A.toggle })).toBeChecked();
+      expect(screen.getByRole("switch", { name: A.compactLabel })).toBeChecked();
     });
   });
 
   it("turning off sends DELETE; a failure keeps the switch on and says so", async () => {
     state.get = { status: "active", lastCheckedAt: null, delayed: false };
     show();
-    const sw = await screen.findByRole("switch", { name: A.toggle });
+    const sw = await screen.findByRole("switch", { name: A.compactLabel });
     await vi.waitFor(() => {
       expect(sw).toBeChecked();
     });
@@ -139,7 +139,7 @@ describe("WealthAlertsCard", () => {
       await Promise.resolve();
     });
     expect(await screen.findByRole("alert")).toHaveTextContent(A.failed);
-    expect(screen.getByRole("switch", { name: A.toggle })).toBeChecked();
+    expect(screen.getByRole("switch", { name: A.compactLabel })).toBeChecked();
   });
 
   it("shows a delay note when recent reads were pushed back", async () => {
@@ -150,7 +150,7 @@ describe("WealthAlertsCard", () => {
 
   it("has no axe violations", async () => {
     show();
-    await screen.findByRole("switch", { name: A.toggle });
+    await screen.findByRole("switch", { name: A.compactLabel });
     const r = await axe.run(document.body, { rules: { region: { enabled: false } } });
     expect(r.violations.map((v) => v.id)).toEqual([]);
   });

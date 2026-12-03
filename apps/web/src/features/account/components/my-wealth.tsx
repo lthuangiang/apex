@@ -1,8 +1,14 @@
 "use client";
 
-import { dec, type WealthHolding, type WealthMeResponse } from "@drift/shared";
+import {
+  dec,
+  type StockIndexPortfolioResponse,
+  type WealthHolding,
+  type WealthMeResponse,
+} from "@drift/shared";
 import { DataTable, Skeleton } from "@drift/ui";
 import { useTranslations } from "next-intl";
+import { useState } from "react";
 
 import { NotConnected } from "@/components/not-connected";
 import { Card } from "@/components/workspace";
@@ -11,16 +17,16 @@ import { useQuoteColumns } from "@/features/us-market/components/quote-columns";
 import { SODEX_WEALTH_URL } from "@/features/us-market/links";
 import { isWealthBusy, useWealthMe } from "@/features/us-market/queries";
 import { formatDateTime, formatQuantity, formatUsd, moneySign } from "@/lib/format";
+import { useFeatures } from "@/lib/queries";
 
 import { useStockIndexPortfolio } from "../stock-index-portfolio";
+import { sumOrNull } from "../stock-index-view";
 
 import {
   StockIndexEmpty,
   StockIndexError,
   StockIndexSection,
   StockIndexSkeleton,
-  StockIndexStoppedOnly,
-  StockIndexTiles,
 } from "./stock-index-portfolio";
 import { WealthAlertsCard } from "./wealth-alerts";
 import { WealthTile as Tile } from "./wealth-tile";
@@ -90,36 +96,62 @@ export function isEmptyWealth(w: WealthOk): boolean {
   );
 }
 
-function Summary({ w }: { w: WealthOk }) {
+type IndexData = StockIndexPortfolioResponse;
+
+/**
+ * Ô tổng của My Wealth v3 (bản phác A, DEC-417): Total value = index đang chạy + quỹ (dòng phụ "Indexes $x · Funds $y"),
+ * Put in, Result (sau phí), Fees paid (phí của index đang chạy) và "Being processed" chỉ khi có yêu cầu đang chờ.
+ * Một nguồn không đọc được (`w` / `si` null) thì tổng là "Not provided": không cộng thiếu (quy tắc 8).
+ */
+function Summary({ w, si }: { w: WealthOk | null; si: IndexData | null }) {
   const t = useTranslations("myWealth");
-  const s = w.summary;
-  const n = requestCount(w);
-  const total = usd(s.totalValue);
+  const tm = useTranslations("common.missing");
+  const s = w?.summary ?? null;
+  // Phần index chỉ có khi có index đang chạy; đọc index lỗi thì phần này không biết (null).
+  const idx = si === null ? null : si.indexes.length > 0 ? si.total : undefined;
+  const sum = (pickIdx: (i: IndexData["total"]) => string | null, fund: string | null) =>
+    idx === null ? null : sumOrNull([...(idx === undefined ? [] : [pickIdx(idx)]), fund]);
+  const value = sum((i) => i.value, s?.totalValue ?? null);
+  const cost = sum((i) => i.cost, s?.totalCost ?? null);
+  const result = sum((i) => i.result, s?.totalPnl ?? null);
+  const n = w === null ? null : requestCount(w);
+  const inFlight = s?.inFlightValue ?? null;
+  const processing = n !== null ? n > 0 : inFlight !== null && !dec(inFlight).isZero();
+  const hasIndexes = idx !== null && idx !== undefined;
   return (
     <div className="flex flex-col gap-2">
       <div className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3">
-        <Tile hero label={t("kpi.totalValue")} value={total ?? <Missing />} />
-        <Tile label={t("kpi.totalCost")} value={<Money value={s.totalCost} />} />
         <Tile
-          label={t("kpi.totalResult")}
-          value={<Money value={s.totalPnl} signed />}
+          hero
+          label={t("kpi.totalValue")}
+          value={<Money value={value} />}
           hint={
-            s.totalRealizedPnl === null || s.totalUnrealizedPnl === null
-              ? undefined
-              : t("kpi.resultSplit", {
-                  realized: usd(s.totalRealizedPnl, true) ?? "",
-                  open: usd(s.totalUnrealizedPnl, true) ?? "",
+            hasIndexes
+              ? t("kpi.split", {
+                  indexes: usd(idx.value) ?? tm("notProvided"),
+                  funds: usd(s?.totalValue ?? null) ?? tm("notProvided"),
                 })
+              : undefined
           }
         />
-        <Tile label={t("kpi.pnl24h")} value={<Money value={s.totalPnl24h} signed />} />
+        <Tile label={t("kpi.putIn")} value={<Money value={cost} />} />
         <Tile
-          label={t("kpi.inFlight")}
-          value={<Money value={s.inFlightValue} />}
-          hint={n === null ? undefined : t("kpi.requests", { n })}
+          label={t("kpi.result")}
+          value={<Money value={result} signed />}
+          hint={hasIndexes ? t("kpi.afterFeesBoth") : t("kpi.afterFees")}
         />
+        {hasIndexes ? (
+          <Tile label={t("kpi.feesPaid")} value={<Money value={idx.feesTotal} />} />
+        ) : null}
+        {processing ? (
+          <Tile
+            label={t("kpi.inFlight")}
+            value={<Money value={inFlight} />}
+            hint={n === null ? undefined : t("kpi.requests", { n })}
+          />
+        ) : null}
       </div>
-      {s.complete === false ? <p className="m-0 text-xs text-muted">{t("incomplete")}</p> : null}
+      {s?.complete === false ? <p className="m-0 text-xs text-muted">{t("incomplete")}</p> : null}
     </div>
   );
 }
@@ -250,97 +282,162 @@ const STATUS_KEYS: Readonly<Record<string, { key: string; tone: string }>> = {
   cancelled: { key: "cancelled", tone: "bg-surface-2 text-ink-2" },
 };
 
-function ActivityTable({ w }: { w: WealthOk }) {
+type IndexActivity = IndexData["activity"][number];
+type ActivityRow =
+  | { src: "fund"; key: string; at: string | null; a: Activity }
+  | { src: "index"; key: string; at: string; a: IndexActivity };
+type ActivityFilter = "all" | "indexes" | "funds";
+
+/** Số dòng Activity hiện lúc đầu (bản phác A) và số dòng thêm mỗi lần "Show more". */
+export const ACTIVITY_FIRST = 6;
+const ACTIVITY_MORE = 20;
+
+/** Gộp hoạt động quỹ (SoDEX Wealth) và index (nhật ký bot), mới nhất trước; dòng không có thời gian xuống cuối. */
+function activityRows(w: WealthOk | null, si: IndexData | null): ActivityRow[] {
+  const funds: ActivityRow[] =
+    w?.activity.status === "ok"
+      ? w.activity.items.map((a) => ({
+          src: "fund",
+          key: `f:${a.fundId}:${a.kind}:${a.requestedAt ?? ""}:${a.at ?? ""}`,
+          at: a.at ?? a.requestedAt,
+          a,
+        }))
+      : [];
+  const indexes: ActivityRow[] = (si?.activity ?? []).map((a) => ({
+    src: "index",
+    key: `i:${a.botId}:${a.kind}:${a.at}`,
+    at: a.at,
+    a,
+  }));
+  const time = (r: ActivityRow) => (r.at === null ? -Infinity : Date.parse(r.at));
+  return [...funds, ...indexes].sort((x, y) => time(y) - time(x));
+}
+
+function ActivityCard({ w, si }: { w: WealthOk | null; si: IndexData | null }) {
   const t = useTranslations("myWealth");
   const te = useTranslations("common.errors");
-  const what = (a: Activity) => {
+  const [filter, setFilter] = useState<ActivityFilter>("all");
+  const [shown, setShown] = useState(ACTIVITY_FIRST);
+  const all = activityRows(w, si);
+  const rows = all.filter(
+    (r) => filter === "all" || (filter === "indexes" ? r.src === "index" : r.src === "fund"),
+  );
+  const visible = rows.slice(0, shown);
+  const fundsMissing = w !== null && w.activity.status !== "ok" && filter !== "indexes";
+  const what = (r: ActivityRow) => {
+    if (r.src === "index") return t(`activity.index.${r.a.kind}`);
+    const a = r.a;
     const key = WHAT_KEYS[a.transactionType ?? ""] ?? WHAT_KEYS[a.kind];
-    return key === undefined ? (a.transactionType ?? a.kind) : t(`activity.kind.${key}`);
+    const label = key === undefined ? (a.transactionType ?? a.kind) : t(`activity.kind.${key}`);
+    if (a.status === "completed") return label;
+    const s = STATUS_KEYS[a.status];
+    return (
+      <span className="inline-flex flex-wrap items-center gap-2">
+        {label}
+        <span
+          className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap ${s?.tone ?? "bg-surface-2 text-ink-2"}`}
+        >
+          {s === undefined ? a.status : t(`activity.status.${s.key}`)}
+        </span>
+      </span>
+    );
   };
-  const amount = (a: Activity) => {
-    const isRedeem = a.kind === "redeem";
-    if (!isRedeem && a.cost !== null) return <Money value={a.cost} />;
+  const amount = (r: ActivityRow) => {
+    if (r.src === "index") {
+      if (r.a.kind !== "buy") return <span className="text-ink-2">—</span>;
+      return <Money value={r.a.amount} />;
+    }
+    const a = r.a;
+    if (a.kind !== "redeem" && a.cost !== null) return <Money value={a.cost} />;
     if (a.shares !== null)
       return <>{t("activity.amountShares", { shares: sharesText(a.shares) })}</>;
     return <Missing />;
   };
+  const chips: readonly ActivityFilter[] = ["all", "indexes", "funds"];
   return (
     <div className="flex min-w-0 flex-col gap-3 rounded-card border border-border bg-surface p-5">
-      <h2 id="wealth-activity-title" className="m-0 text-lg font-extrabold">
-        {t("activity.title")}
-      </h2>
-      {w.activity.status !== "ok" ? (
-        <section aria-labelledby="wealth-activity-title">
-          <Missing />
-        </section>
-      ) : (
-        <DataTable
-          caption={t("activity.title")}
-          label={t("activity.title")}
-          status={w.activity.items.length === 0 ? "empty" : "ready"}
-          empty={{ title: t("activity.none") }}
-          error={{ title: te("generic") }}
-          rows={w.activity.items}
-          getRowKey={(a) => `${a.fundId}:${a.kind}:${a.requestedAt ?? ""}:${a.at ?? ""}`}
-          columns={[
-            {
-              key: "when",
-              header: t("activity.cols.when"),
-              cell: (a) => {
-                const at = a.at ?? a.requestedAt;
-                const text = at === null ? "" : formatDateTime(at);
-                return text === "" ? <Missing /> : <span className="tabular-nums">{text}</span>;
-              },
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="wealth-activity-title" className="m-0 text-lg font-extrabold">
+          {t("activity.title")}
+        </h2>
+        <div role="group" aria-label={t("activity.filterLabel")} className="flex flex-wrap gap-1.5">
+          {chips.map((c) => (
+            <button
+              key={c}
+              type="button"
+              aria-pressed={filter === c}
+              onClick={() => {
+                setFilter(c);
+                setShown(ACTIVITY_FIRST);
+              }}
+              className={`flex min-h-tap items-center rounded-full px-3.5 text-xs font-extrabold ${filter === c ? "bg-ink text-surface" : "bg-surface-2 text-ink-2"}`}
+            >
+              {t(`activity.filter.${c}`)}
+            </button>
+          ))}
+        </div>
+      </div>
+      <DataTable
+        caption={t("activity.title")}
+        label={t("activity.title")}
+        status={rows.length === 0 ? "empty" : "ready"}
+        empty={{ title: t("activity.none") }}
+        error={{ title: te("generic") }}
+        rows={visible}
+        getRowKey={(r) => r.key}
+        columns={[
+          {
+            key: "when",
+            header: t("activity.cols.when"),
+            cell: (r) => {
+              const text = r.at === null ? "" : formatDateTime(r.at);
+              return text === "" ? <Missing /> : <span className="tabular-nums">{text}</span>;
             },
-            {
-              key: "fund",
-              header: t("activity.cols.fund"),
-              cell: (a) => a.name ?? a.fundId,
-            },
-            { key: "what", header: t("activity.cols.what"), cell: what },
-            {
-              key: "amount",
-              header: t("activity.cols.amount"),
-              numeric: true,
-              cell: amount,
-            },
-            {
-              key: "status",
-              header: t("activity.cols.status"),
-              cell: (a) => {
-                const s = STATUS_KEYS[a.status];
-                return (
-                  <span
-                    className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap ${s?.tone ?? "bg-surface-2 text-ink-2"}`}
-                  >
-                    {s === undefined ? a.status : t(`activity.status.${s.key}`)}
-                  </span>
-                );
-              },
-            },
-          ]}
-        />
-      )}
+          },
+          {
+            key: "fund",
+            header: t("activity.cols.fundOrIndex"),
+            cell: (r) => (r.src === "index" ? r.a.name : (r.a.name ?? r.a.fundId)),
+          },
+          { key: "what", header: t("activity.cols.what"), cell: what },
+          { key: "amount", header: t("activity.cols.amount"), numeric: true, cell: amount },
+        ]}
+      />
+      {fundsMissing ? (
+        <p className="m-0 text-xs text-muted">{t("activity.fundsNotProvided")}</p>
+      ) : null}
+      {rows.length > ACTIVITY_FIRST ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs text-ink-2">
+            {t("activity.showing", { shown: visible.length, total: rows.length })}
+          </span>
+          {visible.length < rows.length ? (
+            <button
+              type="button"
+              onClick={() => {
+                setShown((n) => n + ACTIVITY_MORE);
+              }}
+              className="flex min-h-tap items-center rounded-control border border-border-input bg-surface px-4 text-sm font-bold text-ink"
+            >
+              {t("activity.showMore")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
 
-function CanDo() {
+/**
+ * Cột phải cạnh "Funds you hold" (bản phác A): ô Alerts nhỏ đã gộp "What DeskLabs can do here". Alerts tắt với người
+ * dùng này thì chỉ còn câu DeskLabs làm gì ở đây.
+ */
+function WealthSide() {
   const t = useTranslations("myWealth");
-  const row = (label: string, value: string, tone: string) => (
-    <div className="flex items-center justify-between gap-3">
-      <dt className="text-sm text-ink-2">{label}</dt>
-      <dd className={`m-0 text-sm font-extrabold ${tone}`}>{value}</dd>
-    </div>
-  );
+  if (useFeatures().data?.wealthAlerts === true) return <WealthAlertsCard />;
   return (
     <Card title={t("can.title")}>
-      <dl className="m-0 flex flex-col gap-2">
-        {row(t("can.see"), t("can.yes"), "text-pos")}
-        {row(t("can.alerts"), t("can.yes"), "text-pos")}
-        {row(t("can.move"), t("can.never"), "text-neg-ink")}
-      </dl>
-      <p className="m-0 text-xs text-muted">{t("can.note")}</p>
+      <p className="m-0 text-xs text-ink-2">{t("alerts.canNote")}</p>
     </Card>
   );
 }
@@ -358,19 +455,6 @@ function EmptyWealth() {
       <p className="m-0 max-w-[460px] text-[13px] text-ink-2">{t("empty.body")}</p>
       <OpenSodex />
     </section>
-  );
-}
-
-/** Ô "On SoDEX Wealth" đứng chung hàng với ba ô Stock Index (bản phác wealth-v2 màn 12). */
-function WealthValueTile({ w }: { w: WealthOk }) {
-  const t = useTranslations("myWealth");
-  const total = usd(w.summary.totalValue);
-  return (
-    <Tile
-      label={t("stockIndex.tiles.wealth")}
-      value={total ?? <Missing />}
-      hint={t("stockIndex.tiles.wealthHint", { n: w.holdings.length })}
-    />
   );
 }
 
@@ -395,53 +479,32 @@ function WealthError({ busy, onRetry }: { busy: boolean; onRetry: () => void }) 
 }
 
 /**
- * Nội dung tab My Wealth (dưới hàng tab của Portfolio).
- * Có Stock Index (#632, bản phác wealth-v2 màn 12): hàng ô = Stock indexes · Put in · Result · On SoDEX Wealth, rồi
- * khối "Your stock indexes", rồi phần Wealth như cũ. Không có index: phần Wealth như bản phác us-market màn 05, thêm
+ * Nội dung tab My Wealth (dưới hàng tab của Portfolio), bố cục v3 (bản phác A, DEC-417): ô tổng, "Your stock indexes"
+ * (thẻ index đang chạy rồi index đã dừng), Funds you hold + Alerts, Activity. Không có index: phần Wealth, Activity và
  * thẻ mời tạo index ở cuối. Hai nguồn đọc độc lập: Wealth lỗi không che Stock Index và ngược lại.
  */
 export function MyWealthView({ query }: { query: ReturnType<typeof useMyWealth> }) {
   const t = useTranslations("myWealth");
   const si = useStockIndexPortfolio();
-  if (query.isPending)
-    return (
-      <div aria-busy="true" className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3">
-        {[0, 1, 2, 3, 4].map((i) => (
-          <Skeleton key={i} className="h-[92px]" />
-        ))}
-      </div>
-    );
+  const tiles = (
+    <div aria-busy="true" className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3">
+      {[0, 1, 2, 3].map((i) => (
+        <Skeleton key={i} className="h-[92px]" />
+      ))}
+    </div>
+  );
+  if (query.isPending) return tiles;
   if (query.data?.status === "not_connected") return <NotConnected message={t("notConnected")} />;
 
-  // Sau hai nhánh trên: hoặc lỗi, hoặc dữ liệu "ok".
+  // Sau hai nhánh trên: mỗi nguồn hoặc lỗi, hoặc dữ liệu "ok".
   const wealthOk = query.isError ? null : query.data;
-  // Ô tổng và look-through chỉ khi có index đang được theo dõi; chỉ còn index đã dừng thì hiện danh sách đã dừng (DEC-414).
-  const indexData = si.isSuccess && si.data.indexes.length > 0 ? si.data : null;
+  const siData = si.isSuccess ? si.data : null;
+  const anyIndex = siData !== null && (siData.indexes.length > 0 || siData.stopped.length > 0);
   const emptyWealth = wealthOk !== null && isEmptyWealth(wealthOk);
-
-  const wealthBody =
-    wealthOk === null ? null : emptyWealth ? (
-      <div className="flex flex-wrap items-start gap-5">
-        <div className="flex min-w-0 flex-[1.6_1_480px] flex-col">
-          <EmptyWealth />
-        </div>
-        <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-5">
-          <WealthAlertsCard />
-          <CanDo />
-        </div>
-      </div>
-    ) : (
-      <div className="flex flex-wrap items-start gap-5">
-        <div className="flex min-w-0 flex-[1.6_1_480px] flex-col gap-5">
-          <Holdings w={wealthOk} />
-          <ActivityTable w={wealthOk} />
-        </div>
-        <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-5">
-          <WealthAlertsCard />
-          <CanDo />
-        </div>
-      </div>
-    );
+  const activity =
+    (wealthOk !== null && wealthOk.activity.status !== "ok") ||
+    (wealthOk !== null && !emptyWealth) ||
+    (siData?.activity.length ?? 0) > 0;
 
   const wealthError = query.isError ? (
     <WealthError
@@ -452,42 +515,37 @@ export function MyWealthView({ query }: { query: ReturnType<typeof useMyWealth> 
     />
   ) : null;
 
-  const indexState = si.isPending ? (
-    <StockIndexSkeleton />
-  ) : si.isError ? (
-    <StockIndexError
-      onRetry={() => {
-        void si.refetch();
-      }}
-    />
-  ) : null;
-
-  if (indexData !== null)
-    return (
-      <div className="flex flex-col gap-5">
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3">
-          <StockIndexTiles data={indexData} />
-          {wealthOk === null ? null : <WealthValueTile w={wealthOk} />}
-        </div>
-        <StockIndexSection data={indexData} />
-        {wealthError}
-        {wealthBody}
-      </div>
-    );
-
   return (
     <div className="flex flex-col gap-5">
-      {wealthOk !== null && !emptyWealth ? <Summary w={wealthOk} /> : null}
+      {/* Ví Wealth trống và chưa có index đang chạy: không hiện ô 0 (empty state bên dưới). */}
+      {/* Tổng cần cả hai nguồn: chờ Stock Index đọc xong (Wealth vẫn hiện bên dưới). */}
+      {si.isPending ? (
+        tiles
+      ) : (siData?.indexes.length ?? 0) > 0 || (wealthOk !== null && !emptyWealth) ? (
+        <Summary w={wealthOk} si={siData} />
+      ) : null}
       {wealthError}
-      {wealthBody}
-      {indexState ??
-        (si.isSuccess ? (
-          si.data.stopped.length > 0 ? (
-            <StockIndexStoppedOnly data={si.data} />
-          ) : (
-            <StockIndexEmpty />
-          )
-        ) : null)}
+      {si.isError ? (
+        <StockIndexError
+          onRetry={() => {
+            void si.refetch();
+          }}
+        />
+      ) : null}
+      {si.isPending ? <StockIndexSkeleton /> : null}
+      {anyIndex ? <StockIndexSection data={siData} /> : null}
+      {wealthOk === null ? null : (
+        <div className="flex flex-wrap items-start gap-5">
+          <div className="flex min-w-0 flex-[1.7_1_480px] flex-col">
+            {emptyWealth ? <EmptyWealth /> : <Holdings w={wealthOk} />}
+          </div>
+          <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-5">
+            <WealthSide />
+          </div>
+        </div>
+      )}
+      {activity ? <ActivityCard w={wealthOk} si={siData} /> : null}
+      {siData !== null && !anyIndex ? <StockIndexEmpty /> : null}
     </div>
   );
 }

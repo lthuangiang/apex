@@ -2942,7 +2942,60 @@
     "usMarket.newListings.investOn",
     "usMarket.newListings.startBotOn",
     "usMarket.newListings.empty",
-    "usMarket.newListings.loadError"
+    "usMarket.newListings.loadError",
+    "myWealth.kpi.split",
+    "myWealth.kpi.putIn",
+    "myWealth.kpi.result",
+    "myWealth.kpi.afterFees",
+    "myWealth.kpi.afterFeesBoth",
+    "myWealth.kpi.feesPaid",
+    "myWealth.activity.filterLabel",
+    "myWealth.activity.filter.all",
+    "myWealth.activity.filter.indexes",
+    "myWealth.activity.filter.funds",
+    "myWealth.activity.cols.fundOrIndex",
+    "myWealth.activity.index.running",
+    "myWealth.activity.index.paused",
+    "myWealth.activity.index.stopped",
+    "myWealth.activity.index.initial",
+    "myWealth.activity.index.rebalanced",
+    "myWealth.activity.index.buy",
+    "myWealth.activity.index.planFinished",
+    "myWealth.activity.showing",
+    "myWealth.activity.showMore",
+    "myWealth.activity.fundsNotProvided",
+    "myWealth.alerts.compactLabel",
+    "myWealth.alerts.canNote",
+    "myWealth.stockIndex.edit",
+    "myWealth.stockIndex.openBot",
+    "myWealth.stockIndex.startAgain",
+    "myWealth.stockIndex.feesPaid",
+    "myWealth.stockIndex.nextLabel",
+    "myWealth.stockIndex.next.buy",
+    "myWealth.stockIndex.next.rebalance",
+    "myWealth.stockIndex.rules.threshold",
+    "myWealth.stockIndex.rules.schedule",
+    "myWealth.stockIndex.rules.newMoney",
+    "myWealth.stockIndex.rules.never",
+    "myWealth.stockIndex.rules.buyNext",
+    "myWealth.stockIndex.rules.buyProgress",
+    "myWealth.stockIndex.table.caption",
+    "myWealth.stockIndex.table.n",
+    "myWealth.stockIndex.table.stock",
+    "myWealth.stockIndex.table.price",
+    "myWealth.stockIndex.table.target",
+    "myWealth.stockIndex.table.now",
+    "myWealth.stockIndex.table.shares",
+    "myWealth.stockIndex.table.value",
+    "myWealth.stockIndex.table.avgCost",
+    "myWealth.stockIndex.table.result",
+    "myWealth.stockIndex.table.spotNow",
+    "myWealth.stockIndex.table.cash",
+    "myWealth.stockIndex.table.note",
+    "myWealth.stockIndex.table.stoppedNote",
+    "myWealth.stockIndex.noStocks",
+    "myWealth.stockIndex.stoppedBody",
+    "myWealth.stockIndex.stoppedSoldBody"
   ],
   "beta": {
     "label": "Beta",
@@ -4228,7 +4281,13 @@
       "resultSplit": "Realized {realized} · open {open}",
       "pnl24h": "24h",
       "inFlight": "Being processed",
-      "requests": "{n, plural, one {# request} other {# requests}}"
+      "requests": "{n, plural, one {# request} other {# requests}}",
+      "split": "Indexes {indexes} · Funds {funds}",
+      "putIn": "Put in",
+      "result": "Result",
+      "afterFees": "after fees",
+      "afterFeesBoth": "after fees · indexes + funds",
+      "feesPaid": "Fees paid"
     },
     "incomplete": "Some funds have no price yet and are left out of the totals.",
     "holdings": {
@@ -4259,7 +4318,8 @@
         "fund": "Fund",
         "what": "What",
         "amount": "Amount",
-        "status": "Status"
+        "status": "Status",
+        "fundOrIndex": "Fund / index"
       },
       "kind": {
         "invest": "Invest",
@@ -4276,7 +4336,25 @@
         "failed": "Failed",
         "rejected": "Rejected",
         "cancelled": "Cancelled"
-      }
+      },
+      "filterLabel": "Show activity for",
+      "filter": {
+        "all": "All",
+        "indexes": "Indexes",
+        "funds": "Funds"
+      },
+      "index": {
+        "running": "Running",
+        "paused": "Paused",
+        "stopped": "Stopped",
+        "initial": "Initial allocation",
+        "rebalanced": "Rebalanced",
+        "buy": "Buy (index)",
+        "planFinished": "Buy plan finished"
+      },
+      "showing": "Showing {shown} of {total}",
+      "showMore": "Show more",
+      "fundsNotProvided": "SoDEX Wealth activity: Not provided"
     },
     "can": {
       "title": "What DeskLabs can do here",
@@ -4351,7 +4429,43 @@
       "stoppedTitle": "Stopped indexes",
       "stoppedOn": "Stopped {date}",
       "holdingsAtStop": "Holdings at stop: {n, plural, one {# stock} other {# stocks}}",
-      "sold": "Sold"
+      "sold": "Sold",
+      "edit": "Edit",
+      "openBot": "Open bot",
+      "startAgain": "Start again",
+      "feesPaid": "Fees paid",
+      "nextLabel": "Next",
+      "next": {
+        "buy": "Buy {amount} · {when}",
+        "rebalance": "Rebalance at {pct}% drift"
+      },
+      "rules": {
+        "threshold": "Rebalances when a stock drifts {pct}% from target",
+        "schedule": "Rebalances {schedule, select, daily {daily} weekly {weekly} monthly {monthly} other {on a schedule}}",
+        "newMoney": "Rebalances with new buys only",
+        "never": "Never sells to rebalance",
+        "buyNext": "Buy plan {amount} {freq, select, daily {daily} weekly {weekly} monthly {monthly} other {}}, buy {k} of {n} next {when}",
+        "buyProgress": "Buy plan {amount} {freq, select, daily {daily} weekly {weekly} monthly {monthly} other {}}, {done} of {n} buys done"
+      },
+      "table": {
+        "caption": "Stocks in {name}",
+        "n": "#",
+        "stock": "Stock",
+        "price": "Price",
+        "target": "Target",
+        "now": "Now",
+        "shares": "Shares",
+        "value": "Value",
+        "avgCost": "Avg cost",
+        "result": "Result",
+        "spotNow": "In your Spot now",
+        "cash": "Cash in the bot",
+        "note": "\"Now\" is each stock's share of the stocks' value today; the black mark is its target. Result is value minus what you paid, fees included.",
+        "stoppedNote": "Shares are what the bot held when it stopped. \"In your Spot now\" is read from SoDEX; it can be lower if you sold on SoDEX."
+      },
+      "noStocks": "No stocks in this index.",
+      "stoppedBody": "DeskLabs no longer trades these stocks. They stay in your SoDEX Spot account.",
+      "stoppedSoldBody": "The bot held no stocks when it stopped."
     },
     "alerts": {
       "title": "Alerts",
@@ -4365,7 +4479,9 @@
       "recurring": "A recurring buy runs or is skipped",
       "delayed": "SoDEX is slow to answer right now, so alerts may arrive late.",
       "failed": "Couldn't change alerts. Try again.",
-      "note": "DeskLabs reads public SoDEX data for your wallet. It keeps only this switch and which updates it already sent you, never your balances."
+      "note": "DeskLabs reads public SoDEX data for your wallet. It keeps only this switch and which updates it already sent you, never your balances.",
+      "compactLabel": "SoDEX Wealth alerts · Telegram and bell",
+      "canNote": "DeskLabs sees your funds and results and sends alerts. It never invests, redeems or moves funds."
     }
   },
   "risk": {

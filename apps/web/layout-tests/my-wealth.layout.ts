@@ -3,9 +3,10 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { quote, wealthOk } from "../src/features/us-market/__tests__/fixtures";
 
-// #634: Portfolio › My Wealth có Stock Index (bản phác wealth-v2 màn 12) không cuộn ngang ở 1024 / 1280 / 1440 (project)
-// và 390; bảng look-through hiện đủ cột (Share) ở 1440 và cuộn trong khung riêng ở 390. Dữ liệu: một index đang chạy, một
-// đang "Sell and stop", một đã dừng, và một quỹ Wealth có số cổ phần rất nhỏ. API giả (page.route).
+// #641 (My Wealth v3, bản phác `docs/mockups/my-wealth-v3/` màn A): không cuộn ngang ở 1024 / 1280 / 1440 (project) và
+// 390; bảng thành phần của index (kể cả index đã dừng có thêm cột "In your Spot now") hiện đủ cột ở 1280 / 1440 và cuộn
+// trong khung riêng ở 390; Activity chỉ 6 dòng + "Show more". Dữ liệu: một index đang chạy, một đang "Sell and stop",
+// một đã dừng, một quỹ Wealth có số cổ phần rất nhỏ và 52 dòng hoạt động quỹ. API giả (page.route).
 // `MY_WEALTH_SHOTS=dir` thì lưu ảnh để đối chiếu.
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${String(n)}`;
@@ -15,8 +16,17 @@ const wealth = (): WealthMeResponse => {
   if (base.status !== "ok") throw new Error("fixture");
   const [cxmt] = base.holdings;
   if (cxmt === undefined) throw new Error("fixture");
+  const [act] = base.activity.status === "ok" ? base.activity.items : [];
+  if (act === undefined) throw new Error("fixture");
   return {
     ...base,
+    activity: {
+      status: "ok",
+      items: Array.from({ length: 52 }, (_, i) => ({
+        ...act,
+        at: new Date(Date.UTC(2026, 10, 30, 12) - i * 3_600_000).toISOString(),
+      })),
+    },
     holdings: [
       cxmt,
       {
@@ -67,9 +77,31 @@ const indexes = (): StockIndexPortfolioResponse => ({
       cost: "50",
       feesTotal: "0.05",
       result: "-0.29",
-      nextAction: { type: "rebalance", threshold: 5 },
-      cash: null,
-      rules: null,
+      nextAction: {
+        type: "buy",
+        at: Date.UTC(2026, 11, 7, 2),
+        amount: "5",
+        buyNumber: 3,
+        buyCount: 10,
+        frequency: "weekly",
+      },
+      cash: "0.42",
+      rules: {
+        rebalanceWhen: "threshold",
+        thresholdPct: 5,
+        schedule: null,
+        buyPlan: {
+          amount: "5",
+          frequency: "weekly",
+          dayOfWeek: 1,
+          dayOfMonth: null,
+          time: "09:00",
+          timeZone: "Asia/Ho_Chi_Minh",
+          buyCount: 10,
+          buysDone: 2,
+        },
+        reserve: "40",
+      },
       lastRebalanceAt: null,
     },
     {
@@ -100,9 +132,28 @@ const indexes = (): StockIndexPortfolioResponse => ({
       tickers: ["NVDA", "AMD", "TSM"],
       stoppedAt: "2026-11-30T05:00:00.000Z",
       holdingsAtStop: 3,
-      stocks: [],
-      cash: null,
-      rules: null,
+      stocks: [
+        { ...stock("NVDA", "0.402", 40, "148.12"), spotNow: "0.402" },
+        { ...stock("AMD", "0.12", 30, "201.5"), spotNow: null },
+        { ...stock("TSM", "0.087", 30, "290.07"), spotNow: "0.05" },
+      ],
+      cash: "0.42",
+      rules: {
+        rebalanceWhen: "threshold",
+        thresholdPct: 5,
+        schedule: null,
+        buyPlan: {
+          amount: "5",
+          frequency: "weekly",
+          dayOfWeek: 1,
+          dayOfMonth: null,
+          time: "09:00",
+          timeZone: "Asia/Ho_Chi_Minh",
+          buyCount: 10,
+          buysDone: 2,
+        },
+        reserve: "40",
+      },
       lastRebalanceAt: null,
     },
   ],
@@ -196,26 +247,36 @@ for (const narrow of [false, true]) {
     await page.getByRole("heading", { name: "Your stock indexes" }).waitFor();
     await page.getByText("QQQ FUND").first().waitFor();
     await expect(page.getByText("Selling…")).toBeVisible();
-    await expect(page.getByText("Stopped indexes")).toBeVisible();
+    await expect(page.getByRole("article", { name: "Chips" })).toBeVisible();
     expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
 
-    const table = page.getByRole("table", { name: "All stocks you hold through indexes" });
-    const share = table.getByRole("columnheader", { name: "Share" });
-    // Khung cuộn của bảng (thẻ cha gần nhất có overflow-x auto).
-    const overflow = await table.evaluate((el) => {
-      let box: HTMLElement | null = el.parentElement;
-      while (box !== null && getComputedStyle(box).overflowX !== "auto") box = box.parentElement;
-      return box === null ? null : box.scrollWidth - box.clientWidth;
-    });
-    if (!narrow && info.project.name !== "w1024") {
-      // 1280 / 1440: đủ cột, không cuộn trong khung, cột Share nằm trọn trong khung nhìn.
-      expect.soft(overflow, "look-through table fits its box").toBeLessThanOrEqual(0);
-      await expect(share).toBeInViewport({ ratio: 1 });
+    // Activity: 6 dòng + "Show more" (không còn 52 dòng).
+    const activity = page.getByRole("table", { name: "Activity" });
+    await expect(activity.getByRole("row")).toHaveCount(7);
+    await expect(page.getByText("Showing 6 of 52")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Show more" })).toBeVisible();
+
+    for (const [name, last] of [
+      ["Stocks in GAFA", "Result"],
+      ["Stocks in Chips", "In your Spot now"],
+    ] as const) {
+      const table = page.getByRole("table", { name });
+      // Khung cuộn của bảng (thẻ cha gần nhất có overflow-x auto).
+      const overflow = await table.evaluate((el) => {
+        let box: HTMLElement | null = el.parentElement;
+        while (box !== null && getComputedStyle(box).overflowX !== "auto") box = box.parentElement;
+        return box === null ? null : box.scrollWidth - box.clientWidth;
+      });
+      if (!narrow && info.project.name !== "w1024") {
+        // 1280 / 1440: đủ cột, không cuộn trong khung, cột cuối nằm trọn trong khung nhìn.
+        expect.soft(overflow, `${name} fits its box`).toBeLessThanOrEqual(0);
+        await expect(table.getByRole("columnheader", { name: last })).toBeInViewport({ ratio: 1 });
+      }
     }
     const dir = process.env.MY_WEALTH_SHOTS;
     if (dir !== undefined && dir !== "")
       await page.screenshot({
-        path: `${dir}/12-${narrow ? "390" : info.project.name}.png`,
+        path: `${dir}/v3-${narrow ? "390" : info.project.name}.png`,
         fullPage: true,
       });
   });
