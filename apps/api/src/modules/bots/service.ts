@@ -42,6 +42,11 @@ import {
   REBALANCING_BUDGET_DONE_REASON,
   REBALANCING_SOLD_REASON,
   REBALANCING_UNKNOWN_REASON,
+  REBALANCING_STOPPED_BY_RULE_REASON,
+  REBALANCING_INVESTMENT_LOCKED_REASON,
+  REBALANCING_BUY_PLAN_LOCKED_REASON,
+  REBALANCING_ASSET_REMOVED_REASON,
+  STOPPED_BY_USER,
   startOfDay,
   Strategy,
   UserRole,
@@ -87,6 +92,9 @@ import {
   volumeMakerStopCause,
   vmNewBotDefaults,
   checkRebalancingRun,
+  continueRebalancingRun,
+  type RebalancingConfig,
+  type RebalancingState,
   type MarketRules,
   type VolumeFarmState,
   type VolumeMakerState,
@@ -1614,9 +1622,12 @@ export async function startBot(
   const first = await ownBot(deps.db, userId, botId);
   if (first.mode === "paper")
     throw new AppError(ErrorCode.botStateConflict, "Fake-money tests start from AI Desk.");
-  // DEC-412 (#615): Start again bot Rebalancing đã dừng = chạy tiếp như Resume; kiểm tra sớm trước 2FA.
-  if (first.state === BotState.stopped && first.strategy === Strategy.rebalancing)
-    await assertRebalancingStartAgain(deps.db, botId, first.reasonCode);
+  // DEC-412 / DEC-415: Start again bot Rebalancing đã dừng = chạy tiếp như Resume; kiểm tra sớm trước 2FA, kèm số dư Spot
+  // thật (đọc SoDEX ngoài transaction). Kiểm lại dưới khoá dòng bot bên dưới.
+  const real =
+    first.state === BotState.stopped && first.strategy === Strategy.rebalancing
+      ? await rebalancingStartAgainPrecheck(deps, first)
+      : null;
   // 2FA chỉ hỏi khi người dùng đã bật, và không hỏi lại trong 2 giờ trên cùng phiên (DEC-115).
   await verifyTwoFactor(
     deps,
@@ -1671,9 +1682,23 @@ export async function startBot(
         await assertCopyMarketFree({ db: tx }, locked);
       }
       if (locked.state === BotState.stopped) {
-        if (locked.strategy === Strategy.rebalancing)
-          await assertRebalancingStartAgain(deps.db, botId, locked.reasonCode);
-        await newRunVersion(deps, tx, botId);
+        const last =
+          locked.strategy === Strategy.rebalancing
+            ? await rebalancingStartAgainLocked(tx, locked, real)
+            : null;
+        const next = await newRunVersion(deps, tx, botId);
+        // DEC-415: state đã gieo ghi vào `bot_runtime` với version mới trong CÙNG transaction, để engine nạp nó như state
+        // đã lưu thường (pause trước bước đầu, engine khởi động lại: không bao giờ dựng lại `initialState` và mua lại rổ).
+        if (last !== null)
+          await tx
+            .update(botRuntime)
+            .set({
+              versionId: next.id,
+              state: continueRebalancingRun(rebalancingSchema.parse(next.config), last),
+              leverageDone: null,
+              updatedAt: deps.now(),
+            })
+            .where(eq(botRuntime.botId, botId));
       }
     },
   );
@@ -1850,11 +1875,14 @@ export async function newestPendingConfig(
 /**
  * Chạy lại bot đã dừng (DEC-86): tạo version mới cùng cấu hình trong chính bot đó. Version mới cho clOrdID mới
  * (clOrdID theo version, không trùng lệnh của lần chạy trước) và state mới; fill và Decisions cũ vẫn giữ.
- * DEC-412 (#615): bot Rebalancing (gồm Stock Index) chạy tiếp từ state cuối — API kiểm tra `checkRebalancingRun`
- * trước; engine nhận `saved.versionId !== version.id` và gọi `module.continueRun` để gieo state ở `halted`, rồi gửi
- * `resumed` kèm giá mới nhất (giữ holdings, skipMissed, không mua lại khoản đầu tư).
+ * DEC-412 / DEC-415: bot Rebalancing (gồm Stock Index) chạy tiếp từ state cuối — `startBot` kiểm tra dưới khoá rồi ghi
+ * `continueRebalancingRun(config, state)` vào `bot_runtime` với id version mới (trả về ở đây) trong cùng transaction.
  */
-async function newRunVersion(deps: BotDeps, tx: DbTx, botId: string): Promise<void> {
+async function newRunVersion(
+  deps: BotDeps,
+  tx: DbTx,
+  botId: string,
+): Promise<{ id: string; config: unknown }> {
   // Chạy trong transaction của `command` (#318): lỗi ở đây rollback cả lệnh Start, không để version mới nằm lại.
   const [last] = await tx
     .select()
@@ -1879,53 +1907,151 @@ async function newRunVersion(deps: BotDeps, tx: DbTx, botId: string): Promise<vo
       appliedAt: deps.now(),
     })
     .returning({ id: botVersions.id });
+  if (next === undefined) throw new AppError(ErrorCode.botNotFound, "Bot not found.");
   await tx
     .update(bots)
-    .set({ activeVersionId: next?.id ?? null, closeOnStop: false })
+    .set({ activeVersionId: next.id, closeOnStop: false })
     .where(eq(bots.id, botId));
-  // DEC-412: runtime row của Rebalancing giữ nguyên versionId cũ. Engine #load thấy versionId lệch + module có
-  // `continueRun` + bot ở `starting` → gọi `continueRun(config, saved.state)` → state ở `halted` → resumeOwed=true
-  // → `resumed` kèm giá mới nhất → skipMissed + không mua lại khoản đầu tư.
+  return { id: next.id, config: last.config };
 }
 
+/** Số dư Spot thật của account (đọc SoDEX, chỉ đọc) và danh mục market Spot, để đối chiếu với state trước Start again. */
+interface RealSpot {
+  balances: { coin: string; total: string; locked: string }[];
+  symbols: { name: string; baseCoin: string; stepSize: string }[];
+}
+
+const rebalancingUnknown = () =>
+  new AppError(
+    ErrorCode.featureNotReady,
+    "Holdings can't be determined right now (orders may still be settling). Wait a moment and try again.",
+    { reason: REBALANCING_UNKNOWN_REASON },
+  );
+
 /**
- * DEC-412 (#615): Start again bot Rebalancing (gồm Stock Index) đã dừng = chạy tiếp như Resume.
- * Kiểm tra `checkRebalancingRun` và từ chối các trường hợp không an toàn:
- * - "sold": state có `sell` hoặc không còn giữ mã nào sau khi đã mua → 409 (câu chữ riêng).
- * - "unknown": còn lệnh IOC đang chờ hoặc state không đọc được → 409 (đề nghị chờ).
- * - "BUDGET_DONE": bot dừng vì hết ngân sách mua → 409 (tạo bot mới).
- * - "continue" và "fresh": được phép.
+ * DEC-412 / DEC-415: Start again bot Rebalancing (gồm Stock Index) đã dừng = chạy tiếp như Resume. Từ chối 409
+ * `FEATURE_NOT_READY` với `details.reason`:
+ * - bot không dừng bằng Stop thường (`reasonCode` khác null / `STOPPED_BY_USER`): `BUDGET_DONE` → budget done; mọi lý do
+ *   khác (STOP_LOSS, TAKE_PROFIT, EMERGENCY_HALT…) → stopped by rule;
+ * - `sold`: state có `sell` hoặc không còn giữ mã nào sau khi đã mua;
+ * - `unknown`: còn lệnh IOC đang chờ / state không đọc được, hoặc số dư Spot thật thấp hơn state quá một bước khối lượng.
+ * "continue" và "fresh" được phép. Trả state cuối (đã kiểm) để gieo lần chạy mới.
  */
-async function assertRebalancingStartAgain(
-  db: BotDeps["db"],
-  botId: string,
+function rebalancingStartGate(
   reasonCode: string | null,
-): Promise<void> {
+  state: unknown,
+): { gate: "continue" | "fresh"; state: RebalancingState } {
   if (reasonCode === ReasonCode.budgetDone)
     throw new AppError(
       ErrorCode.featureNotReady,
       "This bot has used all its scheduled buys. To invest more, create a new index.",
       { reason: REBALANCING_BUDGET_DONE_REASON },
     );
-  const [rt] = await db
-    .select({ state: botRuntime.state })
-    .from(botRuntime)
-    .where(eq(botRuntime.botId, botId))
-    .limit(1);
-  const gate = checkRebalancingRun(rt?.state);
+  if (reasonCode !== null && reasonCode !== STOPPED_BY_USER)
+    throw new AppError(
+      ErrorCode.featureNotReady,
+      "This bot was stopped by one of its rules, so it can't continue. To invest again, create a new index.",
+      { reason: REBALANCING_STOPPED_BY_RULE_REASON, reasonCode },
+    );
+  const gate = checkRebalancingRun(state);
   if (gate === "sold")
     throw new AppError(
       ErrorCode.featureNotReady,
       "This bot has sold all its holdings. To invest again, create a new index.",
       { reason: REBALANCING_SOLD_REASON },
     );
-  if (gate === "unknown")
-    throw new AppError(
-      ErrorCode.featureNotReady,
-      "Holdings can't be determined right now (orders may still be settling). Wait a moment and try again.",
-      { reason: REBALANCING_UNKNOWN_REASON },
-    );
-  // "continue" and "fresh" are allowed.
+  if (gate === "unknown") throw rebalancingUnknown();
+  // `checkRebalancingRun` đã parse phần state cần cho Start again (phase, holdings, cash, pending…).
+  return { gate, state: state as RebalancingState };
+}
+
+/**
+ * Số dư Spot thật của từng mã đang giữ không được thấp hơn state quá một `stepSize` của market (DEC-415): người dùng đã
+ * bán bớt trên SoDEX sau khi Stop thì bot không được chạy tiếp với số cổ phiếu không còn. Mã không còn trong config (xoá
+ * trước khi có khoá hẹp) không được bot giao dịch nên bỏ qua.
+ */
+function assertHoldingsReal(config: unknown, state: RebalancingState, real: RealSpot): void {
+  const parsed = rebalancingSchema.safeParse(config);
+  if (!parsed.success) throw rebalancingUnknown();
+  for (const [asset, held] of Object.entries(state.holdings)) {
+    if (!dec(held).gt(0)) continue;
+    const market = parsed.data.assets.find((a) => a.asset === asset)?.market;
+    if (market === undefined) continue;
+    const symbol = real.symbols.find((x) => x.name === market);
+    if (symbol === undefined) throw rebalancingUnknown();
+    const total = real.balances.find((x) => x.coin === symbol.baseCoin)?.total ?? "0";
+    if (dec(total).add(symbol.stepSize).lt(held)) throw rebalancingUnknown();
+  }
+}
+
+/** Config của version mới nhất (Start again chạy với config này, như `newRunVersion`). */
+async function latestConfig(db: Db | DbTx, botId: string): Promise<unknown> {
+  const [last] = await db
+    .select({ config: botVersions.config })
+    .from(botVersions)
+    .where(eq(botVersions.botId, botId))
+    .orderBy(desc(botVersions.version))
+    .limit(1);
+  return last?.config;
+}
+
+/**
+ * Kiểm tra sớm (trước 2FA, ngoài transaction): lý do dừng, state cuối, và với "continue" đọc số dư Spot thật (chỉ đọc).
+ * Trả số dư đã đọc để kiểm lại dưới khoá; null khi không cần (lần chạy mới như bot mới).
+ */
+async function rebalancingStartAgainPrecheck(
+  deps: BotDeps,
+  b: typeof bots.$inferSelect,
+): Promise<RealSpot | null> {
+  const [rt] = await deps.db
+    .select({ state: botRuntime.state })
+    .from(botRuntime)
+    .where(eq(botRuntime.botId, b.id))
+    .limit(1);
+  const { gate, state } = rebalancingStartGate(b.reasonCode, rt?.state);
+  if (gate !== "continue") return null;
+  const [a] = await deps.db
+    .select()
+    .from(sodexAccounts)
+    .where(eq(sodexAccounts.id, b.sodexAccountId))
+    .limit(1);
+  if (a === undefined) throw rebalancingUnknown();
+  let real: RealSpot;
+  try {
+    const [balances, symbols] = await Promise.all([
+      deps.rest.getSpotBalances(getAddress(a.address), a.sodexAccountId),
+      deps.rest.getSpotSymbols(),
+    ]);
+    real = { balances, symbols };
+  } catch {
+    // Không đọc được số dư thật: không đoán, từ chối như "unknown" (người dùng thử lại sau).
+    throw rebalancingUnknown();
+  }
+  assertHoldingsReal(await latestConfig(deps.db, b.id), state, real);
+  return real;
+}
+
+/**
+ * Kiểm lại dưới khoá dòng bot (`command` đã khoá dòng bot): đọc runtime row `for update` trong cùng transaction, để state
+ * dùng gieo lần chạy mới đúng là state đã kiểm. Trả state cuối để gieo; "continue" mà lúc kiểm sớm chưa đọc số dư thật
+ * (state đổi giữa hai lần đọc) thì từ chối "unknown".
+ */
+async function rebalancingStartAgainLocked(
+  tx: DbTx,
+  locked: typeof bots.$inferSelect,
+  real: RealSpot | null,
+): Promise<RebalancingState> {
+  const [rt] = await tx
+    .select({ state: botRuntime.state })
+    .from(botRuntime)
+    .where(eq(botRuntime.botId, locked.id))
+    .for("update");
+  const { gate, state } = rebalancingStartGate(locked.reasonCode, rt?.state);
+  if (gate === "continue") {
+    if (real === null) throw rebalancingUnknown();
+    assertHoldingsReal(await latestConfig(tx, locked.id), state, real);
+  }
+  return state;
 }
 
 /** Sửa bot: tạo version mới `pending`; engine áp dụng rồi mới chuyển `active` (DOMAIN.md mục 7.4). */
@@ -1991,6 +2117,11 @@ export async function checkVersionConfig(
       fieldErrors: { market: ["locked"] },
     });
   }
+  // S6 Rebalancing / Stock Index đã chạy (DEC-415, PM chốt 2026-11-29): khoá hẹp so với config mới nhất. Draft sửa tự do.
+  if (b.strategy === Strategy.rebalancing && b.state !== BotState.draft) {
+    const before = rebalancingSchema.safeParse(await latestConfig(deps.db, b.id));
+    if (before.success) assertRebalancingEditAllowed(before.data, rebalancingSchema.parse(config));
+  }
   // Funding Arb: chân Spot và tài sản cũng khoá (#223): version mới giữ sổ cái hai chân, nên chân Spot không được đổi
   // sang market khác.
   if (b.strategy === Strategy.fundingArb) {
@@ -2025,6 +2156,41 @@ export async function checkVersionConfig(
     );
   }
   return config;
+}
+
+/**
+ * Khoá hẹp khi sửa bot S6 đã chạy (DEC-415): 409 `STATE_CONFLICT` với `details.reason` khi
+ * - bật / tắt kế hoạch mua (`buyPlan`): engine không có tiền mới để đầu tư / ngân sách chưa tới kỳ bị bỏ;
+ * - đổi `investment` của bot không có kế hoạch mua: dời ngưỡng take profit / stop, có thể dừng bot ngay;
+ * - xoá một mã khỏi rổ: số đang giữ của mã đó bị bỏ khỏi giá trị danh mục và không bao giờ được bán / cân bằng lại.
+ * Dùng chung cho web Edit, MCP `draft_bot_change`, AI Desk Apply và Review this run (cùng đi qua `checkVersionConfig`).
+ */
+function assertRebalancingEditAllowed(before: RebalancingConfig, after: RebalancingConfig): void {
+  if ((before.buyPlan === undefined) !== (after.buyPlan === undefined))
+    throw new AppError(
+      ErrorCode.stateConflict,
+      "The buy plan can't be turned on or off after the bot has run.",
+      { reason: REBALANCING_BUY_PLAN_LOCKED_REASON },
+    );
+  if (before.buyPlan === undefined && !dec(before.investment).eq(after.investment))
+    throw new AppError(
+      ErrorCode.stateConflict,
+      "The investment can't change after the bot has run.",
+      { reason: REBALANCING_INVESTMENT_LOCKED_REASON },
+    );
+  const kept = new Set(after.assets.map((a) => a.asset));
+  const removed = before.assets
+    .filter((a) => a.asset !== before.quoteAsset && !kept.has(a.asset))
+    .map((a) => a.asset);
+  if (removed.length > 0)
+    throw new AppError(
+      ErrorCode.stateConflict,
+      "Assets can't be removed from the basket after the bot has run.",
+      {
+        reason: REBALANCING_ASSET_REMOVED_REASON,
+        assets: removed,
+      },
+    );
 }
 
 /** Kiểm tra config cho bot mới (chiến lược được mở, schema, trader copy, trần đòn bẩy). Dùng chung Create và MCP. */

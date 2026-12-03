@@ -30,6 +30,17 @@ export const REBALANCING_SOLD_REASON = "rebalancing_sold";
 export const REBALANCING_UNKNOWN_REASON = "rebalancing_unknown";
 /** Bot đã dừng vì hết ngân sách mua (`BUDGET_DONE`): không Start again, tạo bot mới nếu muốn tiếp tục. */
 export const REBALANCING_BUDGET_DONE_REASON = "rebalancing_budget_done";
+/**
+ * Bot dừng vì một quy tắc (STOP_LOSS, TAKE_PROFIT, EMERGENCY_HALT…), không phải người dùng bấm Stop: không Start again
+ * (DEC-415). Chỉ Stop thường (`reasonCode` null / `STOPPED_BY_USER`) mới chạy tiếp được.
+ */
+export const REBALANCING_STOPPED_BY_RULE_REASON = "rebalancing_stopped_by_rule";
+/** Sửa bot S6 đã chạy (DEC-415): đổi `investment` của bot không có kế hoạch mua. */
+export const REBALANCING_INVESTMENT_LOCKED_REASON = "rebalancing_investment_locked";
+/** Sửa bot S6 đã chạy (DEC-415): bật / tắt kế hoạch mua (`buyPlan`). */
+export const REBALANCING_BUY_PLAN_LOCKED_REASON = "rebalancing_buy_plan_locked";
+/** Sửa bot S6 đã chạy (DEC-415): xoá một mã khỏi rổ (số đang giữ của mã đó sẽ bị bỏ rơi). */
+export const REBALANCING_ASSET_REMOVED_REASON = "rebalancing_asset_removed";
 
 /** Bot khối lượng (Volume Maker, Volume Farm): chỉ tạo được khi admin bật cho tài khoản (DEC-80); api kiểm tra. */
 export const VOLUME_STRATEGIES = [Strategy.volumeMaker, Strategy.volumeFarm] as const;

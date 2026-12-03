@@ -33,7 +33,10 @@ import type { MmOrderContext } from "@drift/shared/mm-quote";
 import type { SignedWriteClient, SodexRestClient } from "@drift/sodex";
 import {
   clOrdId,
+  continueRebalancingRun,
   parseDepthCapMarkets,
+  rebalancingSchema,
+  type RebalancingState,
   runBacktest,
   seededRandom,
   spotGrid,
@@ -63,6 +66,7 @@ import {
   isSellStopOrder,
   opensPosition,
   shardOf,
+  STALE_RUN_WHY,
   unknownGaveUpWhy,
   type EngineDeps,
 } from "../src/engine";
@@ -13380,5 +13384,219 @@ describe("order book depth caps (DEC-402 (5), #590)", () => {
       expect.objectContaining({ side: "sell", quantity: "3" }),
     ]);
     await e2.stop();
+  });
+});
+
+describe("S6 Start again never re-buys the basket (DEC-415, #635)", () => {
+  const MARKETS = ["vLINK_vUSDC", "vDOGE_vUSDC"];
+  const INDEX = {
+    strategy: "rebalancing",
+    market: "vLINK_vUSDC",
+    engine: "spot" as const,
+    config: {
+      quoteAsset: "USDC",
+      assets: [
+        { asset: "LINK", market: "vLINK_vUSDC", weightPct: "60" },
+        { asset: "DOGE", market: "vDOGE_vUSDC", weightPct: "40" },
+      ],
+      rebalanceWhen: "threshold",
+      thresholdPct: "5",
+      investment: "1000",
+      maxTradePct: "100",
+    },
+  };
+  /** State cuối của lần chạy trước: đúng tỷ trọng mục tiêu (6 × 100 = 600, 8 × 50 = 400), không có gì để cân bằng. */
+  const lastRun = (): RebalancingState => ({
+    phase: "running",
+    prices: { vLINK_vUSDC: "100", vDOGE_vUSDC: "50" },
+    holdings: { LINK: "6", DOGE: "8" },
+    cash: "0",
+    fees: "0",
+    pending: {},
+    rebalances: 0,
+    lastRebalanceAt: clock - 60_000,
+    round: 1,
+    building: null,
+    cost: { LINK: "600", DOGE: "400" },
+    realized: { LINK: "0", DOGE: "0" },
+  });
+  const deep = (bid: string) => ({
+    bid,
+    ask: String(Number(bid) + 1),
+    bidNotional: "100000",
+    askNotional: "100000",
+  });
+  const engineFor = (gw: FakeGateway, id: string) =>
+    new Engine({
+      db,
+      redis: newRedis(),
+      gateway: gw,
+      workerId: id,
+      log,
+      now,
+      leaseTtlMs: 30_000,
+      shards: SHARDS,
+      rules: () => Promise.resolve(rules),
+      feeCheckMs: 0,
+      orderbook: (market) =>
+        Promise.resolve(
+          market === "vLINK_vUSDC" ? deep("100") : market === "vDOGE_vUSDC" ? deep("50") : null,
+        ),
+    });
+  const mine = (gw: FakeGateway) => gw.received.filter((o) => MARKETS.includes(o.market));
+
+  /** Bot vừa Start again: version mới (v2) active, runtime row đã được API gieo với version đó (`continueRebalancingRun`). */
+  async function seedStartedAgain(state: "starting" | "running" = "starting", seeded = true) {
+    const { eq } = await import("drizzle-orm");
+    const s = await seedBot(state, INDEX);
+    const b = await botState(s.botId);
+    const v1 = b?.activeVersionId ?? "";
+    await db.update(botVersions).set({ status: "superseded" }).where(eq(botVersions.id, v1));
+    const [v2] = await db
+      .insert(botVersions)
+      .values({
+        botId: s.botId,
+        version: 2,
+        paramSource: "manual",
+        status: "active",
+        config: INDEX.config,
+      })
+      .returning();
+    await db
+      .update(bots)
+      .set({ activeVersionId: v2?.id ?? "" })
+      .where(eq(bots.id, s.botId));
+    await db.insert(botRuntime).values({
+      botId: s.botId,
+      versionId: seeded ? (v2?.id ?? "") : v1,
+      epoch: 1,
+      state: seeded
+        ? continueRebalancingRun(rebalancingSchema.parse(INDEX.config), lastRun())
+        : lastRun(),
+    });
+    return s;
+  }
+
+  async function runtimeOf(botId: string) {
+    const { eq } = await import("drizzle-orm");
+    const [rt] = await db.select().from(botRuntime).where(eq(botRuntime.botId, botId));
+    return rt?.state as RebalancingState | undefined;
+  }
+
+  /** Giá + sổ lệnh cho cả hai market qua vài vòng (sổ đi kèm timer tối đa mỗi 60 s). */
+  async function feed(e: RealEngine) {
+    for (let i = 0; i < 3; i += 1) {
+      clock += 61_000;
+      await e.tick();
+      await e.onPrice("vLINK_vUSDC", "100", clock);
+      await e.onPrice("vDOGE_vUSDC", "50", clock);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+
+  async function stopAll(...ids: string[]) {
+    const { inArray } = await import("drizzle-orm");
+    await db.update(bots).set({ state: "stopped" }).where(inArray(bots.id, ids));
+  }
+
+  it("control: a new S6 bot with no saved state does buy the basket in this harness", async () => {
+    const gw = new FakeGateway();
+    const { botId } = await seedBot("starting", INDEX);
+    const e = engineFor(gw, "s6-control");
+    await feed(e);
+    expect(mine(gw).filter((o) => o.side === "buy").length).toBeGreaterThan(0);
+    await e.stop();
+    await stopAll(botId);
+  });
+
+  it("Start again, then paused before the first step (BUILDER_FEE_REVOKED), then Resume: buys nothing back", async () => {
+    const { eq } = await import("drizzle-orm");
+    const gw = new FakeGateway();
+    const { botId } = await seedStartedAgain("starting");
+    // Pause cho cả account trước khi engine kịp chạy bước đầu tiên.
+    await db
+      .update(bots)
+      .set({ state: "paused", reasonCode: ReasonCode.builderFeeRevoked })
+      .where(eq(bots.id, botId));
+    const e = engineFor(gw, "s6-pause-resume");
+    await feed(e);
+    expect(mine(gw)).toEqual([]);
+    // Người dùng approve lại rồi Resume.
+    await db.update(bots).set({ state: "resuming", reasonCode: null }).where(eq(bots.id, botId));
+    await feed(e);
+    expect(mine(gw)).toEqual([]);
+    expect((await botState(botId))?.state).toBe("running");
+    const st = await runtimeOf(botId);
+    expect(st?.holdings).toEqual({ LINK: "6", DOGE: "8" });
+    expect(st?.cash).toBe("0");
+    expect(st?.phase).toBe("running");
+    expect(st?.continued).toBeUndefined();
+    await e.stop();
+    await stopAll(botId);
+  });
+
+  it("engine restart after Start again (starting, then running before the first resumed step): buys nothing back", async () => {
+    const gw = new FakeGateway();
+    const starting = await seedStartedAgain("starting");
+    // Engine nạp bot rồi chết trước sự kiện thị trường đầu tiên.
+    const e1 = engineFor(gw, "s6-restart-1");
+    await e1.tick();
+    await e1.stop();
+    // Bot đã sang `running` mà state lưu vẫn là state gieo (`continued`).
+    const running = await seedStartedAgain("running");
+    const e2 = engineFor(gw, "s6-restart-2");
+    await feed(e2);
+    expect(mine(gw)).toEqual([]);
+    for (const id of [starting.botId, running.botId]) {
+      const st = await runtimeOf(id);
+      expect(st?.holdings, id).toEqual({ LINK: "6", DOGE: "8" });
+      expect(st?.cash, id).toBe("0");
+      expect(st?.phase, id).toBe("running");
+      expect(st?.continued, id).toBeUndefined();
+    }
+    await e2.stop();
+    await stopAll(starting.botId, running.botId);
+  });
+
+  it("safety net: a saved run of another version is never rebuilt from scratch; the bot is paused with Needs attention", async () => {
+    const { eq } = await import("drizzle-orm");
+    const gw = new FakeGateway();
+    // Start again trước bản sửa: row còn version cũ, bot bị pause rồi Resume.
+    const { botId } = await seedStartedAgain("starting", false);
+    await db.update(bots).set({ state: "resuming", reasonCode: null }).where(eq(bots.id, botId));
+    const e = engineFor(gw, "s6-stale");
+    await feed(e);
+    expect(mine(gw)).toEqual([]);
+    const b = await botState(botId);
+    expect(b?.state).toBe("paused");
+    expect(b?.needsAttention).toBe(true);
+    const events = await db.select().from(botEvents).where(eq(botEvents.botId, botId));
+    expect(events.map((ev) => ev.why)).toContain(STALE_RUN_WHY);
+    // State cũ giữ nguyên (không bị ghi đè bằng initialState).
+    expect((await runtimeOf(botId))?.holdings).toEqual({ LINK: "6", DOGE: "8" });
+    await e.stop();
+    await stopAll(botId);
+  });
+
+  it("other strategies keep DEC-86: Start again makes a fresh run from initialState", async () => {
+    const gw = new FakeGateway();
+    const { botId } = await seedBot();
+    const { randomUUID } = await import("node:crypto");
+    // Runtime row của lần chạy trước (version khác): Spot Grid bắt đầu lại như bot mới.
+    await db.insert(botRuntime).values({
+      botId,
+      versionId: randomUUID(),
+      epoch: 1,
+      state: { stale: true },
+    });
+    const e = makeEngine(gw, "s6-other-fresh");
+    await e.tick();
+    await e.onPrice("vBTC_vUSDC", "100", clock);
+    expect(gw.received.map((o) => o.tag)).toEqual(
+      expect.arrayContaining(["grid:init", "grid:0:buy", "grid:1:buy"]),
+    );
+    expect((await botState(botId))?.state).toBe("running");
+    await e.stop();
+    await stopAll(botId);
   });
 });

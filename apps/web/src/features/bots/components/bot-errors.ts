@@ -1,6 +1,10 @@
 import {
+  REBALANCING_ASSET_REMOVED_REASON,
   REBALANCING_BUDGET_DONE_REASON,
+  REBALANCING_BUY_PLAN_LOCKED_REASON,
+  REBALANCING_INVESTMENT_LOCKED_REASON,
   REBALANCING_SOLD_REASON,
+  REBALANCING_STOPPED_BY_RULE_REASON,
   REBALANCING_UNKNOWN_REASON,
 } from "@drift/shared";
 import { useTranslations } from "next-intl";
@@ -35,6 +39,14 @@ export function useBotErrorText() {
       if (reason === REBALANCING_SOLD_REASON) return tf("rebalancingSold");
       if (reason === REBALANCING_UNKNOWN_REASON) return tf("rebalancingUnknown");
       if (reason === REBALANCING_BUDGET_DONE_REASON) return tf("rebalancingBudgetDone");
+      if (reason === REBALANCING_STOPPED_BY_RULE_REASON) return tf("rebalancingStoppedByRule");
+    }
+    // DEC-415: khoá hẹp khi sửa bot S6 đã chạy (web Edit, bản nháp Claude, AI Desk).
+    if (e.code === "STATE_CONFLICT") {
+      const reason = (e.details as { reason?: unknown }).reason;
+      if (reason === REBALANCING_INVESTMENT_LOCKED_REASON) return t("rebalancingInvestmentLocked");
+      if (reason === REBALANCING_BUY_PLAN_LOCKED_REASON) return t("rebalancingBuyPlanLocked");
+      if (reason === REBALANCING_ASSET_REMOVED_REASON) return t("rebalancingAssetRemoved");
     }
     // #471: archive bot news còn lệnh mở (API 409 `open_trades`): câu riêng, không phải lỗi chung.
     if (e.code === "STATE_CONFLICT" && (e.details as { reason?: unknown }).reason === "open_trades")

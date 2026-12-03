@@ -18,7 +18,17 @@ import { formatDateTime } from "@/lib/format";
 import { useMe } from "@/lib/queries";
 
 import { labelKeyOf } from "../field-copy";
-import { FIELDS, fromConfig, isLaunched, toConfig, visible, type FormValues } from "../fields";
+import {
+  FIELDS,
+  fromConfig,
+  isLaunched,
+  keptAssets,
+  keptConfig,
+  lockedOnEdit,
+  toConfig,
+  visible,
+  type FormValues,
+} from "../fields";
 import { applyMmSuggestion, type MmSuggestion } from "../mm-cost";
 import { pendingNoteOf, pendingVersionOf } from "../pending-version";
 
@@ -111,7 +121,11 @@ export function BotEdit({
       : {
           paramSource: aiInfo.paramSource,
           ...(aiInfo.suggestionId === undefined ? {} : { aiSuggestionId: aiInfo.suggestionId }),
-          config: toConfig(strategy, values),
+          // Field form không hiện (kế hoạch mua của Stock Index) giữ nguyên từ config đang lưu (DEC-415).
+          config: {
+            ...(basis === undefined ? {} : keptConfig(strategy, basis.config)),
+            ...toConfig(strategy, values),
+          },
         };
   // Apply không rõ kết quả: đọc lại bot (version đang chờ) trước khi cho bấm lại; gửi lại chỉ với cùng key (#318).
   const apply = useFinancialMutation({
@@ -200,6 +214,7 @@ export function BotEdit({
               values={values}
               errors={fieldErrorsOf(apply.error, tf("errors.fieldRequired"))}
               lockedReason={t("lockedHint")}
+              keepAssets={strategy === "rebalancing" ? keptAssets(stored) : undefined}
               disabled={waiting !== null && !live}
               onChange={setValues}
               sources={aiInfo.sources}
@@ -210,16 +225,17 @@ export function BotEdit({
                 <dt className="text-sm text-ink-2">{tf("paramsTitle")}</dt>
                 <dd className="m-0 text-sm font-bold">{tf(`strategies.${strategy}.name`)}</dd>
               </div>
-              {FIELDS[strategy]
-                .filter((f) => f.locked === true)
-                .map((f) => (
-                  <div key={f.key} className="flex justify-between gap-2">
-                    <dt className="text-sm text-ink-2">{label(f.key)}</dt>
-                    <dd className="m-0 text-sm font-bold">{JSON.stringify(before[f.key] ?? "")}</dd>
-                  </div>
-                ))}
+              {FIELDS[strategy].filter(lockedOnEdit).map((f) => (
+                <div key={f.key} className="flex justify-between gap-2">
+                  <dt className="text-sm text-ink-2">{label(f.key)}</dt>
+                  <dd className="m-0 text-sm font-bold">{JSON.stringify(before[f.key] ?? "")}</dd>
+                </div>
+              ))}
             </dl>
             <p className="m-0 text-xs text-muted">{t("lockedHint")}</p>
+            {FIELDS[strategy].some((f) => f.lockedAfterRun === true) ? (
+              <p className="m-0 text-xs text-muted">{t("lockedAfterRunHint")}</p>
+            ) : null}
           </section>
           <aside
             aria-labelledby="diff-title"
@@ -340,7 +356,7 @@ function RetuneBox({
   onInfo: (i: RetuneInfo) => void;
 }) {
   const editable = useCallback(
-    (k: string) => !FIELDS[strategy].some((f) => f.key === k && f.locked === true),
+    (k: string) => !FIELDS[strategy].some((f) => f.key === k && lockedOnEdit(f)),
     [strategy],
   );
   const ai = useAiParameters({

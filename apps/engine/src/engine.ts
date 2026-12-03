@@ -1038,6 +1038,13 @@ export const clockTime = (ms: number): string => new Date(ms).toISOString().slic
  * tại; hoặc `after` khác bản đã ghi. Cả hai trường hợp phải ghi lại ngay với version mới, để engine nạp lại không rơi về
  * `initialState` và quên vị thế.
  */
+/**
+ * `why` của dòng Decisions khi engine không nạp bot S6 vì state đã lưu thuộc một version khác (chốt chặn DEC-415). PM đã duyệt
+ * câu chữ (2026-12-03).
+ */
+export const STALE_RUN_WHY =
+  "The saved holdings belong to an earlier run, so the bot did not trade. Nothing was bought or sold; your stocks stay in your SoDEX Spot account. Stop the bot, then use Start again.";
+
 export function settleAppliedState(
   after: unknown,
   current: unknown,
@@ -3336,6 +3343,58 @@ export class Engine {
     return null;
   }
 
+  /**
+   * Chốt chặn DEC-415: bot S6 có runtime row của một version khác mà không phải lần Start (state chưa được gieo cho lần chạy
+   * này). Không nạp runner (không bao giờ dựng lại `initialState` và mua lại rổ): bot đang chạy / Resume / Pause → paused,
+   * đang Stop → stopped (không bán gì), bật Needs attention và ghi một dòng Decisions. Cổ phiếu vẫn nằm trong Spot.
+   */
+  async #refuseStaleRun(
+    bot: typeof bots.$inferSelect,
+    account: AccountRef,
+    shard: number,
+    epoch: number,
+    savedVersionId: string,
+    versionId: string,
+  ): Promise<void> {
+    this.#d.log.error(
+      { botId: bot.id, state: bot.state, savedVersionId, versionId },
+      "saved run state belongs to another version; runner not loaded",
+    );
+    const at = this.#d.now();
+    await this.#fenced({ shard, epoch }, async (tx) => {
+      const [b] = await tx
+        .select({ state: bots.state })
+        .from(bots)
+        .where(eq(bots.id, bot.id))
+        .for("update");
+      if (b === undefined) return;
+      const next = applyEngineEvent(
+        b.state,
+        b.state === BotState.stopping ? EngineEvent.confirmedStopped : EngineEvent.confirmedPaused,
+      );
+      if (next === null) return;
+      await tx
+        .update(bots)
+        .set({
+          state: next,
+          needsAttention: true,
+          ...(next === BotState.stopped ? { positionMismatch: null } : {}),
+        })
+        .where(eq(bots.id, bot.id));
+      await tx.insert(outbox).values({
+        topic: `user.${account.id}.bot`,
+        payload: { botId: bot.id, state: next, reasonCode: null },
+      });
+      await tx.insert(botEvents).values({
+        botId: bot.id,
+        type: "state",
+        decision: next === BotState.stopped ? "Stopped" : "Paused",
+        why: STALE_RUN_WHY,
+        occurredAt: new Date(at),
+      });
+    });
+  }
+
   async #load(
     bot: typeof bots.$inferSelect,
     version: typeof botVersions.$inferSelect,
@@ -3400,15 +3459,26 @@ export class Engine {
     // Bot `news_signal`: state không phụ thuộc version (#469, DEC-377: áp version mang nguyên state), nên
     // state đã lưu luôn được dùng lại, kể cả khi version active đổi lúc bot dừng (sửa bot đã dừng còn lệnh mở, DEC-131):
     // không bao giờ quên lệnh đang mở.
-    // DEC-412 (#615): Start again bot Rebalancing = chạy tiếp như Resume. Runtime row giữ nguyên versionId cũ;
-    // engine thấy versionId lệch, module có `continueRun`, và bot ở `starting` → gọi `continueRun(config, saved.state)`
-    // → state ở `halted` → resumeOwed = true → `resumed` kèm giá mới nhất → skipMissed, không mua lại khoản đầu tư.
+    // DEC-412 / DEC-415: Start again bot Rebalancing = chạy tiếp như Resume. API ghi state đã gieo
+    // (`continueRebalancingRun`) vào `bot_runtime` với version mới ngay trong transaction Start, nên engine nạp nó như state
+    // đã lưu thường. Chốt chặn: chiến lược có `continueRun` (S6) mà có runtime row thì KHÔNG BAO GIỜ dựng lại
+    // `initialState` (holdings 0, cash = khoản đầu tư → mua lại cả rổ bằng tiền thật). Version lệch:
+    // - bot `starting` (Start again trước bản sửa này, row chưa được API gieo): gieo ở đây bằng `continueRun` như DEC-412;
+    // - trạng thái khác (pause rồi Resume, engine khởi động lại…): không nạp runner, pause / dừng bot kèm Needs attention.
+    const continuable = entry.module.continueRun !== undefined && saved !== undefined;
+    if (
+      continuable &&
+      saved.versionId !== version.id &&
+      bot.strategy !== Strategy.newsSignal &&
+      bot.state !== BotState.starting
+    ) {
+      await this.#refuseStaleRun(bot, account, shard, epoch, saved.versionId, version.id);
+      return undefined;
+    }
     const savedState: unknown =
       saved?.versionId === version.id || bot.strategy === Strategy.newsSignal
         ? saved?.state
-        : saved !== undefined &&
-            entry.module.continueRun !== undefined &&
-            bot.state === BotState.starting
+        : continuable && entry.module.continueRun !== undefined
           ? entry.module.continueRun(config, saved.state)
           : undefined;
     if (bot.strategy === Strategy.newsSignal && savedState !== undefined)
@@ -3475,16 +3545,19 @@ export class Engine {
       // `resumed` bị giữ vì lệch vị thế chỉ nhớ trong bộ nhớ: nạp lại một bot đang chạy, đang lệch mà chiến lược còn tự
       // dừng (halted) thì coi như còn nợ `resumed` (N1). Không áp cho bot không lệch: chiến lược vừa halted mà bot chưa
       // kịp sang pausing không được chạy lại.
-      // DEC-412 (#615): Start again bot Rebalancing = chạy tiếp; `continueRun` trả state ở `halted` (như Resume). Bot ở
-      // `starting` → engine cần gửi `resumed` kèm giá mới nhất ở sự kiện thị trường đầu tiên.
+      // DEC-412 / DEC-415: Start again bot Rebalancing = chạy tiếp; state gieo ở `halted` (như Resume). Bot ở `starting`,
+      // hoặc `running` mà state vẫn mang cờ `continued` (engine khởi động lại trước bước `resumed` đầu tiên) → gửi `resumed`
+      // kèm giá mới nhất ở sự kiện thị trường đầu tiên.
       resumeOwed:
         (bot.state === BotState.running &&
           Object.keys(bot.positionMismatch ?? {}).length > 0 &&
           saved?.versionId === version.id &&
           (saved.state as { phase?: unknown } | null)?.phase === "halted") ||
-        (bot.state === BotState.starting &&
-          entry.module.continueRun !== undefined &&
-          (savedState as { phase?: unknown } | null)?.phase === "halted"),
+        (entry.module.continueRun !== undefined &&
+          (savedState as { phase?: unknown } | null)?.phase === "halted" &&
+          (bot.state === BotState.starting ||
+            (bot.state === BotState.running &&
+              (savedState as { continued?: unknown }).continued === true))),
       appliedAt: version.appliedAt?.getTime() ?? null,
       resetDroppedPosition: false,
       // Volume Farm thật còn cảnh báo lệch: chưa giao dịch tới khi lần kiểm tra sửa sổ cái đọc được vị thế (v2.12.1).

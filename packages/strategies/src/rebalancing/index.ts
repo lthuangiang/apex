@@ -164,6 +164,11 @@ export interface RebalancingState {
   realized?: Record<string, string>;
   /** "Sell and stop" (#615 PR2, DEC-409); thiếu / null = không bán. */
   sell?: SellStop | null;
+  /**
+   * State gieo bởi Start again (DEC-412, DEC-415), chưa nhận `resumed`: engine nạp lại bot `starting` / `running` có cờ này
+   * thì gửi `resumed` kèm giá mới nhất ở sự kiện thị trường đầu tiên. Bước `resumed` xoá cờ.
+   */
+  continued?: boolean;
 }
 
 const zeros = (c: RebalancingConfig): Record<string, string> =>
@@ -1073,7 +1078,7 @@ export function continueRebalancingRun(
   st = { ...st, pendingSince: null };
   const applied = applyRebalancingVersion(c, st) ?? st;
   if (applied.phase === "waiting_prices") return applied;
-  return { ...applied, phase: "halted", followBuys: null };
+  return { ...applied, phase: "halted", followBuys: null, continued: true };
 }
 
 /** Đủ giá và sổ lệnh của mọi market: mua lần đầu (All now hoặc phần 1 của Over N hours). */
@@ -1531,15 +1536,21 @@ export function stepRebalancing(
   if (e.type === "sellStop") return startSellStop(c, s0, ctx, e.at);
   if ((s0.sell ?? null) !== null) return stepSelling(c, s0, e, ctx);
   if (e.type === "resumed") {
+    // State gieo bởi Start again (DEC-415): `resumed` đầu tiên đã tới, bỏ cờ.
+    let base = s0;
+    if (s0.continued !== undefined) {
+      base = { ...s0 };
+      delete base.continued;
+    }
     if (c.buyPlan === undefined)
-      return s0.phase === "halted"
-        ? resume({ ...s0, prices: { ...s0.prices, ...e.prices } }, false)
-        : { actions: [], state: s0 };
+      return base.phase === "halted"
+        ? resume({ ...base, prices: { ...base.prices, ...e.prices } }, false)
+        : { actions: [], state: base };
     // Kế hoạch mua (#615): lần mua lỡ trong lúc pause không mua bù (số lần mua giữ nguyên, kế hoạch dài thêm).
     const r =
-      s0.phase === "halted"
-        ? resume({ ...s0, prices: { ...s0.prices, ...e.prices } }, true)
-        : { actions: [], state: s0 };
+      base.phase === "halted"
+        ? resume({ ...base, prices: { ...base.prices, ...e.prices } }, true)
+        : { actions: [], state: base };
     return { actions: r.actions, state: skipMissed(c, r.state, e.at) };
   }
   // Đã dừng: chỉ nhận fill (khớp trễ vào số dư) và orderDone.
