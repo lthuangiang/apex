@@ -2951,13 +2951,7 @@
     "myWealth.stockIndex.stoppedTitle",
     "myWealth.stockIndex.stoppedOn",
     "myWealth.stockIndex.holdingsAtStop",
-    "myWealth.stockIndex.sold",
-    "agent.finished.rebalancingStoppedByRule",
-    "createBot.errors.rebalancingInvestmentLocked",
-    "createBot.errors.rebalancingBuyPlanLocked",
-    "createBot.errors.rebalancingAssetRemoved",
-    "createBot.assetPicker.keptHint",
-    "botEdit.lockedAfterRunHint"
+    "myWealth.stockIndex.sold"
   ],
   "beta": {
     "label": "Beta",

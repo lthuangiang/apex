@@ -1039,8 +1039,8 @@ export const clockTime = (ms: number): string => new Date(ms).toISOString().slic
  * `initialState` và quên vị thế.
  */
 /**
- * `why` của dòng Decisions khi engine không nạp bot S6 vì state đã lưu thuộc một version khác (chốt chặn DEC-415). Câu chữ
- * chờ PM duyệt.
+ * `why` của dòng Decisions khi engine không nạp bot S6 vì state đã lưu thuộc một version khác (chốt chặn DEC-415). PM đã duyệt
+ * câu chữ (2026-12-03).
  */
 export const STALE_RUN_WHY =
   "The saved holdings belong to an earlier run, so the bot did not trade. Nothing was bought or sold; your stocks stay in your SoDEX Spot account. Stop the bot, then use Start again.";
