@@ -2992,7 +2992,6 @@
     "myWealth.stockIndex.table.spotNow",
     "myWealth.stockIndex.table.cash",
     "myWealth.stockIndex.table.note",
-    "myWealth.stockIndex.table.stoppedNote",
     "myWealth.stockIndex.noStocks",
     "myWealth.stockIndex.stoppedBody",
     "myWealth.stockIndex.stoppedSoldBody",
@@ -4497,8 +4496,7 @@
         "result": "Result",
         "spotNow": "In your Spot now",
         "cash": "Cash in the bot",
-        "note": "\"Now\" is each stock's share of the stocks' value today; the black mark is its target. Result is value minus what you paid, fees included.",
-        "stoppedNote": "Shares are what the bot held when it stopped. \"In your Spot now\" is read from SoDEX; it can be lower if you sold on SoDEX.",
+        "note": "\"Now\" is each stock's share of the stocks' value today; the mark is its target. Result is value minus what you paid, fees included.",
         "stoppedSpotNote": "Shares are what the bot held when it stopped. “In your Spot now” is your whole SoDEX Spot balance of that stock, read from SoDEX, not only what this index bought. It can differ if you bought or sold that stock on SoDEX."
       },
       "noStocks": "No stocks in this index.",

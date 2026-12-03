@@ -595,9 +595,10 @@ describe("Portfolio › My Wealth (#592)", () => {
       expect(tile.textContent).not.toMatch(/\$0|(^|\D)0(\.0+)?(\D|$)/);
     }
     const funds = table("Funds you hold");
-    // Tên thiếu → mã quỹ SoDEX trả; 6 ô số + 5 ô số liệu thị trường (#614, không có `quote`) → "Not provided".
+    // Tên thiếu → mã quỹ SoDEX trả; 6 ô số + 3 cột số liệu thị trường + Market dưới tên quỹ (#614, không có `quote`) →
+    // "Not provided" (review PM #644: Market / Source nằm trong ô Fund; không có `quote` thì không có dòng Source).
     expect(within(funds).getByText("FUND-C")).toBeInTheDocument();
-    expect(within(funds).getAllByText("Not provided")).toHaveLength(11);
+    expect(within(funds).getAllByText("Not provided")).toHaveLength(10);
     expect(within(funds).queryByText(/(^|\D)0\.00%/)).toBeNull();
     expect(within(funds).queryByText(/\$0/)).toBeNull();
     expect(screen.getByText("SoDEX Wealth activity: Not provided")).toBeInTheDocument();
@@ -608,8 +609,10 @@ describe("Portfolio › My Wealth (#592)", () => {
     show();
     await screen.findByRole("heading", { name: "Funds you hold" });
     const funds = table("Funds you hold");
-    for (const h of ["1M return", "1Y return", "Dividend yield", "APY, 7 days", "Market session"])
+    for (const h of ["1M return", "1Y return", "Dividend yield", "APY, 7 days"])
       expect(within(funds).getByRole("columnheader", { name: h })).toBeInTheDocument();
+    // Review PM #644: Market và Source nằm dưới tên quỹ trong ô Fund (không còn cột riêng) để bảng không bị cắt cột.
+    expect(within(funds).queryByRole("columnheader", { name: "Market session" })).toBeNull();
     expect(within(funds).queryByRole("columnheader", { name: /volume|liquidity/i })).toBeNull();
     const row = (name: string) => {
       const tr = within(funds).getByText(name).closest("tr");

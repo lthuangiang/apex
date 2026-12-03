@@ -12,7 +12,7 @@ import { useState } from "react";
 
 import { NotConnected } from "@/components/not-connected";
 import { Card } from "@/components/workspace";
-import { useQuoteColumns } from "@/features/us-market/components/quote-columns";
+import { Session, Source, useQuoteColumns } from "@/features/us-market/components/quote-columns";
 // Cùng URL "Open SoDEX Wealth ↗" và cùng query key với dải "Your SoDEX Wealth" của `/markets/us` (#591): một lần đọc.
 import { SODEX_WEALTH_URL } from "@/features/us-market/links";
 import { isWealthBusy, useWealthMe } from "@/features/us-market/queries";
@@ -50,7 +50,11 @@ const usd = formatUsd;
 
 function Missing() {
   const tm = useTranslations("common.missing");
-  return <span className="text-muted">{tm("notProvided")}</span>;
+  return (
+    <span data-missing="" className="text-muted">
+      {tm("notProvided")}
+    </span>
+  );
 }
 
 function Money({ value, signed = false }: { value: string | null; signed?: boolean }) {
@@ -180,10 +184,14 @@ function Holdings({ w }: { w: WealthOk }) {
   const t = useTranslations("myWealth");
   const te = useTranslations("common.errors");
   // #614: lợi nhuận / cổ tức / APY / phiên thị trường từ `wealth/markets` (bảng giá dùng chung, cache 5 phút ở api).
-  const quoteColumns = useQuoteColumns(w.holdings, (h) => h.quote);
+  // Review PM #644: bảng chiếm cả hàng và không bị cắt cột. Market và Source (chữ dài, không xuống dòng) chuyển xuống
+  // dưới tên quỹ trong ô Fund (vẫn đủ dữ liệu, chỉ ở My Wealth; trang US Market giữ nguyên), ô hẹp padding hơn.
+  const quoteColumns = useQuoteColumns(w.holdings, (h) => h.quote).filter(
+    (c) => c.key !== "session" && c.key !== "source",
+  );
   return (
     // Vùng có tên là bảng bên trong (DataTable `label`), khung ngoài chỉ là thẻ để không trùng landmark.
-    <div className="flex min-w-0 flex-col gap-3 rounded-card border border-border bg-surface p-5">
+    <div className="flex min-w-0 flex-col gap-3 rounded-card border border-border bg-surface p-5 [&_td]:px-2.5 [&_td_[data-missing]]:text-xs [&_th]:px-2.5 [&_th]:whitespace-normal">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="wealth-holdings-title" className="m-0 text-lg font-extrabold">
           {t("holdings.title")}
@@ -209,10 +217,13 @@ function Holdings({ w }: { w: WealthOk }) {
                   ? t("holdings.redeeming", { shares: sharesText(h.pendingRedeemShares) })
                   : null;
               const sub = [type, redeeming].filter((x) => x !== null).join(" · ");
+              const quote = h.quote ?? null;
               return (
-                <div className="flex flex-col">
+                <div className="flex max-w-[180px] min-w-[140px] flex-col items-start gap-1 whitespace-normal [&_span]:whitespace-normal">
                   <strong>{h.name ?? h.fundId}</strong>
                   {sub === "" ? null : <span className="text-xs text-muted">{sub}</span>}
+                  <Session status={quote?.marketStatus ?? null} />
+                  {quote === null ? null : <Source quote={quote} />}
                 </div>
               );
             },
@@ -429,7 +440,7 @@ function ActivityCard({ w, si }: { w: WealthOk | null; si: IndexData | null }) {
 }
 
 /**
- * Cột phải cạnh "Funds you hold" (bản phác A): ô Alerts nhỏ đã gộp "What DeskLabs can do here". Alerts tắt với người
+ * Thẻ mỏng cả hàng dưới "Funds you hold" (bản phác A, review PM #644): ô Alerts nhỏ đã gộp "What DeskLabs can do here". Alerts tắt với người
  * dùng này thì chỉ còn câu DeskLabs làm gì ở đây.
  */
 function WealthSide() {
@@ -535,13 +546,11 @@ export function MyWealthView({ query }: { query: ReturnType<typeof useMyWealth> 
       {si.isPending ? <StockIndexSkeleton /> : null}
       {anyIndex ? <StockIndexSection data={siData} /> : null}
       {wealthOk === null ? null : (
-        <div className="flex flex-wrap items-start gap-5">
-          <div className="flex min-w-0 flex-[1.7_1_480px] flex-col">
-            {emptyWealth ? <EmptyWealth /> : <Holdings w={wealthOk} />}
-          </div>
-          <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-5">
-            <WealthSide />
-          </div>
+        // Review PM #644: "Funds you hold" chiếm cả hàng (mọi cột hiện đủ, không bị cắt ở 1024 / 1280 / 1440); thẻ
+        // Alerts / "What DeskLabs can do here" là thẻ mỏng cả hàng ngay bên dưới.
+        <div className="flex min-w-0 flex-col gap-5">
+          {emptyWealth ? <EmptyWealth /> : <Holdings w={wealthOk} />}
+          <WealthSide />
         </div>
       )}
       {activity ? <ActivityCard w={wealthOk} si={siData} /> : null}
