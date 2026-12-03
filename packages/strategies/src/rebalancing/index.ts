@@ -35,6 +35,7 @@ import {
   SELL_MAX_REJECTS,
   SELL_REJECT_WAIT_MS,
   SELL_STOP_TAG,
+  SELL_WAIT_UNKNOWN,
   type SellStop,
   sellingWhy,
   sellPrice,
@@ -42,9 +43,16 @@ import {
   sellStopActive,
   soldWhy,
   unsoldWhy,
+  waitLine,
 } from "./sell";
 
-export { SELL_MAX_MS, SELL_STOP_TAG, type SellStop, sellStopActive } from "./sell";
+export {
+  SELL_MAX_MS,
+  SELL_STOP_TAG,
+  SELL_WAIT_UNKNOWN,
+  type SellStop,
+  sellStopActive,
+} from "./sell";
 
 // S6 Rebalancing (STRATEGIES.md, DEC-36): lúc start mua từng tài sản tới tỷ trọng mục tiêu; `timer`
 // mỗi 5 phút tính lại tỷ trọng theo giá quote. Lệnh limit IOC tại ask (mua) / bid (bán) ± 0,3%; tổng các lệnh của một
@@ -1372,28 +1380,20 @@ function sellTimer(
     if (!dec(h).gt(0) || pendingFor(s, a.asset)) continue;
     if ((sell.rejects[a.asset] ?? 0) >= SELL_MAX_REJECTS) continue;
     if ((sell.retryAt[a.asset] ?? 0) > e.at) continue;
-    const size = sellSize(h, sellBook(s, market), rules, s.prices[market] ?? null);
+    // Sổ có bid mà không có ask: engine gửi riêng phía mua (`bids`, DEC-416); lệnh bán chỉ cần phía đó.
+    const book = sellBook(s, market) ?? e.bids?.[market] ?? null;
+    const size = sellSize(h, book, rules, s.prices[market] ?? null);
     if (size.kind === "dust") continue;
     if (size.kind === "wait") {
       if (waiting[a.asset] !== size.reason) {
         waiting[a.asset] = size.reason;
-        actions.push(
-          size.reason === "no_bids"
-            ? {
-                type: "log",
-                decision: "Waiting: no bids",
-                why: `${a.asset}: the order book has no bids right now. Other stocks keep selling.`,
-              }
-            : {
-                type: "log",
-                decision: "Waiting: order book too thin",
-                why: `${a.asset}: 25% of the top 10 bid levels is below SoDEX's minimum of ${rules.minNotional}. Other stocks keep selling.`,
-              },
-        );
+        actions.push({ type: "log", ...waitLine(size.reason, a.asset, market, rules) });
       }
       continue;
     }
-    waiting = without(waiting, a.asset);
+    // Chờ lệnh trước chưa rõ kết quả (`unsettled`): chỉ hết chờ khi một lệnh bán của mã này thật sự đi (engine báo khớp /
+    // xong / SoDEX từ chối), để engine giữ lại mỗi nhịp mà Decisions chỉ ghi một lần.
+    if (waiting[a.asset] !== "unsettled") waiting = without(waiting, a.asset);
     const k = (n[a.asset] ?? 0) + 1;
     n[a.asset] = k;
     const tag = `${SELL_STOP_TAG}${a.asset}:${String(k)}`;
@@ -1437,6 +1437,16 @@ function soldLine(s: RebalancingState, o: RebalOrder): StrategyAction[] {
   ];
 }
 
+/**
+ * Một lệnh bán của mã đã thật sự đi (khớp / xong / SoDEX từ chối): đợt chờ "lệnh trước chưa rõ kết quả" của mã đó hết
+ * (DEC-416), lần chờ sau lại ghi Decisions.
+ */
+function settled(s: RebalancingState, o: RebalOrder): RebalancingState {
+  const sell = s.sell ?? null;
+  if (o.close !== true || sell?.waiting[o.asset] !== "unsettled") return s;
+  return { ...s, sell: { ...sell, waiting: without(sell.waiting, o.asset) } };
+}
+
 /** Bước của bot đang (hoặc đã) "Sell and stop". Đã xong (`done`): chỉ còn ghi fill tới trễ và orderDone. */
 function stepSelling(
   c: RebalancingConfig,
@@ -1464,22 +1474,37 @@ function stepSelling(
         : { ...booked.state, sell: { ...booked.state.sell, proceeds } };
     if (!active) return { actions: [], state };
     const actions = booked.ended ? soldLine(state, booked.order) : [];
-    return maybeFinish(c, { actions, state }, ctx);
+    return maybeFinish(c, { actions, state: settled(state, booked.order) }, ctx);
   }
   if (e.type === "orderDone") {
     const o = s.pending[e.clOrdID];
     if (o === undefined) return { actions: [], state: s };
     const state = settle(s, e.clOrdID);
     if (!active) return { actions: [], state };
-    return maybeFinish(c, { actions: soldLine(state, o), state }, ctx);
+    return maybeFinish(c, { actions: soldLine(state, o), state: settled(state, o) }, ctx);
   }
   if (e.type === "orderReject") {
     const o = s.pending[e.clOrdID];
     if (o === undefined) return { actions: [], state: s };
     let state = settle(s, e.clOrdID);
-    // Lệnh bán bị từ chối: không pause (người dùng đang Stop); mã đó chờ rồi thử lại, quá số lần thì thôi bán mã đó.
-    if (active && o.close === true) {
-      const rejects = (sell.rejects[o.asset] ?? 0) + 1;
+    const actions: StrategyAction[] = [];
+    if (active && o.close === true && e.code === SELL_WAIT_UNKNOWN) {
+      // DEC-416: engine giữ lệnh vì market còn lệnh `unknown` chưa báo kết thúc (quy tắc 7). Lệnh không rời DeskLabs:
+      // không tính lần từ chối, thử lại nhịp sau; Decisions một lần mỗi đợt chờ.
+      if (sell.waiting[o.asset] !== "unsettled") {
+        const a = tradables(c).find((x) => x.asset === o.asset);
+        const market = a?.market ?? "";
+        actions.push({ type: "log", ...waitLine("unsettled", o.asset, market, ctx.rules[market]) });
+        state = {
+          ...state,
+          sell: { ...sell, waiting: { ...sell.waiting, [o.asset]: "unsettled" } },
+        };
+      }
+    } else if (active && o.close === true) {
+      // Lệnh bán bị từ chối: không pause (người dùng đang Stop); mã đó chờ rồi thử lại. Chỉ SoDEX từ chối mới tính vào
+      // ngưỡng bỏ cuộc (DEC-416); DeskLabs tự chặn (SELF_TRADE_BLOCKED, RISK_PER_TRADE…) chỉ chờ, không đếm.
+      const fromSodex = e.sodex === true;
+      const rejects = (sell.rejects[o.asset] ?? 0) + (fromSodex ? 1 : 0);
       state = {
         ...state,
         sell: {
@@ -1488,9 +1513,10 @@ function stepSelling(
           retryAt: { ...sell.retryAt, [o.asset]: e.at + SELL_REJECT_WAIT_MS },
         },
       };
+      if (fromSodex) state = settled(state, o);
     }
     if (!active) return { actions: [], state };
-    return maybeFinish(c, { actions: soldLine(state, o), state }, ctx);
+    return maybeFinish(c, { actions: [...actions, ...soldLine(state, o)], state }, ctx);
   }
   // tick / resumed / sự kiện khác: không làm gì khi đang bán.
   return { actions: [], state: s };

@@ -95,6 +95,7 @@ import {
   type CopyTradeConfig,
   type DecisionPayload,
   type Ledger,
+  type BidTop,
   type BookTop,
   type MarketRules,
   type MarketSnapshot,
@@ -108,6 +109,7 @@ import {
   type NewsSignalState,
   type RebalancingState,
   SELL_STOP_TAG,
+  SELL_WAIT_UNKNOWN,
   sellStopActive,
 } from "@drift/strategies";
 import {
@@ -659,6 +661,16 @@ export interface EngineDeps {
    * được. Không truyền thì Volume Farm chỉ dùng nến (tín hiệu chạy chế độ chỉ-nến như apex).
    */
   orderbook?: (market: string, engine?: "spot" | "perps") => Promise<BookTop | null>;
+  /**
+   * DEC-416: phía mua của sổ Spot (10 mức) khi `orderbook` trả null vì một phía rỗng; null khi không có bid / đọc lỗi.
+   * Chỉ dùng cho bot Stock Index đang "Sell and stop" (lệnh bán chỉ cần phía mua). Không truyền thì luôn null.
+   */
+  bids?: (market: string) => Promise<BidTop | null>;
+  /**
+   * DEC-416: trạng thái symbol Spot của SoDEX (`TRADING` / `HALT`) từ danh sách symbol (có cache); null khi không đọc được.
+   * Chỉ đọc cho bot Stock Index đang "Sell and stop": market HALT thì mã đó chờ, không gửi lệnh bán.
+   */
+  symbolStatus?: (market: string) => Promise<"TRADING" | "HALT" | null>;
   /**
    * Market áp giới hạn theo sổ lệnh (`DEPTH_CAP_MARKETS`, DEC-402 bổ sung 2026-11-28). Thiếu = danh sách mặc định
    * (`DEFAULT_DEPTH_CAP_MARKETS`). Ngoài danh sách: không đọc sổ, không cắt.
@@ -1245,6 +1257,8 @@ export class Engine {
       shards: ENGINE_SHARDS,
       feeCheckMs: 60_000,
       orderbook: () => Promise.resolve(null),
+      bids: () => Promise.resolve(null),
+      symbolStatus: () => Promise.resolve(null),
       depthCapMarkets: parseDepthCapMarkets(undefined),
       tickWaitMs: Number.POSITIVE_INFINITY,
       lookupBudget: Number.POSITIVE_INFINITY,
@@ -2091,9 +2105,47 @@ export class Engine {
     this.#booksFed.set(r.botId, at);
     const books: Record<string, BookTop | null> = {};
     // Rebalancing chỉ có market Spot.
-    for (const m of this.#marketsOf(r.market, r.config))
-      books[m] = await this.#bookTop(m, at, "spot");
-    await this.#feed(r, { type: "timer", at, books });
+    const markets = this.#marketsOf(r.market, r.config);
+    for (const m of markets) books[m] = await this.#bookTop(m, at, "spot");
+    if (!this.#sellingStop(r)) {
+      await this.#feed(r, { type: "timer", at, books });
+      return;
+    }
+    // "Sell and stop" (DEC-416): làm mới trạng thái symbol (HALT thì mã đó chờ) và đọc riêng phía mua của sổ chỉ có bid.
+    const bids: Record<string, BidTop> = {};
+    for (const m of markets) {
+      const status = await this.#symbolStatus(m);
+      this.#setRuleStatus(r, m, status);
+      if (books[m] !== null || status === "HALT") continue;
+      const bid = await this.#d.bids(m).catch(() => null);
+      if (bid !== null) bids[m] = bid;
+    }
+    await this.#feed(
+      r,
+      Object.keys(bids).length === 0
+        ? { type: "timer", at, books }
+        : { type: "timer", at, books, bids },
+    );
+  }
+
+  /** Trạng thái symbol Spot (DEC-416); không có nguồn / đọc lỗi → null (không biết, coi như không HALT). */
+  async #symbolStatus(market: string): Promise<"TRADING" | "HALT" | null> {
+    try {
+      return await this.#d.symbolStatus(market);
+    } catch (error) {
+      this.#d.log.warn({ err: error, market }, "symbol status read failed; treating it as unknown");
+      return null;
+    }
+  }
+
+  /** Ghi trạng thái symbol vào rules của bot (chiến lược đọc `rules.status`); null thì bỏ field, không giữ HALT cũ. */
+  #setRuleStatus(r: Runner, market: string, status: "TRADING" | "HALT" | null): void {
+    const cur = r.ctx.rules[market];
+    if (cur === undefined || cur.status === (status ?? undefined)) return;
+    const next: MarketRules = { ...cur };
+    if (status === null) delete next.status;
+    else next.status = status;
+    r.ctx = { ...r.ctx, rules: { ...r.ctx.rules, [market]: next } };
   }
 
   /** Đỉnh sổ lệnh của một market, dùng chung giữa các bot trong `BOOK_CACHE_MS`; đọc lỗi → null. */
@@ -2421,7 +2473,15 @@ export class Engine {
     await this.#feed(
       r,
       rejected
-        ? { type: "orderReject", at, clOrdID, code: o.rejectCode ?? reason ?? "REJECTED" }
+        ? {
+            type: "orderReject",
+            at,
+            clOrdID,
+            code: o.rejectCode ?? reason ?? "REJECTED",
+            // Dòng còn mở / `unknown` mà SoDEX báo REJECTED (user stream / đối soát): từ chối của SoDEX (DEC-416). Dòng
+            // đã `rejected` từ trước có thể là lệnh DeskLabs tự chặn (SELF_TRADE_BLOCKED…): không đánh dấu.
+            ...(open ? { sodex: true } : {}),
+          }
         : { type: "orderDone", at, clOrdID },
     );
   }
@@ -4560,7 +4620,10 @@ export class Engine {
       }
     }
     // Quy tắc 7 (DEC-409), lớp engine: lệnh bán "Sell and stop" của một market không đi khi bot còn lệnh `unknown` ở market
-    // đó (chiến lược đã tự chờ; đây là lưới an toàn). Lệnh bị bỏ không rời DeskLabs: báo `orderDone` như IOC không khớp.
+    // đó (chiến lược đã tự chờ; đây là lưới an toàn). DEC-416: chỉ tính lệnh `unknown` chiến lược CHƯA được báo kết thúc
+    // (`done_fed_at` null); lệnh đã bỏ cuộc và đã báo (`#farmGaveUp`) giữ status `unknown` mãi nhưng không chặn nữa. Lệnh bị
+    // giữ không rời DeskLabs: báo `orderReject` mã SELL_WAIT_UNKNOWN (chiến lược ghi Decisions một lần, không tính là
+    // SoDEX từ chối, thử lại nhịp sau).
     if (source !== null && places.some(isSellStopOrder)) {
       const markets = [...new Set(places.filter(isSellStopOrder).map((o) => o.market))];
       const busy = new Set(
@@ -4572,6 +4635,7 @@ export class Engine {
               and(
                 eq(orders.botId, r.botId),
                 eq(orders.status, "unknown"),
+                isNull(orders.doneFedAt),
                 inArray(orders.market, markets),
               ),
             )
@@ -4584,7 +4648,13 @@ export class Engine {
           { botId: r.botId, held: held.map((o) => o.market) },
           "sell-and-stop order not sent: an earlier order on that market is still unknown",
         );
-        for (const o of held) await this.#feed(r, { type: "orderDone", at, clOrdID: o.clOrdID });
+        for (const o of held)
+          await this.#feed(r, {
+            type: "orderReject",
+            at,
+            clOrdID: o.clOrdID,
+            code: SELL_WAIT_UNKNOWN,
+          });
       }
     }
     if (places.length > 0) {
@@ -4798,6 +4868,7 @@ export class Engine {
               at,
               clOrdID: res.clOrdID,
               code: res.code,
+              sodex: true,
               ...(margin ? { insufficientMargin: true } : {}),
               ...(noPosition ? { positionNotFound: true } : {}),
               ...(res.message == null || res.message.trim() === ""
@@ -6455,7 +6526,13 @@ export class Engine {
       now,
     );
     if (found.status === "rejected") {
-      await this.#feed(r, { type: "orderReject", at: now, clOrdID: o.clOrdId, code: "REJECTED" });
+      await this.#feed(r, {
+        type: "orderReject",
+        at: now,
+        clOrdID: o.clOrdId,
+        code: "REJECTED",
+        sodex: true,
+      });
       return;
     }
     await this.#ack(r, now);

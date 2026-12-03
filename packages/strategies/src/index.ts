@@ -62,6 +62,7 @@ export {
   type RebalancingState,
   SELL_MAX_MS,
   SELL_STOP_TAG,
+  SELL_WAIT_UNKNOWN,
   type SellStop,
   sellStopActive,
 } from "./rebalancing";
