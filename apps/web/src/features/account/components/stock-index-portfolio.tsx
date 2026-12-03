@@ -414,9 +414,9 @@ export function StockIndexSection({ data }: { data: Data }) {
         ))}
       </div>
       <StoppedIndexList stopped={data.stopped} />
-      {/* Bảng 8 cột cần ~700px: cột trái rộng ~1,5 phần như bản phác; thiếu chỗ thì cột phải xuống dưới (#634). */}
+      {/* Bảng 8 cột cần ~740px: cột trái rộng ~1,5 phần như bản phác; thiếu chỗ thì cột phải xuống dưới (#634). */}
       <div className="flex flex-wrap items-start gap-5">
-        <div className="flex min-w-0 flex-[1.5_1_700px] flex-col">
+        <div className="flex min-w-0 flex-[1.5_1_760px] flex-col">
           <StocksTable stocks={data.stocks} />
         </div>
         <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-5">
