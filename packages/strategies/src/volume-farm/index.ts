@@ -22,9 +22,9 @@ import type {
   VbCounterTrendMode,
 } from "../core/types";
 
+import { signalVariantGate } from "./research";
 import type { VolumeFarmConfig } from "./schema";
 import { counterTrendBlocked, farmSignal, type FarmRegime } from "./signal";
-import { signalVariantGate } from "./research";
 import { moveBeforeBps, safeEntrySnapshot } from "./snapshot";
 
 /** Dòng Decisions khi stop loss trên SoDEX (DEC-118) không đặt / dời được. */

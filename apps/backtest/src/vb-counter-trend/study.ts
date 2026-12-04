@@ -110,6 +110,11 @@ export interface SimResult {
   open: number;
   /** Số lần bot đặt lệnh vào (kể cả lệnh huỷ vì không khớp). */
   entryOrders: number;
+  /** Lệnh vào không phải lượt cân long / short (#655: mẫu số của tỷ lệ MTF-D rơi về M1). */
+  signalEntryOrders?: number;
+  /** #655: lệnh vào MTF-D dùng luật M1 vì đà trung tính, và lệnh vào MTF-D đã lật hướng. */
+  mtfFallback?: number;
+  mtfFlip?: number;
 }
 
 interface SnapshotLite {
@@ -217,11 +222,17 @@ export function simulate(i: SimInput): SimResult {
   });
   const snaps = new Map<string, SnapshotLite>();
   let entryOrders = 0;
+  let signalEntryOrders = 0;
+  let mtfFallback = 0;
+  let mtfFlip = 0;
   for (const a of out.actions) {
     if (a.type !== "log") continue;
     const s = a.payload?.signal;
     if (s === undefined) continue;
     entryOrders += 1;
+    if (!s.balanced) signalEntryOrders += 1;
+    if (a.why.includes("Research MTF-D: neutral 15 min move")) mtfFallback += 1;
+    if (a.why.includes("Research MTF-D: flipped")) mtfFlip += 1;
     snaps.set(s.order.clOrdID, {
       regime: s.regime,
       balanced: s.balanced,
@@ -275,7 +286,16 @@ export function simulate(i: SimInput): SimResult {
     });
   }
   trades.sort((a, b) => a.at - b.at);
-  return { trades, runs: 1, gapExcluded, open, entryOrders };
+  return {
+    trades,
+    runs: 1,
+    gapExcluded,
+    open,
+    entryOrders,
+    signalEntryOrders,
+    mtfFallback,
+    mtfFlip,
+  };
 }
 
 /** Chạy một baseline ngẫu nhiên với `seeds` muối khác nhau, gộp lượt của mọi seed. */
@@ -289,6 +309,9 @@ export function simulateSeeds(i: SimInput, seeds: number): SimResult {
     gapExcluded: runs.reduce((s, r) => s + r.gapExcluded, 0),
     open: runs.reduce((s, r) => s + r.open, 0),
     entryOrders: runs.reduce((s, r) => s + r.entryOrders, 0),
+    signalEntryOrders: runs.reduce((s, r) => s + (r.signalEntryOrders ?? 0), 0),
+    mtfFallback: runs.reduce((s, r) => s + (r.mtfFallback ?? 0), 0),
+    mtfFlip: runs.reduce((s, r) => s + (r.mtfFlip ?? 0), 0),
   };
 }
 
