@@ -22,6 +22,7 @@ import type {
   VbCounterTrendMode,
 } from "../core/types";
 
+import { signalVariantGate } from "./research";
 import type { VolumeFarmConfig } from "./schema";
 import { counterTrendBlocked, farmSignal, type FarmRegime } from "./signal";
 import { moveBeforeBps, safeEntrySnapshot } from "./snapshot";
@@ -543,6 +544,14 @@ function coin(ctx: StepContext, cycle: number): "long" | "short" {
  */
 export const VB_FADE_MOVE_MINS = 3;
 
+/** Giá lúc quyết định của công cụ nghiên cứu (#282, #655): mid của sổ dùng được, không thì giá gần nhất. */
+function decisionPrice(s: VolumeFarmState): number | null {
+  const b = s.book;
+  const usable = b !== null && dec(b.bid).gt(0) && dec(b.ask).gt(b.bid);
+  if (usable) return dec(b.bid).add(b.ask).div(2).toNumber();
+  return s.lastPrice === null ? null : Number(s.lastPrice);
+}
+
 /**
  * Cổng của biến thể nghiên cứu (#282) trên hướng cuối cùng; null = cho vào. `pre_and_post` / `off` luôn null (bước chặn
  * của `pre_and_post` đã chạy ở `farmSignal` và sau Reverse như bot thật).
@@ -563,14 +572,7 @@ function researchGate(
       why: `Research: ${direction} goes against ${REGIME_TEXT[sig.regime]}, so the bot waits.`,
     };
   if (mode !== "fade") return null;
-  const b = s.book;
-  const usable = b !== null && dec(b.bid).gt(0) && dec(b.ask).gt(b.bid);
-  const ref = usable
-    ? dec(b.bid).add(b.ask).div(2).toNumber()
-    : s.lastPrice === null
-      ? null
-      : Number(s.lastPrice);
-  const move = moveBeforeBps(candles, at, ref, VB_FADE_MOVE_MINS);
+  const move = moveBeforeBps(candles, at, decisionPrice(s), VB_FADE_MOVE_MINS);
   if (move === null || move === 0 || (direction === "long") === move > 0)
     return {
       code: "FADE_WITH_MOVE",
@@ -679,6 +681,25 @@ function tryEnter(
   }
   const research = researchGate(ctMode, s, at, candles, sig, direction, balanced);
   if (research !== null) return skipEntry(research.code, research.why);
+  // #655: biến thể chọn hướng, chỉ khi công cụ nghiên cứu đặt `ctx.vbResearch.signalVariant`; lượt cân được miễn.
+  const variant = ctx.vbResearch?.signalVariant;
+  if (variant !== undefined && !random && !balanced) {
+    const g = signalVariantGate({
+      variant,
+      measure: ctx.vbResearch?.momentum ?? "r16",
+      candles,
+      at,
+      price: decisionPrice(s),
+      direction,
+      score: sig.score,
+      regime: sig.regime,
+    });
+    if (g.action === "skip") return skipEntry(g.code, g.why);
+    if (g.action === "flip") {
+      direction = g.direction;
+      notes.push(`Research MTF-D: flipped to ${direction} with the 15 min move.`);
+    } else if (g.m1Fallback) notes.push("Research MTF-D: neutral 15 min move, M1 rule.");
+  }
   if (ctx.vbResearch?.randomAfterGates === true) {
     direction = coin(ctx, s.cycle + 1);
     notes.push(`Research baseline: random direction ${direction} after the variant's gates.`);

@@ -152,6 +152,11 @@ export {
   type ExactTrade,
   type FillGroup,
 } from "./volume-farm/review";
+export {
+  signalVariantGate,
+  type VbVariantFeatures,
+  type VbVariantOutcome,
+} from "./volume-farm/research";
 export { volumeFarmSchema, type VolumeFarmConfig } from "./volume-farm/schema";
 export {
   counterTrendBlocked,

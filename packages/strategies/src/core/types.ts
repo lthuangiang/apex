@@ -385,7 +385,33 @@ export interface VbResearchOptions {
   randomAfterGates?: boolean;
   /** Muối của đồng xu (nhiều seed cho baseline ngẫu nhiên); thiếu = "". */
   randomSalt?: string;
+  /**
+   * Biến thể chọn LONG/SHORT (#655, tầng 1 nghiên cứu tín hiệu #650), chạy trong engine trên hướng cuối cùng của lượt
+   * không phải lượt cân (DEC-323 được miễn); lượt bị bỏ thì bot chờ lượt sau, MTF-D lật thì vào hướng mới. Thiếu = như
+   * bot thật. Xem `volume-farm/research.ts`.
+   */
+  signalVariant?: VbSignalVariant;
+  /** Cách đo đà 15 phút cho biến thể; thiếu = `r16`. */
+  momentum?: VbMomentumMeasure;
 }
+
+/**
+ * Biến thể chọn hướng (#655). Range = 60 nến 1 phút đã đóng, `x` = pos với short, 1 − pos với long; đà 15 phút có vùng
+ * trung tính 0.25 × ATR14 × √15:
+ * - `M1`: ngược đà và 0.45 ≤ x ≤ 0.75 → bỏ lượt;
+ * - `M2`: ngược đà và x < 0.75 → bỏ lượt;
+ * - `DZ`: |score − 0.5| < 0.05 → bỏ lượt; `DZ_M1`: DZ rồi M1;
+ * - `MTF_D`: cùng đà thì vào khi x ≥ 0.25; ngược đà thì lật nếu hướng mới có x ≥ 0.25 và không bị bộ chặn ngược xu
+ *   hướng cấm; đà trung tính thì dùng luật M1;
+ * - `MR`: chỉ vào khi x ≥ 0.75, có nến xác nhận, range 3–12 × ATR14 và không có breakout có volume trong 15 phút.
+ */
+export type VbSignalVariant = "M1" | "M2" | "DZ" | "DZ_M1" | "MTF_D" | "MR";
+
+/**
+ * Đà 15 phút (C[i] là nến đang chạy lúc quyết định): `r16` = giá − close C[i−16] (nến đã đóng cách ≥ 15 phút), `r15` =
+ * giá − close C[i−15], `t15` = giá − trung bình close của C[i−17..i−13].
+ */
+export type VbMomentumMeasure = "r16" | "r15" | "t15";
 
 export interface StepResult<S> {
   actions: StrategyAction[];
