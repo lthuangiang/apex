@@ -55,7 +55,7 @@ export function xstopNotSetWhy(code: string): string {
 // - Thoát (thứ tự như apex): SL theo % giá → taker ngay; lãi ≥ max(tpUsd, 1.5 × phí khứ hồi); giữ ≥ maxHold;
 //   sau earlyExitSecs lãi ≥ earlyProfitFees × phí khứ hồi (DEC-130); hết thời gian giữ ngẫu nhiên. Lệnh thoát post-only reduce-only cũng
 //   đặt trong spread, 15 s không khớp thì huỷ và đặt lại; quá `takerAfter` lần thì market reduce-only. Lý do chốt
-//   lời: đặt lại ở giá cho lãi ròng ≤ 0 thì huỷ lượt thoát, quay về `open` (DEC-419).
+//   lời: không đặt (lần đầu) / huỷ lượt thoát (đặt lại) khi giá sẽ đặt cho lãi ròng ≤ 0, giữ `open` (DEC-419).
 // - Dừng: lỗ ròng (đã chốt + phí + funding) ≥ maxLoss → BOT_MAX_LOSS (engine đóng vị thế); đạt volumeTarget lúc
 //   không có vị thế → MAX_CYCLES.
 // - Stop loss gốc trên SoDEX (DEC-118): đặt ngay khi lệnh vào khớp, xa hơn SL của bot 25% khoảng SL. Lãi ≥ 1.5 ×
@@ -150,8 +150,8 @@ export interface VolumeFarmState {
   /** Thoát vì stop loss: mọi lần đặt lại đều là market, không rơi về post-only. */
   exitForce: boolean;
   /**
-   * Thoát vì chốt lời ("Take profit" / "Early profit"), null / thiếu ở lý do khác và state cũ. Mỗi lần đặt lại lệnh
-   * thoát, bot kiểm lãi ròng ở giá mới; ≤ 0 thì huỷ lượt thoát và quay về `open` (DEC-419, #651).
+   * Thoát vì chốt lời ("Take profit" / "Early profit"), null / thiếu ở lý do khác và state cũ. Mỗi lần đặt lệnh thoát
+   * (cả lần đầu), bot kiểm lãi ròng ở giá sẽ đặt; ≤ 0 thì không đặt và giữ / quay về `open` (DEC-419, #651).
    */
   exitProfit?: "Take profit" | "Early profit" | null;
   openedAt: number | null;
@@ -780,7 +780,7 @@ function tryEnter(
   };
 }
 
-/** Lý do thoát: `stop` = cắt lỗ (market); `profit` = loại chốt lời, kiểm lại lãi ròng mỗi lần đặt lại (DEC-419). */
+/** Lý do thoát: `stop` = cắt lỗ (market); `profit` = loại chốt lời, kiểm lãi ròng mỗi lần đặt (DEC-419). */
 interface ExitReason {
   why: string;
   stop: boolean;
@@ -1064,6 +1064,27 @@ function takerPrice(s: VolumeFarmState, side: "buy" | "sell"): Decimal | null {
 }
 
 /**
+ * Giá và lãi ròng của lệnh thoát chốt lời sắp đặt (DEC-419): loại lệnh như `placeExit` (taker khi đã tới `takerAfter`).
+ * "skip" = không kiểm được theo luật này (thiếu rules / không có vị thế): để `placeExit` xử lý như cũ; null = chưa biết giá.
+ */
+function profitExitCheck(
+  c: VolumeFarmConfig,
+  s: VolumeFarmState,
+  ctx: StepContext,
+  at: number,
+): { price: Decimal; taker: boolean; net: Decimal; tick: string } | "skip" | null {
+  const rules = ctx.rules[c.market];
+  const pos = dec(s.ledger.position);
+  if (rules === undefined || pos.isZero()) return "skip";
+  const side = pos.gt(0) ? "sell" : "buy";
+  const taker = c.allowTaker && s.exitUnfilled >= c.takerAfter;
+  const maker = taker ? null : makerPrice(c, s, ctx, side, at, true);
+  const price = taker ? takerPrice(s, side) : maker === null ? null : dec(maker);
+  if (price === null) return null;
+  return { price, taker, net: netIfClosedAt(s, ctx, price, taker), tick: rules.tickSize };
+}
+
+/**
  * Đặt lại lệnh thoát sau khi lệnh trước không khớp / bị từ chối. Lý do chốt lời (DEC-419, #651): giá đặt lại theo
  * spread hiện tại có thể đã dưới giá vào (bản export 3/12: vào 113.81, đuổi xuống 113.73 rồi 113.67, lỗ mà vẫn ghi
  * "Early profit"). Nếu đóng ở giá mới cho lãi ròng sau phí ≤ 0 thì không đặt, huỷ lượt thoát và quay về `open`: stop
@@ -1077,23 +1098,18 @@ function replaceExit(
 ): StepResult<VolumeFarmState> {
   const label = s.exitProfit ?? null;
   if (label === null || s.exitForce) return placeExit(c, s, ctx, at, false);
-  const rules = ctx.rules[c.market];
-  const pos = dec(s.ledger.position);
-  if (rules === undefined || pos.isZero()) return placeExit(c, s, ctx, at, false);
-  const side = pos.gt(0) ? "sell" : "buy";
-  const taker = c.allowTaker && s.exitUnfilled >= c.takerAfter;
-  const maker = taker ? null : makerPrice(c, s, ctx, side, at, true);
-  const price = taker ? takerPrice(s, side) : maker === null ? null : dec(maker);
+  const check = profitExitCheck(c, s, ctx, at);
+  if (check === "skip") return placeExit(c, s, ctx, at, false);
   // Không biết giá thì không đặt (lệnh chốt lời không được đặt mù); thử lại ở nhịp sau.
-  if (price === null) return none(s);
-  const net = netIfClosedAt(s, ctx, price, taker);
+  if (check === null) return none(s);
+  const { price, taker, net, tick } = check;
   if (net.gt(0)) return placeExit(c, s, ctx, at, false);
   const where = taker
-    ? `at market (about ${fmtPrice(price, rules.tickSize)})`
-    : `at ${fmtPrice(price, rules.tickSize)}`;
+    ? `at market (about ${fmtPrice(price, tick)})`
+    : `at ${fmtPrice(price, tick)}`;
   return {
     actions: [
-      // Câu mới, chờ PM duyệt (DEC-419).
+      // PM đã duyệt câu chữ (2026-12-04).
       {
         type: "log",
         decision: `${label} cancelled`,
@@ -1118,6 +1134,13 @@ function startExit(
   at: number,
   reason: ExitReason,
 ): StepResult<VolumeFarmState> {
+  // Lý do chốt lời (DEC-419): cả lần đặt đầu cũng kiểm lãi ròng ở giá sẽ đặt. Giá gần nhất (`mark`) có thể cao hơn sổ
+  // (sổ đã tụt, chưa có lệnh khớp mới): ≤ 0 hoặc chưa biết giá thì không bắt đầu lượt thoát, giữ `open`. Không ghi
+  // Decisions (chưa có lệnh nào được đặt; nhịp sau xét lại), nên không lặp dòng mỗi nhịp.
+  if (reason.profit !== undefined && !reason.stop) {
+    const check = profitExitCheck(c, s, ctx, at);
+    if (check === null || (check !== "skip" && !check.net.gt(0))) return none(s);
+  }
   // Phần lệnh vào còn treo (khớp một phần) phải huỷ trước, không thì vị thế lớn thêm khi đang thoát.
   const cancels: StrategyAction[] =
     s.entry === null ? [] : [{ type: "cancel", clOrdID: s.entry.id }];

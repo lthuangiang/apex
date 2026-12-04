@@ -107,6 +107,18 @@ const places = (a: StrategyAction[]) =>
     .filter((x): x is Extract<StrategyAction, { type: "place" }> => x.type === "place")
     .map((x) => x.order);
 
+/**
+ * Sổ lệnh WS khớp với giá tick (bid = giá, ask = giá + 1): lệnh thoát chốt lời kiểm lãi ròng ở giá sổ (DEC-419), nên
+ * test chốt lời cần sổ đi cùng giá, không để sổ của timer (80000) nằm lại.
+ */
+const bookAround = (at: number, price: string): StrategyEvent => ({
+  type: "book",
+  at,
+  market: "BTC-USD",
+  bid: price,
+  ask: dec(price).add(1).toString(),
+});
+
 describe("farmSignal (port FarmMicroSignalEngine)", () => {
   it("goes long in a gentle uptrend and short in a downtrend", () => {
     expect(farmSignal(candles(0.0001), book, T0, 10).direction).toBe("long");
@@ -196,10 +208,13 @@ describe("volume farm cycle", () => {
           quantity: entry.quantity,
           fee: "0.03",
         },
+        bookAround(T0 + 2000, "80500"),
         { type: "tick", at: T0 + 2000, market: "BTC-USD", price: "80500" },
       ],
       r.s,
     );
+    expect(r.s.phase).toBe("exiting");
+    expect(last(places(r.all)).stop).toBeUndefined();
     expect(last(places(r.all))).toMatchObject({
       type: "market",
       timeInForce: "IOC",
@@ -258,6 +273,7 @@ describe("volume farm cycle", () => {
             quantity: "0.002",
             fee: "0",
           },
+          bookAround(T0 + 2000, price),
           { type: "tick", at: T0 + 2000, market: "BTC-USD", price },
         ],
         r.s,
@@ -286,6 +302,7 @@ describe("volume farm cycle", () => {
           quantity: entry.quantity,
           fee: "0.01",
         },
+        bookAround(T0 + 2000, "80500"),
         { type: "tick", at: T0 + 2000, market: "BTC-USD", price: "80500" },
       ],
       r.s,
@@ -552,6 +569,7 @@ describe("volume farm — inventory rebalance (netExposure hard block)", () => {
           quantity: entry.quantity,
           fee: "0.01",
         },
+        bookAround(T0 + 2_000, "80500"),
         { type: "tick", at: T0 + 2_000, market: "BTC-USD", price: "80500" },
       ],
       r.s,
@@ -676,6 +694,7 @@ describe("volume farm — balancing reduces netExposure, Reverse only flips the 
       s = r.state;
       // Giá chạy có lợi 1% → chốt lời.
       const tp = o.side === "buy" ? "80800" : "79200";
+      s = volumeFarm.step(c, s, bookAround(at + 2_000, tp), ctx).state;
       r = volumeFarm.step(
         c,
         s,
@@ -1572,7 +1591,10 @@ describe("volume farm — new version while running (DEC-304)", () => {
     // Đang thoát: không áp.
     const exiting = run(
       cfg(),
-      [{ type: "tick", at: T0 + 2000, market: "BTC-USD", price: "70000" }],
+      [
+        bookAround(T0 + 2000, "70000"),
+        { type: "tick", at: T0 + 2000, market: "BTC-USD", price: "70000" },
+      ],
       s,
     ).s;
     expect(exiting.phase).toBe("exiting");
@@ -1585,7 +1607,10 @@ describe("volume farm — new version while running (DEC-304)", () => {
     // Giá xuống: chốt lời bằng lệnh mua reduce-only của v1.
     let r = run(
       cfg(),
-      [{ type: "tick", at: T0 + 2000, market: "BTC-USD", price: "79000" }],
+      [
+        bookAround(T0 + 2000, "79000"),
+        { type: "tick", at: T0 + 2000, market: "BTC-USD", price: "79000" },
+      ],
       open,
       waiting,
     );
@@ -2492,6 +2517,83 @@ describe("volume farm — profit exit never chases below a net profit (#651, DEC
     expect(logs(lose.all)[0]?.why).toMatch(
       /^The price moved back: closing at market \(about 80040\)/,
     );
+  });
+
+  it("does not start a profit exit when the last price is high but the book would close at a loss, and logs nothing", () => {
+    // Không đặt stop trên SoDEX ở test này: dời stop theo giá gần nhất có dòng Decisions riêng (#652).
+    const c = cfg({ exchangeStop: false });
+    let r = run(c, [timer(T0)]);
+    const entry = first(places(r.all));
+    r = run(
+      c,
+      [
+        {
+          type: "fill",
+          at: FILL,
+          clOrdID: entry.clOrdID,
+          price: "80000",
+          quantity: "0.002",
+          fee: "0.0192",
+        },
+      ],
+      r.s,
+    );
+    const opened = r.s;
+    // Giá gần nhất 80090 (Early profit 0.18 ≥ 0.15) nhưng sổ đã tụt: bán post-only sẽ ở 79991 → lỗ ròng. Sổ WS vẫn
+    // mới ở mỗi nhịp (sổ cũ quá 10 s thì lệnh thoát lấy giá gần nhất theo DEC-82, ngoài phạm vi test này).
+    const low = (at: number) => bookAt(at, "79990", "79992");
+    const quiet = run(
+      c,
+      [
+        low(TRIGGER),
+        tick(TRIGGER, "80090"),
+        tick(TRIGGER + 1000, "80090"),
+        timer(TRIGGER + 2000, false),
+        low(TRIGGER + 5000),
+        tick(TRIGGER + 5000, "80095"),
+        low(TRIGGER + 20_000),
+        timer(TRIGGER + 20_000, false),
+      ],
+      opened,
+    );
+    expect(quiet.s).toMatchObject({ phase: "open", exit: null, exitReason: null });
+    expect(places(quiet.all)).toHaveLength(0);
+    expect(logs(quiet.all)).toHaveLength(0);
+    expect(quiet.all.filter((a) => a.type === "cancel")).toHaveLength(0);
+    // Sổ hồi lên đủ lãi: lượt thoát bắt đầu như thường (tag out:0, lần đặt đầu).
+    const go = run(
+      c,
+      [bookAt(TRIGGER + 21_000, "80089", "80091"), tick(TRIGGER + 21_000, "80090")],
+      quiet.s,
+    );
+    expect(go.s.phase).toBe("exiting");
+    expect(last(places(go.all))).toMatchObject({ side: "sell", price: "80090", tag: "vf:1:out:0" });
+  });
+
+  it("checks the first market exit of a profit reason with the opposite best price", () => {
+    const tx: StepContext = { ...ctx, takerFeeRate: "0.0004" };
+    const cx = cfg({ allowTaker: true, takerAfter: 0 });
+    let r = run(cx, [timer(T0)], undefined, tx);
+    const entry = first(places(r.all));
+    r = run(
+      cx,
+      [
+        {
+          type: "fill",
+          at: FILL,
+          clOrdID: entry.clOrdID,
+          price: "80000",
+          quantity: "0.002",
+          fee: "0.064",
+        },
+      ],
+      r.s,
+      tx,
+    );
+    // Taker: giá ước tính từ sổ; sổ (bid 80000) cho lỗ ròng dù giá gần nhất đủ Take profit → không đặt market.
+    const t = run(cx, [tick(TRIGGER, "81000")], r.s, tx);
+    expect(t.s.phase).toBe("open");
+    expect(places(t.all).filter((o) => o.stop === undefined)).toHaveLength(0);
   });
 
   it("still chases a time-based exit and a stop loss as before", () => {
