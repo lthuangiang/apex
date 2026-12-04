@@ -2332,3 +2332,185 @@ describe("volume farm — entry stays tracked until SoDEX confirms it ended (#23
     expect(lines[0]).toMatchObject({ teamAlert: "cancel_unconfirmed" });
   });
 });
+
+describe("volume farm — profit exit never chases below a net profit (#651, DEC-419)", () => {
+  // Lượt long 0.002 BTC vào ở 80000, phí vào 0.0192 (maker 0.012%). Early profit: max(3 × phí khứ hồi 0.0384, 0.15)
+  // = 0.15 → giá ≥ 80075 sau 60 s. Phí ra maker ở giá p = 0.002 × p × 0.012%.
+  const c = cfg();
+  const bookAt = (at: number, bid: string, ask: string): StrategyEvent => ({
+    type: "book",
+    at,
+    market: "BTC-USD",
+    bid,
+    ask,
+  });
+  const tick = (at: number, price: string): StrategyEvent => ({
+    type: "tick",
+    at,
+    market: "BTC-USD",
+    price,
+  });
+  const logs = (a: StrategyAction[]) =>
+    a.filter((x): x is Extract<StrategyAction, { type: "log" }> => x.type === "log");
+  const FILL = T0 + 1000;
+  const TRIGGER = FILL + 61_000;
+  const MISS = TRIGGER + FARM_TIMING.exitFillMs;
+  const REPLACE = MISS + 1000;
+
+  /** Vào, khớp, chạm Early profit (lệnh thoát post-only 80090), 15 s không khớp → huỷ. */
+  function missedEarlyProfit(cx: VolumeFarmConfig = c, cxt: StepContext = ctx) {
+    let r = run(cx, [timer(T0)], undefined, cxt);
+    const entry = first(places(r.all));
+    r = run(
+      cx,
+      [
+        {
+          type: "fill",
+          at: FILL,
+          clOrdID: entry.clOrdID,
+          price: "80000",
+          quantity: "0.002",
+          fee: "0.0192",
+        },
+        bookAt(TRIGGER, "80089", "80091"),
+        tick(TRIGGER, "80090"),
+      ],
+      r.s,
+      cxt,
+    );
+    expect(r.s.phase).toBe("exiting");
+    expect(r.s.exitReason).toMatch(/^Early profit 0\.18 ≥ 0\.15 after 61 s/);
+    const out0 = last(places(r.all));
+    expect(out0).toMatchObject({
+      side: "sell",
+      price: "80090",
+      reduceOnly: true,
+      tag: "vf:1:out:0",
+    });
+    expect(r.s.xstop).not.toBeNull();
+    r = run(cx, [timer(MISS, false)], r.s, cxt);
+    expect(r.all).toContainEqual({ type: "cancel", clOrdID: out0.clOrdID });
+    expect(r.s).toMatchObject({ phase: "exiting", exit: null, exitUnfilled: 1 });
+    return r.s;
+  }
+
+  it("cancels the exit and holds when the new post-only price would lose after fees", () => {
+    const s = missedEarlyProfit();
+    const xstop = s.xstop;
+    // Giá rơi xuống dưới giá vào: lệnh thoát mới sẽ ở 79991 (bid + 1 tick) → lỗ.
+    const r = run(c, [bookAt(REPLACE, "79990", "79992"), timer(REPLACE, false)], s);
+    expect(places(r.all)).toHaveLength(0);
+    // Stop trên SoDEX và lệnh nào khác đều không bị huỷ hay dời.
+    expect(r.all.filter((a) => a.type === "cancel" || a.type === "modifyStop")).toHaveLength(0);
+    expect(logs(r.all)).toEqual([
+      {
+        type: "log",
+        decision: "Early profit cancelled",
+        why: "The price moved back: closing at 79991 would net -0.0564 USDC after fees, so the bot did not chase it. It keeps the position open with its stop loss and other exit rules.",
+      },
+    ]);
+    expect(r.s).toMatchObject({
+      phase: "open",
+      exit: null,
+      exitReason: null,
+      exitForce: false,
+      exitProfit: null,
+      xstop,
+    });
+    // Vẫn giữ lệnh: không có lý do thoát nào khác ở giá này.
+    const held = run(c, [tick(REPLACE + 1000, "79991")], r.s);
+    expect(held.s.phase).toBe("open");
+    expect(places(held.all)).toHaveLength(0);
+  });
+
+  it("also cancels when the new price only covers the fees: a net of 0 or less is not a profit", () => {
+    const s = missedEarlyProfit();
+    // Bán 80019 (bid 80018 + 1): lãi giá 0.038 < phí vào 0.0192 + phí ra 0.0192046 → ròng < 0.
+    const r = run(c, [bookAt(REPLACE, "80018", "80020"), timer(REPLACE, false)], s);
+    expect(places(r.all)).toHaveLength(0);
+    expect(r.s.phase).toBe("open");
+  });
+
+  it("keeps exiting when the price came back enough for a net profit, and closes with the real reason", () => {
+    const s = missedEarlyProfit();
+    let r = run(c, [bookAt(REPLACE, "80079", "80081"), timer(REPLACE, false)], s);
+    const out1 = last(places(r.all));
+    expect(out1).toMatchObject({
+      side: "sell",
+      price: "80080",
+      reduceOnly: true,
+      tag: "vf:1:out:1",
+    });
+    expect(logs(r.all)).toHaveLength(0);
+    r = run(
+      c,
+      [
+        {
+          type: "fill",
+          at: REPLACE + 2000,
+          clOrdID: out1.clOrdID,
+          price: "80080",
+          quantity: "0.002",
+          fee: "0.0192",
+        },
+      ],
+      r.s,
+    );
+    const closed = logs(r.all).find((l) => l.decision === "Closed long");
+    expect(closed?.why).toMatch(
+      /^Early profit 0\.18 ≥ 0\.15 after 61 s; entry 80000 → exit 80080;/,
+    );
+    expect(r.s).toMatchObject({ phase: "idle", exitProfit: null });
+  });
+
+  it("starts a new profit exit later if the price recovers after a cancel", () => {
+    const s = missedEarlyProfit();
+    let r = run(c, [bookAt(REPLACE, "79990", "79992"), timer(REPLACE, false)], s);
+    expect(r.s.phase).toBe("open");
+    r = run(c, [bookAt(REPLACE + 5000, "80089", "80091"), tick(REPLACE + 5000, "80090")], r.s);
+    expect(r.s.phase).toBe("exiting");
+    expect(r.s.exitReason).toMatch(/^Early profit/);
+    // clOrdID tất định theo số lần không khớp: không trùng lệnh đã gửi.
+    expect(last(places(r.all))).toMatchObject({ price: "80090", tag: "vf:1:out:1" });
+  });
+
+  it("checks a market re-placement with the taker fee and the opposite best price", () => {
+    const tx: StepContext = { ...ctx, takerFeeRate: "0.0004" };
+    const cx = cfg({ allowTaker: true, takerAfter: 1 });
+    const s = missedEarlyProfit(cx, tx);
+    // Bid 80060: lãi giá 0.12 − phí vào 0.0192 − phí taker 0.064 > 0 → market reduce-only.
+    const ok = run(cx, [bookAt(REPLACE, "80060", "80062"), timer(REPLACE, false)], s, tx);
+    expect(last(places(ok.all))).toMatchObject({
+      type: "market",
+      reduceOnly: true,
+      tag: "vf:1:out:1",
+    });
+    // Bid 80040: 0.08 − 0.0192 − 0.064 < 0 → huỷ lượt thoát.
+    const lose = run(cx, [bookAt(REPLACE, "80040", "80042"), timer(REPLACE, false)], s, tx);
+    expect(places(lose.all)).toHaveLength(0);
+    expect(logs(lose.all)[0]).toMatchObject({ decision: "Early profit cancelled" });
+    expect(logs(lose.all)[0]?.why).toMatch(
+      /^The price moved back: closing at market \(about 80040\)/,
+    );
+  });
+
+  it("still chases a time-based exit and a stop loss as before", () => {
+    // Hết thời gian giữ: lý do không phải chốt lời → đặt lại ở giá mới kể cả khi lỗ.
+    const s: VolumeFarmState = {
+      ...missedEarlyProfit(),
+      exitReason: "Hold time 150 s ended (PnL 0.10)",
+      exitProfit: null,
+    };
+    const r = run(c, [bookAt(REPLACE, "79990", "79992"), timer(REPLACE, false)], s);
+    expect(last(places(r.all))).toMatchObject({ side: "sell", price: "79991", tag: "vf:1:out:1" });
+    // State cũ không có `exitProfit`: như trước.
+    const old: VolumeFarmState = { ...missedEarlyProfit() };
+    delete old.exitProfit;
+    const r2 = run(c, [bookAt(REPLACE, "79990", "79992"), timer(REPLACE, false)], old);
+    expect(last(places(r2.all))).toMatchObject({ price: "79991" });
+    // Stop loss: luôn market.
+    const sl: VolumeFarmState = { ...missedEarlyProfit(), exitForce: true, exitProfit: null };
+    const r3 = run(c, [bookAt(REPLACE, "75000", "75002"), timer(REPLACE, false)], sl);
+    expect(last(places(r3.all))).toMatchObject({ type: "market", reduceOnly: true });
+  });
+});
