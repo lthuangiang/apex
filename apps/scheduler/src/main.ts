@@ -39,6 +39,7 @@ import { z } from "zod";
 import { reconcileDay, snapshotBuilderBalances } from "./builder-revenue";
 import { purgeOldDeskAiChats, queueDueRecords, sweepStaleDeskJobs } from "./desk-record";
 import { FEE_TIER_REFRESH_MS, refreshFeeTiers } from "./fee-tiers";
+import { ensureHotIndexes } from "./hot-indexes";
 import { checkProdInvariants, redisInvariantStore } from "./invariants";
 import { leaderboardDue, noteMinHoldChanges, runLeaderboard } from "./leaderboard";
 import { computeDailyStats, utcDate } from "./market-stats";
@@ -414,6 +415,27 @@ async function snapshotRetentionTick() {
   }
 }
 
+/**
+ * Index một phần cho truy vấn `orders` mỗi vòng (#668): tạo bằng CONCURRENTLY khi nhận lease và kiểm lại mỗi vòng 10
+ * phút (index INVALID thì bỏ, lượt sau tạo lại). Lượt trước chưa xong thì bỏ qua.
+ */
+let hotIndexesRunning = false;
+async function hotIndexTick() {
+  if (hotIndexesRunning) return;
+  hotIndexesRunning = true;
+  const ilog = log.child({ traceId: randomUUID(), job: "hot-indexes" });
+  try {
+    const r = await ensureHotIndexes(db);
+    if (r.created.length > 0) ilog.info({ created: r.created }, "orders hot index created");
+    if (r.dropped.length > 0)
+      ilog.warn({ dropped: r.dropped }, "invalid orders hot index dropped, rebuilt next run");
+  } catch (error: unknown) {
+    ilog.error({ err: error }, "orders hot index failed");
+  } finally {
+    hotIndexesRunning = false;
+  }
+}
+
 // Signal research, lane tin tức (#271, DEC-322): paper trading của team, mặc định tắt. Không gửi gì tới
 // SoDEX; giá chỉ từ marketdata (Redis md:last, NATS md.*.book, mm_market_hourly).
 // Env của lane parse riêng: giá trị `SIGNAL_*` sai không bao giờ làm scheduler dừng.
@@ -664,6 +686,7 @@ const stopLeader = runAsLeader(new Lease(redis, "lease:scheduler"), {
     void feeTierTick().catch((error: unknown) => {
       log.error({ err: error }, "builder fee tiers failed");
     });
+    void hotIndexTick();
     if (rewardsJob !== null)
       rewardsTimer = setInterval(() => {
         void rewardsTick().catch((error: unknown) => {
@@ -752,6 +775,7 @@ const stopLeader = runAsLeader(new Lease(redis, "lease:scheduler"), {
       void feeTierTick().catch((error: unknown) => {
         log.error({ err: error }, "builder fee tiers failed");
       });
+      void hotIndexTick();
       // #558: dọn dòng rewards_watch tạm dừng quá 30 ngày (chạy cả khi cờ tắt: chỉ xoá, không gọi SoDEX).
       void purgeRewardsWatch(db, new Date())
         .then((n) => {

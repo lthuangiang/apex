@@ -698,6 +698,19 @@ Không có biến mới cho `api` hay `marketdata` từ v2.12.0 (đã grep zod e
 - **Migration `0068_new_listings`:** chỉ thêm bảng; bản api / scheduler trước không đọc bảng này, nên migrate trước hoặc rollback không cần làm gì.
 - **Bật cho mọi user:** đặt `NEW_LISTINGS_ENABLED=true` trong `/opt/drift/.env`, rồi `cd /opt/drift && docker compose up -d api scheduler` (luôn đổi cả hai). Compose trên VPS thiếu các dòng `NEW_LISTINGS_*` thì thêm theo mẫu `deploy/server/docker-compose.yml` (thiếu dòng thì dùng mặc định: tắt, 15 phút).
 
+### 2.28 Index một phần trên `orders` cho truy vấn mỗi vòng (#668): scheduler tự tạo
+
+Không cần bước tay khi deploy. Scheduler (leader) tạo ba index bằng `CREATE INDEX CONCURRENTLY IF NOT EXISTS` ngay khi nhận lease, rồi kiểm lại mỗi vòng 10 phút (`apps/scheduler/src/hot-indexes.ts`, cùng cách với 2.14; không có migration, không khai báo trong `schema.ts`): `orders_cancelled_unknown_submitted_idx (submitted_at) WHERE status IN ('cancelled','unknown')`, `orders_bot_open_idx (bot_id) WHERE status IN ('open','partially_filled','unknown')`, `orders_bot_filled_status_idx (bot_id) WHERE status IN ('filled','partially_filled')`. Build quét `orders` một lần mỗi index, không chặn ghi hay đọc. Index INVALID (build bị huỷ, ví dụ scheduler restart giữa chừng) thì lượt kế tiếp `DROP INDEX CONCURRENTLY`, lượt sau nữa tạo lại. Thiếu index chỉ chậm như trước, không sai kết quả.
+
+Log của scheduler: `orders hot index created`, `invalid orders hot index dropped, rebuilt next run`, `orders hot index failed` (lượt sau tự thử lại). Kiểm tay (chỉ đọc):
+
+```sql
+select c.relname, i.indisvalid from pg_index i join pg_class c on c.oid = i.indexrelid
+ where c.relname in ('orders_cancelled_unknown_submitted_idx', 'orders_bot_open_idx', 'orders_bot_filled_status_idx');
+```
+
+Sau 24 giờ so `idx_tup_fetch` của `orders` trong `pg_stat_user_tables` và chạy lại `EXPLAIN (ANALYZE, BUFFERS)` truy vấn "unconfirmed cancel" của engine (phải thấy `orders_cancelled_unknown_submitted_idx`). Rollback image không cần làm gì: index để lại vô hại (chỉ thêm chi phí ghi nhỏ); muốn bỏ thì `DROP INDEX CONCURRENTLY <tên>`.
+
 ## 3. Deploy hằng ngày
 1. PR merge vào `main`, CI xanh.
 2. Người dùng gõ "release" cho PM → PM tạo tag `vX.Y.Z` → `release.yml` build + push image các app đổi (app không đổi được gắn tag mới vào image của tag trước) → PM trả tag (`docs/RELEASE.md`).
