@@ -671,6 +671,10 @@ export const orders = pgTable(
     // `orders_context_created_idx` (created_at) WHERE context IS NOT NULL: KHÔNG khai báo ở đây. Job retention của
     // scheduler (#229) tự tạo bằng CREATE INDEX CONCURRENTLY để không chặn ghi (apps/scheduler/src/snapshot-retention.ts);
     // khai báo ở đây thì drizzle-kit sẽ sinh CREATE INDEX thường trong migration kế tiếp.
+    // Cũng KHÔNG khai báo, cùng lý do (#668, scheduler tự tạo bằng CONCURRENTLY ở apps/scheduler/src/hot-indexes.ts):
+    // `orders_cancelled_unknown_submitted_idx` (submitted_at) WHERE status IN ('cancelled','unknown'),
+    // `orders_bot_open_idx` (bot_id) WHERE status IN ('open','partially_filled','unknown'),
+    // `orders_bot_filled_status_idx` (bot_id) WHERE status IN ('filled','partially_filled').
   ],
 );
 
