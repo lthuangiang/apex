@@ -133,6 +133,8 @@ export function AgentPage({ botId }: { botId?: string }) {
 
   const d: BotDetail | undefined = detail.data;
   const bot = d?.bot;
+  // Bot Ondo Perps (#678): không dùng tài khoản SoDEX, nên không báo "SoDEX not connected" và không đọc sổ lệnh SoDEX.
+  const ondoBot = bot?.venue === "ondo";
   // Sự kiện state lưu mã lý do (API_KEY_UNUSABLE…) ở `why`: hiện câu chữ thay cho mã. `stopDetail` của API chỉ nói
   // về lần dừng hiện tại, nên chỉ dùng cho sự kiện mới nhất mang mã bot đang có; sự kiện cũ hơn dùng nhãn chung.
   const currentStopEvent = stopEventIdOf(d);
@@ -486,6 +488,7 @@ export function AgentPage({ botId }: { botId?: string }) {
         <PageHead
           // Bot paper: bỏ chip Mainnet ở hàng tiêu đề (PB-01, DEC-105); chưa biết chế độ (đang tải) thì cũng chưa hiện.
           paper={bot?.mode === "paper" || (id !== undefined && bot === undefined)}
+          sodexOptional={ondoBot}
           title={t("title")}
           subtitle={t("subtitle")}
           back={{ href: "/", label: t("back") }}
@@ -504,7 +507,7 @@ export function AgentPage({ botId }: { botId?: string }) {
           }
         />
 
-        {missing ? <NotConnected message={t("notConnected")} /> : null}
+        {missing && !ondoBot ? <NotConnected message={t("notConnected")} /> : null}
 
         {/* Bộ chọn bot, phương án A (docs/mockups/agent-selector, DEC-294): thay dải thẻ ngang. */}
         {list.isPending ? (
@@ -568,7 +571,9 @@ export function AgentPage({ botId }: { botId?: string }) {
                 hàng, nên không còn khoảng trống dưới thẻ số liệu. Mobile theo thứ tự thẻ → sổ lệnh → Fills. Bot đã
                 dừng vẫn hiện sổ lệnh kèm một dòng giải thích. */}
             {bot.strategy === "volume_maker" ? (
-              <div className="grid min-w-0 grid-cols-1 items-start gap-5 lg:grid-cols-[5fr_3fr] lg:grid-rows-[auto_1fr] lg:items-stretch">
+              <div
+                className={`grid min-w-0 grid-cols-1 items-start gap-5 ${ondoBot ? "" : "lg:grid-cols-[5fr_3fr] lg:grid-rows-[auto_1fr] lg:items-stretch"}`}
+              >
                 {d.volumeMaker === null ? null : (
                   <div className="min-w-0 lg:col-start-1 lg:row-start-1">
                     <VolumeMakerCard
@@ -578,16 +583,18 @@ export function AgentPage({ botId }: { botId?: string }) {
                     />
                   </div>
                 )}
-                {/* Cao bằng cột trái (Market Making + Fills), DEC-147. */}
-                <div className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:h-full">
-                  <LiveQuotes
-                    botId={bot.id}
-                    market={bot.market}
-                    stopped={bot.state === BotState.stopped || archived}
-                  />
-                </div>
+                {/* Cao bằng cột trái (Market Making + Fills), DEC-147. Bot Ondo: chưa có sổ lệnh Ondo, bỏ thẻ (#678). */}
+                {ondoBot ? null : (
+                  <div className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:h-full">
+                    <LiveQuotes
+                      botId={bot.id}
+                      market={bot.market}
+                      stopped={bot.state === BotState.stopped || archived}
+                    />
+                  </div>
+                )}
                 <div className="min-w-0 lg:col-start-1 lg:row-start-2">
-                  <BotFills botId={bot.id} />
+                  <BotFills botId={bot.id} venue={bot.venue} />
                 </div>
               </div>
             ) : null}
@@ -836,7 +843,9 @@ export function AgentPage({ botId }: { botId?: string }) {
                   <h2 id="stop-title" className="m-0 text-lg font-extrabold text-neg-text">
                     {t("stopTitle")}
                   </h2>
-                  <p className="m-0 text-sm text-neg-text">{t("stopBody")}</p>
+                  <p className="m-0 text-sm text-neg-text">
+                    {t(ondoBot ? "stopBodyOndo" : "stopBody")}
+                  </p>
                 </div>
                 <div className="flex w-full flex-col gap-2 lg:w-auto">
                   <button

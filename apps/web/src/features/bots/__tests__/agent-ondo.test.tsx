@@ -21,7 +21,8 @@ const state = vi.hoisted(
     bot: Record<string, unknown>;
     config: Record<string, unknown>;
     posts: { path: string; body: unknown }[];
-  } => ({ bot: {}, config: {}, posts: [] }),
+    missing: boolean;
+  } => ({ bot: {}, config: {}, posts: [], missing: false }),
 );
 
 vi.mock("next/navigation", () => ({
@@ -42,7 +43,7 @@ vi.mock("@/components/workspace-shell", async (importOriginal) => ({
 }));
 vi.mock("@/components/not-connected", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useSodexMissing: () => false,
+  useSodexMissing: () => state.missing,
 }));
 vi.mock("@/lib/api", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/api")>();
@@ -86,10 +87,10 @@ vi.mock("@/lib/api", async (importOriginal) => {
   };
 });
 
-const bot = (venue: "sodex" | "ondo") => ({
+const bot = (venue: "sodex" | "ondo", strategy = "volume_farm") => ({
   id: BOT_ID,
   name: "Volume Builder DRAM",
-  strategy: "volume_farm",
+  strategy,
   market: "DRAM-USD.P",
   engine: "perps",
   state: "running",
@@ -114,6 +115,11 @@ function wrap(ui: ReactNode) {
 }
 
 beforeEach(() => {
+  globalThis.ResizeObserver = class {
+    observe = () => undefined;
+    unobserve = () => undefined;
+    disconnect = () => undefined;
+  };
   window.matchMedia = (query: string) =>
     Object.assign(new EventTarget(), {
       matches: false,
@@ -122,6 +128,7 @@ beforeEach(() => {
     }) as unknown as MediaQueryList;
   state.config = {};
   state.posts = [];
+  state.missing = false;
 });
 afterEach(() => {
   cleanup();
@@ -152,5 +159,41 @@ describe("Trading Agent for an Ondo Perps bot (#678)", () => {
     );
     expect(within(title).queryByText("SoDEX")).toBeNull();
     expect(screen.queryByText("check on Ondo Perps")).toBeNull();
+  });
+});
+
+// Follow-up #678: không còn chữ SoDEX ở trang của bot Ondo; bot SoDEX giữ nguyên câu chữ.
+describe("Trading Agent copy and cards for an Ondo Perps bot (#678 follow-up)", () => {
+  const open = async () =>
+    screen.findByRole("heading", { name: /Volume Builder DRAM/ }, { timeout: 10_000 });
+
+  it("Ondo bot: no SoDEX banner, no SoDEX order book, Ondo wording on Fills and Stop", async () => {
+    state.bot = bot("ondo", "volume_maker");
+    state.missing = true;
+    wrap(<AgentPage botId={BOT_ID} />);
+    await open();
+    expect(screen.queryByText(messages.common.notConnected.title)).toBeNull();
+    expect(screen.queryByRole("heading", { name: messages.agent.quotes.title })).toBeNull();
+    expect(screen.getByText(messages.agent.fills.subtitleOndo)).toBeInTheDocument();
+    expect(screen.queryByText(messages.agent.fills.subtitle)).toBeNull();
+    expect(screen.getByText(messages.agent.stopBodyOndo)).toBeInTheDocument();
+    expect(screen.queryByText(/on SoDEX/)).toBeNull();
+  });
+
+  it("SoDEX bot: banner, Live quotes and SoDEX wording stay as before", async () => {
+    state.bot = bot("sodex", "volume_maker");
+    state.missing = true;
+    wrap(<AgentPage botId={BOT_ID} />);
+    await open();
+    expect(screen.getByText(messages.common.notConnected.title)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: messages.agent.quotes.title })).toBeInTheDocument();
+    expect(
+      screen.getByText("Every fill of this bot as recorded from SoDEX, newest first."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Cancels its open orders on SoDEX. Your assets stay in your account; nothing is sold.",
+      ),
+    ).toBeInTheDocument();
   });
 });

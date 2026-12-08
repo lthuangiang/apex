@@ -1734,7 +1734,13 @@
       "usesKey": "Uses your Ondo Perps key <b>••{last4}</b>. Markets, fees and limits below come from Ondo Perps.",
       "noKey": "No Ondo Perps key is connected. Add one before you create a bot on Ondo Perps.",
       "noKeyLink": "Open Settings › Ondo Perps",
-      "locked": "The exchange can’t change after the bot is created."
+      "locked": "The exchange can’t change after the bot is created.",
+      "hints": {
+        "vmMarket": "Any Ondo Perps market without a team bot. Thin markets fill less often and can move against your quotes.",
+        "vfMarket": "Any Ondo Perps market without a team bot",
+        "vmLeverage": "Lower leverage needs more balance but is safer. The Ondo Perps market max also applies.",
+        "vfLeverage": "Up to the Ondo Perps maximum for this market"
+      }
     },
     "ondoMarkets": {
       "cols": {
@@ -3126,7 +3132,13 @@
     "bots.venue",
     "agent.rewards",
     "settings.ondo.bots",
-    "botEdit.exchange"
+    "botEdit.exchange",
+    "createBot.venue.hints.vmMarket",
+    "createBot.venue.hints.vfMarket",
+    "createBot.venue.hints.vmLeverage",
+    "createBot.venue.hints.vfLeverage",
+    "agent.stopBodyOndo",
+    "agent.fills.subtitleOndo"
   ],
   "beta": {
     "label": "Beta",
@@ -3683,7 +3695,8 @@
       "pagesLabel": "Fill pages",
       "prev": "Previous",
       "next": "Next",
-      "page": "Page {page} of {pages}"
+      "page": "Page {page} of {pages}",
+      "subtitleOndo": "Every fill of this bot as recorded from Ondo Perps, newest first."
     },
     "adca": {
       "title": "AI Adaptive DCA",
@@ -4037,7 +4050,8 @@
     "rewards": {
       "label": "Rewards",
       "sub": "check on Ondo Perps"
-    }
+    },
+    "stopBodyOndo": "Cancels its open orders on Ondo Perps. Your assets stay in your account; nothing is sold."
   },
   "orders": {
     "title": "Execution & Orders",
