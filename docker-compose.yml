@@ -37,8 +37,8 @@ x-app-env: &app-env
   # phút (chỉ scheduler, docs/DEPLOY.md mục 2.27).
   NEW_LISTINGS_ENABLED: ${NEW_LISTINGS_ENABLED:-false}
   NEW_LISTINGS_INTERVAL_MIN: ${NEW_LISTINGS_INTERVAL_MIN:-15}
-  # #674 / #676 / DEC-421: Ondo Perps cho role team (api: route key; marketdata: dữ liệu public). Mặc định tắt
-  # (docs/DEPLOY.md mục 2.29, 2.30).
+  # #674 / #676 / DEC-421, #675 / DEC-422: Ondo Perps cho role team (api: route key; marketdata: dữ liệu public; engine: bot
+  # Ondo). Mặc định tắt (docs/DEPLOY.md mục 2.29, 2.30, 2.31).
   ONDO_ENABLED: ${ONDO_ENABLED:-false}
   API_TOTP_ENC_KEY: ${API_TOTP_ENC_KEY}
   API_COOKIE_SECURE: ${API_COOKIE_SECURE:-true}

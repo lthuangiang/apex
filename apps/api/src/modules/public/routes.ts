@@ -1,6 +1,6 @@
 import { bots, fills, orders } from "@drift/db";
 import type { Db } from "@drift/db";
-import { BotState, type PublicStats } from "@drift/shared";
+import { BotState, Venue, type PublicStats } from "@drift/shared";
 import { and, eq, isNotNull, ne, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
@@ -28,7 +28,10 @@ export function registerPublicRoutes(
       const [launched] = await deps.db
         .select({ n: sql<number>`count(*)::int` })
         .from(bots)
-        .where(and(ne(bots.state, BotState.draft), eq(bots.mode, "live")));
+        // Số bot SoDEX (bot Ondo của team không tính, DEC-422); volume ở trên vốn chỉ từ `fills` SoDEX.
+        .where(
+          and(ne(bots.state, BotState.draft), eq(bots.mode, "live"), eq(bots.venue, Venue.sodex)),
+        );
       cached = {
         at: now,
         value: {

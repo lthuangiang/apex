@@ -1,8 +1,8 @@
 import type { NotSentRejectCode, Venue } from "@drift/shared";
 import type { OrderIntent } from "@drift/strategies";
 
-// Cổng ra SoDEX của engine. Bản thật (http-gateway.ts) ký qua signer và gửi bằng SignedWriteClient;
-// test dùng bản giả. Không retry ghi (quy tắc 1.7): kết quả không rõ là `unknown`.
+// Cổng ra sàn của engine. SoDEX: http-gateway.ts ký qua signer và gửi bằng SignedWriteClient. Ondo Perps (DEC-421):
+// ondo-gateway.ts. Test dùng bản giả. Không retry ghi (quy tắc 1.7): kết quả không rõ là `unknown`.
 
 /**
  * Account trên SoDEX. Mọi cổng hiện có (HttpGateway, PaperGateway) chỉ nhận loại này: Ondo không bao giờ lọt vào cổng
@@ -24,17 +24,17 @@ export interface SodexAccountRef {
 }
 
 /**
- * Account trên Ondo Perps (DEC-421, chỉ role team). Chỗ giữ chỗ cho P4 (#675): chưa có OndoGateway nên engine từ chối
- * mọi bot `ondo`. Không bao giờ chứa secret: chỉ id của key và 4 ký tự cuối.
+ * Account trên Ondo Perps (DEC-421, chỉ role team). Chỉ OndoGateway nhận loại này (#675). Không bao giờ chứa secret: chỉ
+ * Key ID (định danh, không phải secret) và 4 ký tự cuối.
  */
 export interface OndoAccountRef {
   venue: typeof Venue.ondo;
   /** id trong DB. */
   id: string;
-  ondoAccountId: string;
-  apiKeyId: string;
-  apiKeyName: string;
+  /** Key ID Ondo (header `ONDO-KEY-ID`). */
+  keyId: string;
   last4: string;
+  environment: "mainnet" | "sandbox";
 }
 
 /** Account của mọi sàn, phân biệt bằng `venue`. */
@@ -70,8 +70,14 @@ export type NotSentCode =
  */
 export const NOT_SENT_CODES_LISTED: NotSentCode extends NotSentRejectCode ? true : never = true;
 
+/**
+ * Order ID / trade ID của sàn: SoDEX là số (`bigint`), Ondo là chuỗi hex 128 bit (DEC-422: không ép về số, lưu ở
+ * `orders.venue_order_id` / `ondo_fills.ondo_trade_id`).
+ */
+export type VenueId = bigint | string;
+
 export type SubmitResult =
-  | { clOrdID: string; outcome: "ok"; orderId: bigint }
+  | { clOrdID: string; outcome: "ok"; orderId: VenueId }
   /** `message`: câu lỗi SoDEX trả về (không chứa secret), null khi SoDEX không gửi. */
   | { clOrdID: string; outcome: "rejected"; code: string; message: string | null }
   | { clOrdID: string; outcome: "not_sent"; code: NotSentCode }
@@ -115,7 +121,7 @@ export interface LeverageSetting {
 }
 
 export interface OrderTrade {
-  tradeId: bigint;
+  tradeId: VenueId;
   price: string;
   quantity: string;
   fee: string;
@@ -129,7 +135,7 @@ export type LookupResult =
       status: "open" | "partially_filled" | "filled" | "cancelled" | "rejected";
       filledQty: string;
       avgPrice: string | null;
-      orderId: bigint;
+      orderId: VenueId;
     }
   | { status: "not_found" };
 
@@ -142,33 +148,54 @@ export interface ReadOptions {
   urgent?: boolean;
 }
 
-export interface Gateway {
+/**
+ * Kết quả sửa giá / khối lượng của một lệnh limit đang nằm sổ (`amend`, chỉ Ondo, #675). `version_mismatch`: lệnh đã bị
+ * sửa / khớp ở nơi khác từ lần đọc trước; cổng đã đọc lại lệnh (`order`, null = không còn trên sàn / đọc lỗi) để caller
+ * quyết định, KHÔNG tự gửi lại (quy tắc 1.7).
+ */
+export type AmendResult =
+  | { clOrdID: string; outcome: "ok"; version: number }
+  | { clOrdID: string; outcome: "rejected"; code: string; message: string | null }
+  | {
+      clOrdID: string;
+      outcome: "version_mismatch";
+      order: (Extract<LookupResult, { filledQty: string }> & { version: number }) | null;
+    }
+  | { clOrdID: string; outcome: "not_sent"; code: NotSentCode }
+  | { clOrdID: string; outcome: "unknown" };
+
+/**
+ * Cổng đặt lệnh cho account loại `A`. HttpGateway / PaperGateway: `Gateway` (SoDEX). OndoGateway: `Gateway<OndoAccountRef>`.
+ * Engine giữ cổng của runner dạng `Gateway<VenueAccountRef>` và chỉ gọi nó với đúng account đã chọn ở `#gatewayFor`; mỗi
+ * cổng còn tự từ chối account sai sàn lúc chạy.
+ */
+export interface Gateway<A extends VenueAccountRef = AccountRef> {
   submit(
-    account: AccountRef,
+    account: A,
     orders: readonly OrderIntent[],
     fence: Fence,
     /** Builder fee của chiến lược (phần mười bp, DEC-94); thiếu thì dùng mức mặc định 0.01%. */
     builderFeeRate?: number,
   ): Promise<SubmitResult[]>;
   cancel(
-    account: AccountRef,
+    account: A,
     orders: readonly { clOrdID: string; market: string; engine: "spot" | "perps" }[],
     fence: Fence,
   ): Promise<CancelResult[]>;
   /** Dời giá kích hoạt của một stop loss gốc trên SoDEX (`modifyOrder`, chỉ Perps, DEC-118). */
   modifyStop(
-    account: AccountRef,
+    account: A,
     order: { clOrdID: string; market: string; stopPrice: string },
     fence: Fence,
   ): Promise<ModifyStopResult>;
   lookup(
-    account: AccountRef,
+    account: A,
     order: { clOrdID: string; market: string; engine: "spot" | "perps" },
     opts?: ReadOptions,
   ): Promise<LookupResult>;
   /** Các lần khớp của một lệnh theo SoDEX: dùng khi user stream không còn mở lúc lệnh khớp (DEC-85). */
   tradesOf(
-    account: AccountRef,
+    account: A,
     order: { clOrdID: string; market: string; engine: "spot" | "perps" },
     opts?: ReadOptions,
   ): Promise<OrderTrade[]>;
@@ -177,7 +204,7 @@ export interface Gateway {
    * huỷ / thay mà tin khớp chưa tới (DEC-100). Một REST call.
    */
   recentTrades(
-    account: AccountRef,
+    account: A,
     q: { market: string; engine: "spot" | "perps" },
     opts?: ReadOptions,
   ): Promise<(OrderTrade & { clOrdID: string })[]>;
@@ -186,7 +213,7 @@ export interface Gateway {
    * = không có vị thế. MỘT lần đọc account state (`/perps/accounts/{addr}/state`). Chỉ đọc.
    */
   readPositions(
-    account: AccountRef,
+    account: A,
     /** `urgent`: lần đọc sửa sổ cái lúc nạp lại bot (DEC-317 sửa đổi v2.12.1), không bị phần dự trữ chặn. */
     opts?: ReadOptions,
   ): Promise<Map<string, { size: string; entryPrice: string }>>;
@@ -195,7 +222,7 @@ export interface Gateway {
    * SoDEX áp thiết lập này cho mọi lệnh trên symbol, không gửi thì lệnh dùng thiết lập sẵn có của account.
    */
   setLeverage(
-    account: AccountRef,
+    account: A,
     input: { market: string; leverage: number; marginMode: "cross" | "isolated" },
     fence: Fence,
   ): Promise<LeverageResult>;
@@ -204,9 +231,45 @@ export interface Gateway {
    * null khi không có. Chỉ đọc.
    */
   readLeverage(
-    account: AccountRef,
+    account: A,
     market: string,
   ): Promise<{ setting: LeverageSetting | null; position: LeverageSetting | null }>;
-  /** Approval của DRIFT = 50 trên cả Spot và Perps (đọc lại từ SoDEX). */
-  builderApproved(account: AccountRef): Promise<boolean>;
+  /** Approval của DRIFT = 50 trên cả Spot và Perps (đọc lại từ SoDEX). Ondo: luôn true (không có builder code, DEC-421). */
+  builderApproved(account: A): Promise<boolean>;
+  /**
+   * Sửa giá / khối lượng của lệnh limit đang nằm sổ, kèm `version` hiện tại (chỉ Ondo, #675; SoDEX không có). Lệnh gốc
+   * post-only thì luôn gửi `postOnly: true`. Không có phương thức này = sàn không hỗ trợ, caller huỷ rồi đặt lại.
+   */
+  amend?(
+    account: A,
+    order: {
+      clOrdID: string;
+      market: string;
+      price?: string;
+      quantity?: string;
+      version: number;
+      postOnly: boolean;
+    },
+    fence: Fence,
+  ): Promise<AmendResult>;
+}
+
+/** Kết quả huỷ mọi lệnh của một market Ondo (`cancelAllOrders({market})`). */
+export type CancelMarketResult =
+  | { market: string; outcome: "ok" }
+  | { market: string; outcome: "rejected"; code: string }
+  | { market: string; outcome: "not_sent"; code: NotSentCode }
+  | { market: string; outcome: "unknown" };
+
+/** Cổng Ondo Perps của engine (#675): `Gateway` cộng huỷ theo market cho Stop / kill switch. */
+export interface OndoGatewayApi extends Gateway<OndoAccountRef> {
+  /**
+   * Huỷ mọi lệnh của account trên từng market (`DELETE /v1/perps/orders?market=`). Mỗi market Ondo chỉ một bot team đang
+   * chạy (DEC-421), nên huỷ theo market của bot chỉ chạm lệnh của chính bot đó.
+   */
+  cancelMarkets(
+    account: OndoAccountRef,
+    markets: readonly string[],
+    fence: Fence,
+  ): Promise<CancelMarketResult[]>;
 }

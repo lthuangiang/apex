@@ -131,7 +131,7 @@ services:
       WEALTH_WATCH_ENABLED: ${WEALTH_WATCH_ENABLED:-false}
       # #618 / DEC-411: radar tài sản mới; cùng giá trị cho api và scheduler. Mặc định tắt: chỉ team nhận tin (DEPLOY 2.27).
       NEW_LISTINGS_ENABLED: ${NEW_LISTINGS_ENABLED:-false}
-      # #674 / DEC-421: Ondo Perps cho role team (chỉ api). Mặc định tắt: route Ondo trả 404 (DEPLOY 2.29).
+      # #674 / DEC-421: Ondo Perps cho role team (api; engine đọc cùng công tắc, DEC-422). Mặc định tắt: route Ondo trả 404 (DEPLOY 2.29).
       ONDO_ENABLED: ${ONDO_ENABLED:-false}
       # #589 / #594: trần Wealth chung (weight / phút); cùng giá trị cho api và scheduler (DEPLOY 2.24, 2.26).
       WEALTH_READ_MAX_WEIGHT_PER_MIN: ${WEALTH_READ_MAX_WEIGHT_PER_MIN:-600}
@@ -175,6 +175,8 @@ services:
       # #590 / DEC-402: market áp giới hạn theo sổ lệnh; cùng giá trị cho api và engine. `default` = ANT + 8 cặp token quỹ,
       # trống = tắt hẳn, `*` = mọi market (chưa dùng). Dùng `-` (không phải `:-`) để giá trị trống vẫn là tắt (DEPLOY 2.25).
       DEPTH_CAP_MARKETS: ${DEPTH_CAP_MARKETS-default}
+      # #675 / DEC-422: cùng công tắc với api; tắt = engine không nạp account / bot Ondo, không gửi gì tới Ondo (DEPLOY 2.31).
+      ONDO_ENABLED: ${ONDO_ENABLED:-false}
       SIGNER_URL: https://signer:8090
       SIGNER_CLIENT_CERT: /certs/engine.crt
       SIGNER_CLIENT_KEY: /certs/engine.key
@@ -218,7 +220,7 @@ services:
       # Lưu thô bookTicker + trade theo giờ, giữ 48 giờ (DEC-228); ~85 MB / ngày.
       MM_RAW_DIR: /home/node/mm-raw
       # #676 / DEC-421: dữ liệu public Ondo Perps vào Redis md:*:ondo:*. Mặc định tắt; trống ONDO_MARKETS = không ghi
-      # (DEPLOY 2.30). URL trống = production.
+      # (DEPLOY 2.31). URL trống = production.
       ONDO_ENABLED: ${ONDO_ENABLED:-false}
       ONDO_MARKETS: ${ONDO_MARKETS:-}
       ONDO_REST_URL: ${ONDO_REST_URL:-}

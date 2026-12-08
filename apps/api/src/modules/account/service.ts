@@ -69,7 +69,19 @@ import {
 } from "@drift/shared";
 import type { SodexRestClient } from "@drift/sodex";
 import { copyLedgerTotals, isMultiMarketCopyState } from "@drift/strategies";
-import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  sql,
+} from "drizzle-orm";
 import { getAddress } from "viem";
 
 import { AuditAction, audit } from "../../lib/audit";
@@ -1016,7 +1028,8 @@ export async function adminUserDetail(
     .select({ order: orders, botName: bots.name })
     .from(orders)
     .innerJoin(bots, eq(bots.id, orders.botId))
-    .where(and(eq(bots.userId, targetId), eq(bots.mode, "live")))
+    // Chỉ lệnh SoDEX (lệnh Ondo: P8 #679, DEC-422).
+    .where(and(eq(bots.userId, targetId), eq(bots.mode, "live"), isNotNull(orders.sodexAccountId)))
     .orderBy(desc(orders.createdAt))
     .limit(ADMIN_ORDERS_LIMIT);
   await audit(deps.db, { userId, action: AuditAction.adminUserViewed, target: targetId, ip });

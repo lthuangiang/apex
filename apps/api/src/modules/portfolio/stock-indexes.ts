@@ -7,6 +7,7 @@ import {
   isStockIndexConfig,
   STOCK_TOKENS,
   Strategy,
+  Venue,
   type IndexEntry,
   type StockAggregate,
   type StockHolding,
@@ -81,6 +82,8 @@ export async function stockIndexPortfolio(
         eq(bots.userId, userId),
         eq(bots.strategy, Strategy.rebalancing),
         eq(bots.mode, "live"),
+        // Stock Index giao dịch Spot SoDEX (#675: bot Ondo không thuộc màn này).
+        eq(bots.venue, Venue.sodex),
         ne(bots.state, "archived"),
         ne(bots.state, "draft"),
       ),
@@ -498,7 +501,7 @@ async function stoppedIndexes(
         ),
       )
       .orderBy(botEvents.botId, desc(botEvents.occurredAt)),
-    realSpotByAccount(deps, [...new Set(list.map((r) => r.bot.sodexAccountId))]),
+    realSpotByAccount(deps, [...new Set(list.flatMap((r) => r.bot.sodexAccountId ?? []))]),
   ]);
   const stoppedAt = new Map(events.map((e) => [e.botId, e.occurredAt] as const));
   const out: StoppedIndex[] = [];
@@ -508,7 +511,7 @@ async function stoppedIndexes(
     const cfg = parsed.data;
     const state = parseState(r.state);
     const { stocks: held } = holdingsOf(cfg, state, priceMap);
-    const spot = real.get(r.bot.sodexAccountId);
+    const spot = r.bot.sodexAccountId === null ? undefined : real.get(r.bot.sodexAccountId);
     const stocks: StoppedStock[] = held.map((h) => {
       const market = cfg.assets.find((a) => a.asset === h.ticker)?.market;
       const coin = market === undefined ? undefined : spot?.baseCoin.get(market);

@@ -8,7 +8,7 @@ import {
   outbox,
   type Db,
 } from "@drift/db";
-import { dec, Decimal, Strategy, type TeamOpsEvent } from "@drift/shared";
+import { dec, Decimal, Strategy, Venue, type TeamOpsEvent } from "@drift/shared";
 import { and, eq, gt, gte, inArray, lte, not, or, sql } from "drizzle-orm";
 
 // Bất biến tiền thật trên prod (DEC-274; DevOps chọn theo ủy quyền, chờ người dùng xác nhận). Mỗi
@@ -366,9 +366,13 @@ export async function loadSnapshots(
     .leftJoin(botRuntime, eq(botRuntime.botId, bots.id))
     .leftJoin(botVersions, eq(botVersions.id, bots.activeVersionId))
     .where(
-      or(
-        inArray(bots.state, ["running", "stopping", "paused"]),
-        and(inArray(bots.state, ["stopped", "archived"]), gte(bots.updatedAt, since)),
+      and(
+        // Bất biến đối chiếu với SoDEX: chỉ bot SoDEX (bot Ondo: P8 #679, DEC-422).
+        eq(bots.venue, Venue.sodex),
+        or(
+          inArray(bots.state, ["running", "stopping", "paused"]),
+          and(inArray(bots.state, ["stopped", "archived"]), gte(bots.updatedAt, since)),
+        ),
       ),
     );
   if (rows.length === 0) return [];

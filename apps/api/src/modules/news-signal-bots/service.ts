@@ -78,9 +78,10 @@ const kindOf = (market: string) =>
 /** Bot `news_signal` của chính người gọi; bot không có / của người khác / chiến lược khác → 404. */
 export async function ownNewsBot(deps: Pick<BotDeps, "db">, userId: string, botId: string) {
   const b = await ownBot(deps.db, userId, botId);
-  if (b.strategy !== Strategy.newsSignal)
+  // Bot `news_signal` chỉ có trên SoDEX (bot Ondo không bao giờ là bot news, #675).
+  if (b.strategy !== Strategy.newsSignal || b.sodexAccountId === null)
     throw new AppError(ErrorCode.botNotFound, "Bot not found.");
-  return b;
+  return { ...b, sodexAccountId: b.sodexAccountId };
 }
 
 const LIVE_STATES = [

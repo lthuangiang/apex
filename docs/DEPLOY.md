@@ -715,7 +715,7 @@ Sau 24 giờ so `idx_tup_fetch` của `orders` trong `pg_stat_user_tables` và c
 
 | Biến | Service | Ý nghĩa |
 |---|---|---|
-| `ONDO_ENABLED` | api | **Mới (#674).** Công tắc route `GET / POST / DELETE /api/v1/team/venues/ondo/key` (chỉ role team). Mặc định **`false`**: mọi route trả 404. marketdata đọc cùng cờ từ #676 (mục 2.30) |
+| `ONDO_ENABLED` | api | **Mới (#674).** Công tắc route `GET / POST / DELETE /api/v1/team/venues/ondo/key` (chỉ role team). Mặc định **`false`**: mọi route trả 404. marketdata đọc cùng cờ từ #676 (mục 2.30), engine từ #675 (mục 2.31) |
 | `VAULT_ONDO_TRANSIT_KEY` | signer | **Mới (#674), tuỳ chọn.** Tên khoá Vault transit mã hoá secret key Ondo, mặc định `drift-ondo` |
 
 - **Vault (tự động):** `vault-init` (`infra/vault/prod-init.sh`, khối `vault-init` trong `deploy/server/docker-compose.yml`) tạo khoá `drift-ondo` và thêm quyền `transit/encrypt|decrypt/drift-ondo` vào policy `signer` mỗi lần container khởi động, cùng cách với `drift-rewards`. VPS đang chạy: chép khối `vault-init` mới vào `/opt/drift/docker-compose.yml` rồi `docker compose up -d vault-init` (Vault và signer không cần restart). Thiếu khoá / quyền thì mọi endpoint `/v1/ondo/*` của signer trả 503, ký lệnh SoDEX không ảnh hưởng. Đổi `VAULT_ONDO_TRANSIT_KEY` thì phải restart signer.
@@ -748,6 +748,26 @@ Sau 24 giờ so `idx_tup_fetch` của `orders` trong `pg_stat_user_tables` và c
 
 - **Log:** `ondo market data started`, `ondo market stream ready` (sau mỗi lần nối lại), `ondo market data stale` / `ondo market data resumed` (market không có tin WS quá 10 s), `ondo market not listed` (market trong `ONDO_MARKETS` mà Ondo không có), `ondo instruments read failed`, `ondo contracts read failed`, `ondo market data write failed` (tối đa mỗi phút một dòng).
 - **Bật cho team:** đặt `ONDO_ENABLED=true` và `ONDO_MARKETS=...` trong `/opt/drift/.env`, rồi `cd /opt/drift && docker compose up -d marketdata`. Compose trên VPS thiếu các dòng `ONDO_*` trong khối `marketdata` thì thêm theo mẫu `deploy/server/docker-compose.yml`. Kiểm: `docker compose exec redis redis-cli --scan --pattern 'md:*:ondo:*'`. Tắt: `ONDO_ENABLED=false` rồi `up -d marketdata`; khoá tự hết hạn theo TTL. Không có migration, rollback chỉ đổi image.
+
+### 2.31 Engine chạy bot Ondo: migration `0071_ondo_orders`, index scheduler, `ONDO_ENABLED` cho engine (#675, DEC-422)
+
+| Biến | Service | Ý nghĩa |
+|---|---|---|
+| `ONDO_ENABLED` | engine | **Mới (#675).** Cùng công tắc với api (2.29). Mặc định **`false`**: engine không nạp account / bot Ondo, không mở WS Ondo, không gửi gì tới Ondo. Bật: engine nạp `ondo_accounts` `active` theo shard, mở WS private (`ordersPerps` + `fillsPerps`) cho account có bot thật, giữ dead man's switch 10 s khi account có bot đang chạy |
+
+- **Migration `0071_ondo_orders` (additive):** bảng `ondo_fills`; view `venue_fills`; `bots.ondo_account_id`, `orders.ondo_account_id`, `orders.venue_order_id`; bỏ NOT NULL `sodex_account_id` ở `bots` và `orders`; CHECK `bots_venue_account_ck` (validate ngay, quét `bots` nhỏ). Trên `orders`: FK `orders_ondo_account_id_ondo_accounts_id_fk` và CHECK `orders_venue_account_ck` thêm **`NOT VALID`** (không quét bảng lớn, chỉ chặn dòng mới). Bản engine / api cũ không ghi gì vào cột mới, nên migrate trước image mới an toàn; rollback image không cần làm gì (cột mới để null).
+- **Validate sau (bước tay, khi rảnh, chỉ đọc khoá nhẹ `SHARE UPDATE EXCLUSIVE`, không chặn ghi):**
+
+```sql
+ALTER TABLE orders VALIDATE CONSTRAINT orders_venue_account_ck;
+ALTER TABLE orders VALIDATE CONSTRAINT orders_ondo_account_id_ondo_accounts_id_fk;
+```
+
+- **Index:** scheduler (leader) tự tạo `orders_ondo_account_cl_ord_key` = `UNIQUE (ondo_account_id, cl_ord_id) WHERE ondo_account_id IS NOT NULL` bằng `CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS`, cùng cơ chế 2.28. Kiểm tay: thêm `'orders_ondo_account_cl_ord_key'` vào truy vấn `pg_index` ở 2.28.
+- **Signer:** engine gọi `/v1/ondo/sign/rest` và `/v1/ondo/sign/ws-login` (2.29) với fencing của shard giữ account; mất shard thì engine không ký (`stale_epoch`), Ondo không nhận gì.
+- **Gọi ra ngoài (chỉ khi bật):** REST Ondo (lệnh, huỷ, sửa, tra `client:<id>`, fill, vị thế, đòn bẩy) theo bucket Redis `ondo:acct:<id dòng>`, WS private của account. Sandbox hay mainnet theo cột `ondo_accounts.environment`. Không có code path rút / chuyển tiền / tạo key (quy tắc 1). Không gửi `builderCode`.
+- **Log của engine:** `ondo stream connecting` / `ondo stream ready; reconciling` / `ondo stream error` / `ondo stream closed`, `ondo dead man's switch armed` / `disarmed`, `ondo account key is gone; bot paused`, `unknown ondo order not found yet; checking once more next tick`, `ondo cancel-all on stop failed` / `ondo cancel-all on stop not confirmed for some markets`.
+- **Bật cho team:** sau 2.29, đặt `ONDO_ENABLED=true` trong `/opt/drift/.env`, rồi `cd /opt/drift && docker compose up -d api engine`. Compose trên VPS thiếu dòng `ONDO_ENABLED` trong khối `engine` thì thêm theo mẫu `deploy/server/docker-compose.yml`. Không có bước sandbox (DEC-421 mục 7, đổi 2026-12-08): build local, dán key, kiểm ký / scope / WS login, rồi một bot nhỏ trên mainnet do người dùng tự Start.
 
 ## 3. Deploy hằng ngày
 1. PR merge vào `main`, CI xanh.

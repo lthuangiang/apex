@@ -196,10 +196,9 @@ describe("venues (DEC-421)", () => {
     const ondoRef: OndoAccountRef = {
       venue: "ondo",
       id: "a",
-      ondoAccountId: "ondo-1",
-      apiKeyId: "k",
-      apiKeyName: "DeskLabs",
+      keyId: "k",
       last4: "4f2a",
+      environment: "sandbox",
     };
     // Kiểu đã chặn Ondo ở mức biên dịch; ép kiểu ở đây để thử chốt lúc chạy (định tuyến nhầm).
     const ondo = ondoRef as unknown as AccountRef;

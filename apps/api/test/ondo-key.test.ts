@@ -405,4 +405,46 @@ describe("Ondo key routes (#674)", () => {
     );
     await expectNoLeak(k.secret, [del.body]);
   });
+
+  it("pauses the account's Ondo bots with API_KEY_DELETED when the key is deleted (#675)", async () => {
+    const { client, userId } = await user();
+    const k = fakeKey();
+    expect(
+      (
+        await client.request("POST", PATH, {
+          body: { environment: "sandbox", keyId: k.keyId, secret: k.secret },
+        })
+      ).statusCode,
+    ).toBe(200);
+    const [acc] = await rows(userId);
+    const insertBot = async (state: string) =>
+      (
+        await env.pool.query<{ id: string }>(
+          "insert into bots (id, user_id, venue, ondo_account_id, strategy, market, engine, name, state) values (gen_random_uuid(), $1, 'ondo', $2, 'futures_grid', 'NVDA-USD.P', 'perps', 'Ondo grid', $3) returning id",
+          [userId, acc?.id, state],
+        )
+      ).rows[0]?.id ?? "";
+    const running = await insertBot("running");
+    const stopped = await insertBot("stopped");
+
+    const del = await client.request("DELETE", PATH, { body: { environment: "sandbox" } });
+    expect(del.statusCode).toBe(204);
+    const after = await env.pool.query<{ id: string; state: string; reason_code: string | null }>(
+      "select id, state, reason_code from bots where user_id = $1",
+      [userId],
+    );
+    const byId = new Map(after.rows.map((b) => [b.id, b]));
+    expect(byId.get(running)).toEqual(
+      expect.objectContaining({ state: "paused", reason_code: "API_KEY_DELETED" }),
+    );
+    // Bot đã dừng không đổi.
+    expect(byId.get(stopped)).toEqual(
+      expect.objectContaining({ state: "stopped", reason_code: null }),
+    );
+    const events = await env.pool.query<{ topic: string; payload: { botId: string } }>(
+      "select topic, payload from outbox where topic = $1",
+      [`user.${acc?.id ?? ""}.bot`],
+    );
+    expect(events.rows.map((e) => e.payload.botId)).toEqual([running]);
+  });
 });

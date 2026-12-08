@@ -536,9 +536,10 @@ export const bots = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id),
-    sodexAccountId: uuid("sodex_account_id")
-      .notNull()
-      .references(() => sodexAccounts.id),
+    /** Account SoDEX của bot `sodex`; null với bot `ondo` (CHECK `bots_venue_account_ck`, DEC-422). */
+    sodexAccountId: uuid("sodex_account_id").references(() => sodexAccounts.id),
+    /** Account Ondo Perps của bot `ondo` (DEC-421, DEC-422); null với bot `sodex`. */
+    ondoAccountId: uuid("ondo_account_id").references((): AnyPgColumn => ondoAccounts.id),
     strategy: text("strategy").notNull(),
     market: text("market").notNull(),
     engine: text("engine", { enum: ["spot", "perps", "spot+perps"] }).notNull(),
@@ -551,7 +552,10 @@ export const bots = pgTable(
     mode: text("mode", { enum: ["live", "paper"] })
       .notNull()
       .default("live"),
-    /** Sàn bot giao dịch (DEC-421); luôn trùng `venue` của account. Bot `ondo` chưa có cổng đặt lệnh nên engine không nạp. */
+    /**
+     * Sàn bot giao dịch (DEC-421); luôn trùng `venue` của account. Đúng một trong `sodex_account_id` / `ondo_account_id`
+     * có giá trị, theo `venue` (DEC-422). Engine chỉ nạp bot `ondo` khi `ONDO_ENABLED` bật.
+     */
     venue: venue(),
     reasonCode: text("reason_code"),
     needsAttention: boolean("needs_attention").notNull().default(false),
@@ -581,6 +585,11 @@ export const bots = pgTable(
   (t) => [
     index("bots_user_idx").on(t.userId),
     index("bots_account_state_idx").on(t.sodexAccountId, t.state),
+    index("bots_ondo_account_state_idx").on(t.ondoAccountId, t.state),
+    check(
+      "bots_venue_account_ck",
+      sql`(${t.venue} = 'sodex' and ${t.sodexAccountId} is not null and ${t.ondoAccountId} is null) or (${t.venue} = 'ondo' and ${t.ondoAccountId} is not null and ${t.sodexAccountId} is null)`,
+    ),
   ],
 );
 
@@ -625,11 +634,14 @@ export const orders = pgTable(
     botId: uuid("bot_id")
       .notNull()
       .references(() => bots.id),
-    sodexAccountId: uuid("sodex_account_id")
-      .notNull()
-      .references(() => sodexAccounts.id),
+    /** Account SoDEX của lệnh; null với lệnh Ondo (CHECK `orders_venue_account_ck`, DEC-422). */
+    sodexAccountId: uuid("sodex_account_id").references(() => sodexAccounts.id),
+    /** Account Ondo Perps của lệnh (DEC-422); null với lệnh SoDEX. */
+    ondoAccountId: uuid("ondo_account_id").references((): AnyPgColumn => ondoAccounts.id),
     clOrdId: text("cl_ord_id").notNull(),
     sodexOrderId: bigint("sodex_order_id", { mode: "bigint" }),
+    /** Order ID của sàn không phải SoDEX (Ondo: chuỗi hex 128 bit, DEC-422); null với lệnh SoDEX. */
+    venueOrderId: text("venue_order_id"),
     market: text("market").notNull(),
     engine: text("engine", { enum: ["spot", "perps"] }).notNull(),
     side: text("side", { enum: ["buy", "sell"] }).notNull(),
@@ -670,6 +682,13 @@ export const orders = pgTable(
   },
   (t) => [
     uniqueIndex("orders_account_cl_ord_key").on(t.sodexAccountId, t.clOrdId),
+    // CHECK đúng một account (DEC-422): migration 0071 thêm bằng NOT VALID (không quét bảng nóng lúc deploy), VALIDATE
+    // sau theo docs/DEPLOY.md. Index duy nhất `(ondo_account_id, cl_ord_id)` của lệnh Ondo do scheduler tạo bằng
+    // CONCURRENTLY (`apps/scheduler/src/hot-indexes.ts`, DEC-420), không khai báo ở đây.
+    check(
+      "orders_venue_account_ck",
+      sql`(${t.sodexAccountId} is not null) <> (${t.ondoAccountId} is not null)`,
+    ),
     index("orders_bot_idx").on(t.botId, t.createdAt),
     /**
      * Lệnh đã khớp theo bot (Signal Analysis, #233): bỏ qua các lệnh báo giá không khớp (phần lớn lệnh Market Making) khi
@@ -1242,6 +1261,57 @@ export const paperFills = pgTable(
   },
   (t) => [index("paper_fills_bot_idx").on(t.botId, t.filledAt)],
 );
+
+/**
+ * Lần khớp của lệnh Ondo Perps (DEC-422). Bảng riêng: không bao giờ lẫn vào `fills` (builder revenue SoDEX, fee tier,
+ * invariants, Platform Stats, mm-model), nên các bộ cộng đó an toàn theo cấu trúc. Cột giống hệt `fills`, trừ id trade:
+ * `venue_trade_id` là id fill của Ondo (chuỗi hex 128 bit), không ép về số. `builder_fee` luôn null (không builder code Ondo,
+ * DEC-421). Trang bot đọc chung qua view `venue_fills`.
+ */
+export const ondoFills = pgTable(
+  "ondo_fills",
+  {
+    id: id(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => orders.id),
+    venueTradeId: text("venue_trade_id").notNull(),
+    price: money("price").notNull(),
+    size: money("size").notNull(),
+    /** Phí gộp Ondo báo cho lần khớp (âm = rebate). */
+    fee: money("fee").notNull(),
+    builderFee: money("builder_fee"),
+    feeCoin: text("fee_coin"),
+    isMaker: boolean("is_maker"),
+    filledAt: tstz("filled_at").notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("ondo_fills_trade_key").on(t.venueTradeId),
+    index("ondo_fills_order_idx").on(t.orderId),
+  ],
+);
+
+/**
+ * View chỉ đọc `fills` UNION ALL `ondo_fills` (DEC-422), tạo bằng SQL trong migration 0071: cùng tên / kiểu cột, id trade là
+ * `trade_id` dạng text, thêm `venue`. Cho trang bot (P8, #679) đọc fill của mọi sàn; bộ cộng builder revenue / phí SoDEX
+ * tiếp tục đọc thẳng `fills`.
+ */
+export const venueFills = pgView("venue_fills", {
+  id: uuid("id").notNull(),
+  orderId: uuid("order_id").notNull(),
+  venue: text("venue", { enum: [Venue.sodex, Venue.ondo] }).notNull(),
+  tradeId: text("trade_id").notNull(),
+  price: money("price").notNull(),
+  size: money("size").notNull(),
+  fee: money("fee").notNull(),
+  builderFee: money("builder_fee"),
+  feeCoin: text("fee_coin"),
+  isMaker: boolean("is_maker"),
+  filledAt: tstz("filled_at").notNull(),
+  createdAt: tstz("created_at").notNull(),
+  updatedAt: tstz("updated_at").notNull(),
+}).existing();
 
 /** Số dư giả theo phút (biểu đồ "Simulated balance by day" gom theo ngày). */
 export const paperSnapshots = pgTable(

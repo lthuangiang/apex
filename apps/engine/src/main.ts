@@ -1,6 +1,7 @@
 import { monitorEventLoopDelay } from "node:perf_hooks";
 
 import { apiKeys, createDb, createSodexCallSink } from "@drift/db";
+import { ONDO_PROD, ONDO_SANDBOX, OndoRestClient, type OndoSigner } from "@drift/ondo";
 import { loadClientTls } from "@drift/runtime";
 import {
   dec,
@@ -25,11 +26,14 @@ import pino from "pino";
 import { z } from "zod";
 
 import { BookCoalescer } from "./book-coalescer";
-import { Engine, LOOKUP_BUDGET } from "./engine";
-import type { AccountRef } from "./gateway";
-import { HttpGateway, httpSigner, marketInfo } from "./http-gateway";
+import { Engine, LOOKUP_BUDGET, type OndoEngineDeps } from "./engine";
+import type { AccountRef, OndoAccountRef } from "./gateway";
+import { HttpGateway, NotSentError, httpSigner, marketInfo } from "./http-gateway";
 import { withLastUsed } from "./last-used";
 import { ENGINE_LOG_REDACT } from "./log";
+import { OndoGateway } from "./ondo-gateway";
+import { httpOndoSigner } from "./ondo-signer";
+import { OndoStreams } from "./ondo-streams";
 import { PaperGateway } from "./paper-gateway";
 import { engineSodexClients } from "./sodex-clients";
 import { redisEngineHealth } from "./team-incidents";
@@ -66,6 +70,11 @@ const env = z
     SIGNAL_NEWS_BOTS_ENABLED: z.stringbool().default(false),
     /** Market áp giới hạn theo sổ lệnh (DEC-402 bổ sung 2026-11-28): thiếu / `default` = mặc định, trống = tắt, `*` = mọi market. */
     DEPTH_CAP_MARKETS: z.string().optional(),
+    /**
+     * Ondo Perps cho role team (#675, DEC-422): công tắc chung với api. Tắt (mặc định) thì engine không nạp account / bot
+     * Ondo, không mở kết nối và không gửi gì tới Ondo; bot Ondo (nếu có) vẫn bị từ chối như trước.
+     */
+    ONDO_ENABLED: z.stringbool().default(false),
   })
   .parse(process.env);
 const log = pino({
@@ -255,7 +264,53 @@ setInterval(() => {
 }, 60_000).unref();
 // Bot paper (DEC-105): cổng mô phỏng riêng, không có client SoDEX hay signer.
 const paper = new PaperGateway({ db, now: () => Date.now() });
-const engine = new Engine({
+// Ondo Perps (#675, DEC-422): một client REST + signer cho mỗi account Ondo (theo key). Signer nhờ service signer ký qua
+// mTLS với fencing của shard đang giữ account; mất shard thì không ký (`stale_epoch`), Ondo không nhận gì. REST và WS của
+// cùng account dùng chung đồng hồ server. Chỉ dựng khi `ONDO_ENABLED`.
+const signerTls = loadClientTls(process.env, "SIGNER_CLIENT");
+const ondoClients = new Map<string, { keyId: string; rest: OndoRestClient; signer: OndoSigner }>();
+function ondoClientOf(account: OndoAccountRef) {
+  const cur = ondoClients.get(account.id);
+  if (cur?.keyId === account.keyId) return cur;
+  const signer = httpOndoSigner(env.SIGNER_URL, signerTls, {
+    ondoAccountId: account.id,
+    keyId: account.keyId,
+    fence: () => {
+      const fence = engine.fenceOfAccount(account.id);
+      if (fence === undefined) throw new NotSentError("stale_epoch");
+      return fence;
+    },
+  });
+  const rest = new OndoRestClient({
+    baseUrl: account.environment === "sandbox" ? ONDO_SANDBOX.restUrl : ONDO_PROD.restUrl,
+    rateLimit: options.rateLimit,
+    bucketKey: `ondo:acct:${account.id}`,
+    signer,
+  });
+  const next = { keyId: account.keyId, rest, signer };
+  ondoClients.set(account.id, next);
+  return next;
+}
+const ondoStreams: OndoStreams | undefined = env.ONDO_ENABLED
+  ? new OndoStreams({
+      sink: () => engine,
+      wsUrlOf: (account) =>
+        account.environment === "sandbox" ? ONDO_SANDBOX.wsUrl : ONDO_PROD.wsUrl,
+      authOf: (account) => {
+        const c = ondoClientOf(account);
+        return { signer: c.signer, clock: c.rest.clock };
+      },
+      log,
+    })
+  : undefined;
+const ondo: OndoEngineDeps | undefined =
+  ondoStreams === undefined
+    ? undefined
+    : {
+        gateway: new OndoGateway({ clientFor: (account) => ondoClientOf(account).rest }),
+        streams: ondoStreams,
+      };
+const engine: Engine = new Engine({
   db,
   redis,
   gateway,
@@ -268,6 +323,8 @@ const engine = new Engine({
   lookupBudget: env.ENGINE_LOOKUP_BUDGET,
   clockConcurrency: env.ENGINE_CLOCK_CONCURRENCY,
   newsSignalBots: env.SIGNAL_NEWS_BOTS_ENABLED,
+  ondoEnabled: env.ONDO_ENABLED,
+  ...(ondo === undefined ? {} : { ondo }),
   depthCapMarkets: parseDepthCapMarkets(env.DEPTH_CAP_MARKETS),
   loopDelay: loopDelayMs,
   health,
@@ -399,6 +456,8 @@ const loop = (async () => {
     try {
       await engine.tick();
       await syncStreams();
+      // Stream Ondo + dead man's switch theo account có bot đang chạy (#675).
+      ondoStreams?.sync(engine.activeOndoAccounts());
     } catch (error) {
       log.error({ err: error }, "engine tick failed");
     }
@@ -418,6 +477,9 @@ async function shutdown() {
     pair.spot?.close();
     pair.perps?.close();
   }
+  // Đóng WS Ondo: không tắt dead man's switch trước, lệnh đang mở của bot đang chạy bị Ondo huỷ sau ~10 s nếu không có
+  // worker nào nhận lại account (đúng mục đích của DMS).
+  ondoStreams?.close();
   await nc.drain();
   await pool.end();
   redis.disconnect();

@@ -13,6 +13,8 @@ import {
   riskLimits,
   shardEpochs,
   sodexAccounts,
+  ondoAccounts,
+  ondoFills,
   builderFeeOverridesOf,
   users,
   signalBotVersions,
@@ -74,6 +76,7 @@ import {
   type DepthCapScope,
   inDepthCapScope,
   parseDepthCapMarkets,
+  ONDO_FEE_PCT,
   Venue,
 } from "@drift/shared";
 import {
@@ -127,6 +130,7 @@ import {
   ne,
   or,
   sql,
+  type SQL,
 } from "drizzle-orm";
 import type { Logger } from "pino";
 
@@ -144,8 +148,12 @@ import {
 import {
   MARKET_NOT_FOUND,
   type AccountRef,
+  type OndoAccountRef,
+  type OndoGatewayApi,
   type VenueAccountRef,
+  type VenueId,
   type CancelResult,
+  type Fence,
   type Gateway,
   type LeverageResult,
   type LookupResult,
@@ -282,7 +290,7 @@ const LATE_FILL_STRATEGIES: ReadonlySet<string> = new Set([Strategy.volumeFarm])
 function foundFromTrades(
   o: { size: string; type: string; timeInForce: string },
   trades: readonly OrderTrade[],
-  orderId: bigint,
+  orderId: VenueId,
 ): { found: Extract<LookupResult, { filledQty: string }>; done: boolean } | null {
   const total = trades.reduce((a, t) => a.add(t.quantity), dec("0"));
   if (!total.gt(0)) return null;
@@ -300,13 +308,23 @@ function foundFromTrades(
 }
 
 /**
+ * Thứ tự khớp: SoDEX theo trade id (tăng dần, như trước). Ondo: id là chuỗi hex không theo thời gian, nên theo giờ khớp
+ * rồi id (#675).
+ */
+function byTradeOrder(a: OrderTrade, b: OrderTrade): number {
+  if (typeof a.tradeId === "bigint" && typeof b.tradeId === "bigint")
+    return a.tradeId < b.tradeId ? -1 : 1;
+  return a.at - b.at || (String(a.tradeId) < String(b.tradeId) ? -1 : 1);
+}
+
+/**
  * Phí của phần khớp chưa được tính (`counted` đầu tiên theo thứ tự trade id đã tính rồi): cộng phí các trade sau phần đó,
  * trade nằm giữa tính theo tỷ lệ khối lượng. Không cộng lại phí của phần đã ghi.
  */
 function feeBeyond(trades: readonly OrderTrade[], counted: string): Decimal {
   let left = dec(counted);
   let fee = dec("0");
-  for (const t of [...trades].sort((a, b) => (a.tradeId < b.tradeId ? -1 : 1))) {
+  for (const t of [...trades].sort(byTradeOrder)) {
     const q = dec(t.quantity);
     if (left.gte(q)) {
       left = left.sub(q);
@@ -429,8 +447,15 @@ type VersionRow = typeof botVersions.$inferSelect;
  * số shard (64) và vòng chậm tới mức mất lease.
  */
 interface TickSnapshot {
-  /** Account đã kết nối + key active, theo shard (chỉ shard mình giữ). */
+  /** Account SoDEX đã kết nối + key active, theo shard (chỉ shard mình giữ). Các bước gọi HttpGateway chỉ đọc map này. */
   accounts: Map<number, AccountRef[]>;
+  /**
+   * Account Ondo Perps `active` theo shard (DEC-421, #675): chỉ nạp khi `ONDO_ENABLED` bật. Map riêng để không bước SoDEX
+   * nào (kiểm tra builder fee, user stream SoDEX) thấy account Ondo.
+   */
+  ondoAccounts: Map<number, OndoAccountRef[]>;
+  /** Bot `ondo` đang chạy mà account Ondo không còn `active` (key đã xoá): pause `API_KEY_DELETED` (DEC-422). */
+  ondoOrphans: Map<number, BotRow[]>;
   /** Bot đang ở trạng thái engine chạy + version active, theo shard. */
   bots: Map<number, { bot: BotRow; version: VersionRow }[]>;
   /** Version `pending` mới nhất của mỗi bot trong `bots`. */
@@ -714,11 +739,28 @@ export interface EngineDeps {
   userStreams?: UserStreams;
   /** Bộ đếm sức khoẻ engine cho báo team (#241): không chờ, không ném. Không truyền (test) thì không đếm. */
   health?: (signal: "shard_lost" | "tick_slow") => void;
+  /**
+   * `ONDO_ENABLED` của engine (DEC-421, #675), mặc định tắt. Tắt (hoặc thiếu `ondo`) thì engine không nạp account / bot
+   * Ondo nào và không gửi gì tới Ondo.
+   */
+  ondoEnabled?: boolean;
+  /** Cổng và stream Ondo Perps (main.ts chỉ dựng khi `ONDO_ENABLED` bật). */
+  ondo?: OndoEngineDeps;
 }
 
-export interface UserStreams {
+/** Phần Ondo của engine (#675). */
+export interface OndoEngineDeps {
+  gateway: OndoGatewayApi;
+  /**
+   * WS private của từng account Ondo (`ordersPerps` + `fillsPerps`, dead man's switch). Lệnh mở / tăng vị thế chỉ gửi khi
+   * stream của account đã login và Ondo đã ack cả hai kênh (DEC-422). Không truyền (test) thì coi như luôn sẵn sàng.
+   */
+  streams?: UserStreams<OndoAccountRef>;
+}
+
+export interface UserStreams<A extends VenueAccountRef = AccountRef> {
   /** Mở user stream của account trên engine này nếu chưa mở; không chờ. */
-  open(account: AccountRef, engine: "spot" | "perps"): void;
+  open(account: A, engine: "spot" | "perps"): void;
   /** Stream của account trên engine này đã được SoDEX nhận subscribe (cả hai kênh) trên kết nối hiện tại. */
   ready(accountId: string, engine: "spot" | "perps"): boolean;
 }
@@ -784,11 +826,12 @@ export const FARM_CANDLES = 120;
 
 interface Runner {
   botId: string;
-  account: AccountRef;
+  /** Account SoDEX, hoặc account Ondo với bot `ondo` (#675). Luôn đi cùng `gateway` đã chọn ở `#gatewayFor`. */
+  account: VenueAccountRef;
   /** Bot paper: mọi lệnh qua `PaperGateway`, không bao giờ tới SoDEX (DEC-105). */
   paper: boolean;
   /** Cổng đặt lệnh của runner, chọn một lần ở `#gatewayFor` khi nạp bot. */
-  gateway: Gateway;
+  gateway: Gateway<VenueAccountRef>;
   shard: number;
   epoch: number;
   versionId: string;
@@ -1111,16 +1154,67 @@ export function shardOf(accountId: string, shards = ENGINE_SHARDS): number {
   return Number(fnv1a64(accountId) % BigInt(shards));
 }
 
+/**
+ * Account của dòng lệnh (DEC-422): `sodex_account_id` với lệnh SoDEX, `ondo_account_id` với lệnh Ondo; CHECK
+ * `orders_venue_account_ck` bảo đảm đúng một cột có giá trị. id hai bảng là uuid khác nhau nên dùng chung làm khoá
+ * (shard, hàng đợi, khoảng trống stream) được.
+ */
+export function accountOf(o: {
+  sodexAccountId: string | null;
+  ondoAccountId: string | null;
+}): string {
+  const id = o.sodexAccountId ?? o.ondoAccountId;
+  if (id === null) throw new Error("order row has no account");
+  return id;
+}
+
+/** Order ID sàn đã nhận lệnh (SoDEX: số, Ondo: chuỗi); null khi chưa có (lệnh `unknown` chưa tra được). */
+export function venueOrderIdOf(o: {
+  sodexOrderId: bigint | null;
+  venueOrderId: string | null;
+}): VenueId | null {
+  return o.sodexOrderId ?? o.venueOrderId;
+}
+
+/**
+ * Mọi account của shard (SoDEX + Ondo) cho các bước đối soát lệnh, dùng `#gatewayOf` để chọn cổng (#675). Bước chỉ của
+ * SoDEX (kiểm tra builder fee, user stream SoDEX) đọc thẳng `snap.accounts`.
+ */
+function shardAccounts(snap: TickSnapshot, shard: number): VenueAccountRef[] {
+  return [...(snap.accounts.get(shard) ?? []), ...(snap.ondoAccounts.get(shard) ?? [])];
+}
+
+/** Key đang dùng của account (đổi key thì runner bỏ nấc chờ huỷ của key cũ, DEC-310). */
+function keyOf(a: VenueAccountRef): string {
+  return a.venue === Venue.ondo ? a.keyId : a.apiKeyId;
+}
+
+/** Cột order ID tương ứng khi ghi kết quả sàn trả về (DEC-422). */
+function orderIdColumns(id: VenueId): { sodexOrderId: bigint } | { venueOrderId: string } {
+  return typeof id === "bigint" ? { sodexOrderId: id } : { venueOrderId: id };
+}
+
 export class Engine {
   readonly #d: Required<
-    Omit<EngineDeps, "feeRate" | "paper" | "builderId" | "monotonic" | "loopDelay" | "userStreams">
+    Omit<
+      EngineDeps,
+      "feeRate" | "paper" | "builderId" | "monotonic" | "loopDelay" | "userStreams" | "ondo"
+    >
   > & {
     feeRate: string | undefined;
     builderId: bigint | undefined;
     paper: PaperGateway | undefined;
     loopDelay: EngineDeps["loopDelay"];
     userStreams: UserStreams | undefined;
+    /** Phần Ondo; null khi `ONDO_ENABLED` tắt hoặc main.ts không dựng (mọi đường Ondo dừng ở đây). */
+    ondo: OndoEngineDeps | null;
   };
+  /** Account Ondo đã thấy trong snapshot (id dòng `ondo_accounts`): chọn cột account của `orders` theo sàn (DEC-422). */
+  readonly #ondoAccountIds = new Set<string>();
+  /** Lệnh Ondo `unknown` đã có một lần tra không thấy sau NOT_FOUND_AFTER_MS (cần lần thứ hai mới ghi `not_placed`). */
+  readonly #ondoMissSeen = new Set<string>();
+  /** Bot Ondo đã được huỷ theo market trong lần Stop hiện tại (`#ondoStopSweep`); bỏ khi runner bị bỏ. */
+  readonly #ondoSwept = new Set<string>();
   readonly #leases = new Map<number, { lease: Lease; epoch: number }>();
   /** Gia hạn lease shard + heartbeat worker bằng timer riêng, không theo vòng `tick` (DEC-302). */
   readonly #leaseSet: LeaseSet<number>;
@@ -1230,10 +1324,10 @@ export class Engine {
   /** Account vừa bỏ runner cuối (Stop): giữ user stream tới `until` (STREAM_HOLD_MS). */
   readonly #streamHolds = new Map<
     string,
-    { account: AccountRef; engines: Set<"spot" | "perps">; until: number }
+    { account: VenueAccountRef; engines: Set<"spot" | "perps">; until: number }
   >();
   /** Account có lệnh bot thật còn mở / `unknown` theo snapshot gần nhất: giữ user stream (fill vẫn có thể tới). */
-  #orderStreams = new Map<string, { account: AccountRef; engines: Set<"spot" | "perps"> }>();
+  #orderStreams = new Map<string, { account: VenueAccountRef; engines: Set<"spot" | "perps"> }>();
   /** Các lần tra lệnh trong LOOKUP_BUDGET.windowMs gần nhất (lúc tra, weight), của cả worker. */
   #lookupLog: { at: number; weight: number }[] = [];
   /** Các lần tra khẩn (lệnh đã gửi huỷ chưa được xác nhận) trong URGENT_LOOKUP_BUDGET.windowMs gần nhất. */
@@ -1274,6 +1368,7 @@ export class Engine {
       clockConcurrency: 1,
       newsSignalBots: false,
       health: () => undefined,
+      ondoEnabled: false,
       ...deps,
       builderExempt: deps.builderExempt ?? true,
       feeRate: deps.feeRate,
@@ -1281,6 +1376,8 @@ export class Engine {
       paper: deps.paper,
       loopDelay: deps.loopDelay,
       userStreams: deps.userStreams,
+      // Công tắc tắt thì bỏ luôn cổng Ondo, kể cả khi main.ts / test có truyền (DEC-421).
+      ondo: deps.ondoEnabled === true && deps.ondo !== undefined ? deps.ondo : null,
     };
     this.#clockMono = deps.monotonic ?? (() => performance.now());
     this.#clockLimit = new Limiter(Math.max(1, Math.floor(this.#d.clockConcurrency)));
@@ -1311,6 +1408,13 @@ export class Engine {
 
   epochOf(shard: number): number | undefined {
     return this.#leases.get(shard)?.epoch;
+  }
+
+  /** Fencing hiện tại của shard giữ account (signer Ondo ký kèm, #675); không giữ shard đó thì `undefined`. */
+  fenceOfAccount(accountId: string): Fence | undefined {
+    const shard = shardOf(accountId, this.#d.shards);
+    const epoch = this.#leases.get(shard)?.epoch;
+    return epoch === undefined ? undefined : { shard, epoch };
   }
 
   /**
@@ -1381,7 +1485,7 @@ export class Engine {
     );
     for (const shard of this.ownedShards) {
       // Shard không có account nào và không có runner nào: không có việc gì (không truy vấn, không gọi SoDEX).
-      const accounts = snap.accounts.get(shard) ?? [];
+      const accounts = shardAccounts(snap, shard);
       if (accounts.length === 0 && !this.#hasRunners(shard)) continue;
       if (this.#lanes.has(shard)) {
         counts.busy += 1;
@@ -1649,12 +1753,15 @@ export class Engine {
         ),
     ]);
     const otherMarkets = new Map<string, Set<string>>();
-    for (const b of others)
+    for (const b of others) {
+      // `inArray(bots.sodexAccountId, …)` chỉ khớp bot SoDEX; bot `ondo` (cột null) không bao giờ có ở đây (DEC-422).
+      if (b.accountId === null) continue;
       for (const m of this.#perpMarketsOf(b.strategy, b.market, b.engine, b.config)) {
         const set = otherMarkets.get(b.accountId) ?? new Set<string>();
         set.add(m);
         otherMarkets.set(b.accountId, set);
       }
+    }
     return {
       at,
       accounts: new Set(accountIds),
@@ -1820,7 +1927,8 @@ export class Engine {
         r.strategy,
         r.config,
         r.ctx.rules[sig.market],
-        this.#d.builderId !== undefined &&
+        r.account.venue === Venue.sodex &&
+          this.#d.builderId !== undefined &&
           isBuilderAccount(r.account.sodexAccountId, this.#d.builderId, this.#d.builderExempt),
         r.builderRate,
       );
@@ -2374,7 +2482,7 @@ export class Engine {
   async onTrade(
     accountId: string,
     t: {
-      tradeId: bigint;
+      tradeId: VenueId;
       clOrdID: string;
       price: string;
       quantity: string;
@@ -2388,10 +2496,27 @@ export class Engine {
       .select({ id: orders.id, mode: bots.mode })
       .from(orders)
       .innerJoin(bots, eq(bots.id, orders.botId))
-      .where(and(eq(orders.sodexAccountId, accountId), eq(orders.clOrdId, t.clOrdID)))
+      .where(and(this.#orderAccount(accountId), eq(orders.clOrdId, t.clOrdID)))
       .limit(1);
     // Lệnh paper không bao giờ có trade thật; không ghi vào `fills` dù dữ liệu tới từ đâu (DEC-105).
     if (o?.mode !== "live") return;
+    // Trade Ondo (id chuỗi): bảng riêng `ondo_fills`, không bao giờ vào `fills` (builder revenue SoDEX, DEC-422).
+    if (typeof t.tradeId === "string") {
+      await this.#d.db
+        .insert(ondoFills)
+        .values({
+          orderId: o.id,
+          venueTradeId: t.tradeId,
+          price: t.price,
+          size: t.quantity,
+          fee: t.fee,
+          builderFee: null,
+          isMaker: t.isMaker,
+          filledAt: new Date(t.at),
+        })
+        .onConflictDoNothing();
+      return;
+    }
     await this.#d.db
       .insert(fills)
       .values({
@@ -2453,7 +2578,7 @@ export class Engine {
     const [o] = await this.#d.db
       .select()
       .from(orders)
-      .where(and(eq(orders.sodexAccountId, accountId), eq(orders.clOrdId, clOrdID)))
+      .where(and(this.#orderAccount(accountId), eq(orders.clOrdId, clOrdID)))
       .limit(1);
     if (o?.doneFedAt !== null) return;
     const r = this.#runners.get(o.botId);
@@ -2562,7 +2687,7 @@ export class Engine {
     const [o] = await this.#d.db
       .select()
       .from(orders)
-      .where(and(eq(orders.sodexAccountId, accountId), eq(orders.clOrdId, clOrdID)))
+      .where(and(this.#orderAccount(accountId), eq(orders.clOrdId, clOrdID)))
       .limit(1);
     if (o === undefined) return;
     const r = this.#runners.get(o.botId);
@@ -2635,7 +2760,7 @@ export class Engine {
     fee: string,
     at: number,
   ): Promise<void> {
-    const held = this.#leases.get(shardOf(o.sodexAccountId, this.#d.shards));
+    const held = this.#leases.get(shardOf(accountOf(o), this.#d.shards));
     if (held === undefined) return;
     const [b] = await this.#d.db
       .select({ mode: bots.mode, strategy: bots.strategy })
@@ -2652,7 +2777,7 @@ export class Engine {
       );
       return;
     }
-    const shard = shardOf(o.sodexAccountId, this.#d.shards);
+    const shard = shardOf(accountOf(o), this.#d.shards);
     const recorded = await this.#fenced({ shard, epoch: held.epoch }, async (tx) => {
       const [cur] = await tx.select().from(orders).where(eq(orders.id, o.id)).for("update");
       if (cur === undefined) return null;
@@ -2748,7 +2873,9 @@ export class Engine {
    */
   activeStreams(): Promise<{ account: AccountRef; engines: Set<"spot" | "perps"> }[]> {
     const seen = new Map<string, { account: AccountRef; engines: Set<"spot" | "perps"> }>();
-    const add = (account: AccountRef, engines: Iterable<"spot" | "perps">) => {
+    // Chỉ account SoDEX: stream Ondo đi qua `activeOndoAccounts` (DEC-421, #675).
+    const add = (account: VenueAccountRef, engines: Iterable<"spot" | "perps">) => {
+      if (account.venue !== Venue.sodex) return;
       const cur = seen.get(account.id);
       seen.set(account.id, {
         // Runner giữ key mới nhất của account (Renew key, DEC-59): ưu tiên bản của runner.
@@ -2767,17 +2894,46 @@ export class Engine {
 
   activeAccounts(): Promise<AccountRef[]> {
     const seen = new Map<string, AccountRef>();
-    // Bot paper không cần user stream của SoDEX.
-    for (const r of this.#runners.values()) if (!r.paper) seen.set(r.account.id, r.account);
+    // Bot paper không cần user stream của SoDEX. Account Ondo không bao giờ ở đây (#675).
+    for (const r of this.#runners.values())
+      if (!r.paper && r.account.venue === Venue.sodex) seen.set(r.account.id, r.account);
     return Promise.resolve([...seen.values()]);
+  }
+
+  /**
+   * Account Ondo cần WS private (#675): `deadMan` = account có runner (bot Ondo đang chạy / chuyển trạng thái): giữ dead
+   * man's switch của Ondo (~10 s, DEC-421) để engine chết thì Ondo huỷ lệnh đang nằm sổ. Account chỉ còn lệnh mở /
+   * `unknown` hoặc vừa Stop (STREAM_HOLD_MS) giữ WS để nhận fill, không bật dead man's switch. Rỗng khi công tắc tắt.
+   */
+  activeOndoAccounts(): { account: OndoAccountRef; deadMan: boolean }[] {
+    if (this.#d.ondo === null) return [];
+    const seen = new Map<string, { account: OndoAccountRef; deadMan: boolean }>();
+    const add = (account: VenueAccountRef, deadMan: boolean) => {
+      if (account.venue !== Venue.ondo) return;
+      const cur = seen.get(account.id);
+      seen.set(account.id, {
+        account: cur?.account ?? account,
+        deadMan: deadMan || (cur?.deadMan ?? false),
+      });
+    };
+    for (const r of this.#runners.values()) if (!r.paper) add(r.account, true);
+    const now = this.#d.now();
+    for (const h of this.#streamHolds.values()) if (h.until > now) add(h.account, false);
+    for (const o of this.#orderStreams.values()) add(o.account, false);
+    return [...seen.values()];
   }
 
   /** Mở user stream cho account của mọi bot thật trong shard, ngay trong vòng nạp bot (không đợi hết vòng). */
   #openStreams(shard: number): void {
     const streams = this.#d.userStreams;
-    if (streams === undefined) return;
-    for (const r of this.#runners.values())
-      if (r.shard === shard && !r.paper) for (const e of r.engines) streams.open(r.account, e);
+    const ondo = this.#d.ondo?.streams;
+    for (const r of this.#runners.values()) {
+      if (r.shard !== shard || r.paper) continue;
+      const account = r.account;
+      if (account.venue === Venue.ondo) {
+        for (const e of r.engines) ondo?.open(account, e);
+      } else if (streams !== undefined) for (const e of r.engines) streams.open(account, e);
+    }
   }
 
   /**
@@ -2785,7 +2941,8 @@ export class Engine {
    * gửi trước lúc đó không bao giờ tới (SoDEX không gửi lại), và lệnh IOC khớp ngay.
    */
   #streamReady(r: Runner, engine: "spot" | "perps"): boolean {
-    const streams = this.#d.userStreams;
+    // Bot Ondo: WS private của account đã login và Ondo đã ack `ordersPerps` + `fillsPerps` (DEC-422).
+    const streams = r.account.venue === Venue.ondo ? this.#d.ondo?.streams : this.#d.userStreams;
     if (r.paper || streams === undefined || streams.ready(r.account.id, engine)) {
       this.#streamWaitSince.delete(`${r.account.id}:${engine}`);
       return true;
@@ -2928,6 +3085,27 @@ export class Engine {
     for (const [id, r] of this.#runners) if (r.shard === shard) this.#runners.delete(id);
   }
 
+  /**
+   * Điều kiện "lệnh của account này" trên `orders` (DEC-422): account Ondo → `ondo_account_id` (index duy nhất
+   * `orders_ondo_account_cl_ord_key`), còn lại → `sodex_account_id` như trước. Account Ondo được ghi vào `#ondoAccountIds`
+   * lúc đọc snapshot, trước khi có runner, stream hay đối soát nào cho nó.
+   */
+  #orderAccount(accountId: string): SQL {
+    return this.#ondoAccountIds.has(accountId)
+      ? eq(orders.ondoAccountId, accountId)
+      : eq(orders.sodexAccountId, accountId);
+  }
+
+  /** Cột account khi ghi dòng lệnh mới của runner (DEC-422). */
+  #orderAccountColumns(account: VenueAccountRef): {
+    sodexAccountId: string | null;
+    ondoAccountId: string | null;
+  } {
+    return account.venue === Venue.ondo
+      ? { sodexAccountId: null, ondoAccountId: account.id }
+      : { sodexAccountId: account.id, ondoAccountId: null };
+  }
+
   /** Transaction có fencing: epoch trong DB phải đúng epoch mình giữ. */
   async #fenced<T>(f: Pick<Runner, "shard" | "epoch">, work: (tx: Db) => Promise<T>): Promise<T> {
     return this.#d.db.transaction(async (tx) => {
@@ -2958,6 +3136,8 @@ export class Engine {
     const owned = new Set(this.#leases.keys());
     const snap: TickSnapshot = {
       accounts: new Map(),
+      ondoAccounts: new Map(),
+      ondoOrphans: new Map(),
       bots: new Map(),
       pending: new Map(),
       fees: new Map(),
@@ -2978,8 +3158,8 @@ export class Engine {
         apiKeys,
         and(eq(apiKeys.sodexAccountId, sodexAccounts.id), eq(apiKeys.status, "active")),
       )
-      // Chỉ account SoDEX (DEC-421): account Ondo chưa có cổng đặt lệnh, không bao giờ vào snapshot nên không bước nào (đặt
-      // lệnh, đối soát, kiểm tra builder fee, stream) gọi HttpGateway hay signer cho nó.
+      // Chỉ account SoDEX (DEC-421): account Ondo nằm ở `ondo_accounts`, nạp riêng bên dưới vào `snap.ondoAccounts`, nên
+      // không bước SoDEX nào (kiểm tra builder fee, user stream SoDEX) gọi HttpGateway hay signer SoDEX cho nó.
       .where(and(eq(sodexAccounts.status, "connected"), eq(sodexAccounts.venue, Venue.sodex)));
     const shardOfAccount = new Map<string, number>();
     for (const r of accountRows) {
@@ -2995,6 +3175,58 @@ export class Engine {
         apiKeyName: r.key.name,
       });
     }
+    const sodexIds = [...shardOfAccount.keys()];
+    // Account Ondo `active` (DEC-421, #675): chỉ khi `ONDO_ENABLED` bật. Shard theo id dòng `ondo_accounts` (cùng hàm băm,
+    // id uuid khác hẳn id SoDEX), signer kiểm fencing theo đúng shard này.
+    const ondoIds: string[] = [];
+    if (this.#d.ondo !== null) {
+      for (const a of await db
+        .select({
+          id: ondoAccounts.id,
+          keyId: ondoAccounts.keyId,
+          last4: ondoAccounts.last4,
+          environment: ondoAccounts.environment,
+        })
+        .from(ondoAccounts)
+        .where(eq(ondoAccounts.status, "active"))) {
+        const shard = shardOf(a.id, shards);
+        this.#ondoAccountIds.add(a.id);
+        if (!owned.has(shard)) continue;
+        shardOfAccount.set(a.id, shard);
+        ondoIds.push(a.id);
+        pushTo(snap.ondoAccounts, shard, {
+          venue: Venue.ondo,
+          id: a.id,
+          keyId: a.keyId,
+          last4: a.last4,
+          environment: a.environment,
+        });
+      }
+      // Bot `ondo` muốn chạy / đang chuyển trạng thái mà account không còn `active` (key đã xoá, dòng thiếu): không nạp
+      // runner (không có key để ký), pause `API_KEY_DELETED` (DEC-422), không đứng mãi ở `starting`.
+      for (const b of await db
+        .select()
+        .from(bots)
+        .leftJoin(ondoAccounts, eq(ondoAccounts.id, bots.ondoAccountId))
+        .where(
+          and(
+            eq(bots.venue, Venue.ondo),
+            inArray(bots.state, [...ENGINE_ACTIVE_STATES]),
+            or(isNull(ondoAccounts.id), ne(ondoAccounts.status, "active")),
+          ),
+        )) {
+        const shard = shardOf(b.bots.ondoAccountId ?? b.bots.id, shards);
+        if (owned.has(shard)) pushTo(snap.ondoOrphans, shard, b.bots);
+      }
+    }
+    // Bot của account SoDEX đã nạp, cộng bot `ondo` của account Ondo đã nạp (chỉ khi công tắc bật). Bot `ondo` không bao
+    // giờ khớp account SoDEX (CHECK `bots_venue_account_ck`: `sodex_account_id` null).
+    const botAccountIn = (ids: { sodex: string[]; ondo: string[] }) =>
+      ids.ondo.length === 0
+        ? inArray(bots.sodexAccountId, ids.sodex)
+        : ids.sodex.length === 0
+          ? inArray(bots.ondoAccountId, ids.ondo)
+          : or(inArray(bots.sodexAccountId, ids.sodex), inArray(bots.ondoAccountId, ids.ondo));
     if (shardOfAccount.size > 0) {
       const list = await db
         .select({ bot: bots, version: botVersions })
@@ -3002,7 +3234,7 @@ export class Engine {
         .innerJoin(botVersions, eq(botVersions.id, bots.activeVersionId))
         .where(
           and(
-            inArray(bots.sodexAccountId, [...shardOfAccount.keys()]),
+            botAccountIn({ sodex: sodexIds, ondo: ondoIds }),
             inArray(bots.state, [...ENGINE_ACTIVE_STATES]),
           ),
         );
@@ -3016,7 +3248,7 @@ export class Engine {
         .innerJoin(botVersions, eq(botVersions.id, bots.activeVersionId))
         .where(
           and(
-            inArray(bots.sodexAccountId, [...shardOfAccount.keys()]),
+            inArray(bots.sodexAccountId, sodexIds),
             eq(bots.strategy, Strategy.newsSignal),
             eq(bots.mode, "live"),
             inArray(bots.state, [BotState.paused, ...NEWS_ENDED_STATES]),
@@ -3039,7 +3271,7 @@ export class Engine {
           .where(inArray(users.id, newsOwners)))
           snap.newsAccess.set(u.id, u.role === UserRole.team || u.on);
       for (const x of list) {
-        const shard = shardOfAccount.get(x.bot.sodexAccountId);
+        const shard = shardOfAccount.get(x.bot.sodexAccountId ?? x.bot.ondoAccountId ?? "");
         if (shard !== undefined) pushTo(snap.bots, shard, x);
       }
       if (list.length > 0) {
@@ -3071,10 +3303,13 @@ export class Engine {
           and(
             eq(orders.status, "unknown"),
             lt(orders.submittedAt, new Date(now - RECONCILE_AFTER_MS)),
-            or(isNull(orders.sodexOrderId), isNull(orders.unknownGaveUpAt)),
+            or(
+              and(isNull(orders.sodexOrderId), isNull(orders.venueOrderId)),
+              isNull(orders.unknownGaveUpAt),
+            ),
           ),
         )
-    ).filter((o) => owned.has(shardOf(o.sodexAccountId, shards)));
+    ).filter((o) => owned.has(shardOf(accountOf(o), shards)));
     snap.gaveUp = (
       await db
         .select({ order: orders })
@@ -3101,7 +3336,7 @@ export class Engine {
         )
     )
       .map((x) => x.order)
-      .filter((o) => owned.has(shardOf(o.sodexAccountId, shards)));
+      .filter((o) => owned.has(shardOf(accountOf(o), shards)));
     // Chỉ lệnh của bot thật: lệnh paper không bao giờ được đối soát với SoDEX (DEC-105).
     const open = await db
       .select({ order: orders })
@@ -3116,7 +3351,7 @@ export class Engine {
       )
       .orderBy(orders.submittedAt);
     for (const { order } of open) {
-      const shard = shardOf(order.sodexAccountId, shards);
+      const shard = shardOf(accountOf(order), shards);
       if (owned.has(shard)) pushTo(snap.open, shard, order);
     }
     // Lệnh Volume Farm DRIFT tự huỷ nhưng chưa xác nhận: có thể đã khớp ngay trước lúc huỷ.
@@ -3134,7 +3369,7 @@ export class Engine {
         ),
       );
     for (const { order } of unconfirmed) {
-      const shard = shardOf(order.sodexAccountId, shards);
+      const shard = shardOf(accountOf(order), shards);
       if (owned.has(shard)) pushTo(snap.unconfirmed, shard, order);
     }
     // Đọc ứng viên lưới an toàn tối đa mỗi MAKER_BACKFILL_MS (nhịp đọc lịch sử khớp của lệnh nghi ngờ), trừ khi có khoảng
@@ -3150,13 +3385,15 @@ export class Engine {
       this.#backfillReadAt = now;
       for (const [key, at] of gapsDue) this.#gapCandidatesRead.set(key, at);
       for (const order of await this.#backfillCandidates(now))
-        pushTo(snap.backfill, shardOf(order.sodexAccountId, shards), order);
+        pushTo(snap.backfill, shardOf(accountOf(order), shards), order);
     }
     // Account còn lệnh bot thật mở / `unknown`: user stream giữ mở dù bot không còn runner (đã Stop).
-    const refs = new Map([...snap.accounts.values()].flat().map((a) => [a.id, a]));
-    const streams = new Map<string, { account: AccountRef; engines: Set<"spot" | "perps"> }>();
+    const refs = new Map<string, VenueAccountRef>(
+      [...snap.accounts.values(), ...snap.ondoAccounts.values()].flat().map((a) => [a.id, a]),
+    );
+    const streams = new Map<string, { account: VenueAccountRef; engines: Set<"spot" | "perps"> }>();
     for (const o of [...[...snap.open.values()].flat(), ...snap.unknown]) {
-      const account = refs.get(o.sodexAccountId);
+      const account = refs.get(accountOf(o));
       if (account === undefined) continue;
       const cur = streams.get(account.id) ?? { account, engines: new Set() };
       cur.engines.add(o.engine);
@@ -3191,7 +3428,11 @@ export class Engine {
   async #syncBots(shard: number, snap: TickSnapshot): Promise<void> {
     const held = this.#leases.get(shard);
     if (held === undefined) return;
-    const accounts = snap.accounts.get(shard) ?? [];
+    await this.#pauseOndoOrphans(shard, held.epoch, snap.ondoOrphans.get(shard) ?? []);
+    const accounts: VenueAccountRef[] = [
+      ...(snap.accounts.get(shard) ?? []),
+      ...(snap.ondoAccounts.get(shard) ?? []),
+    ];
     if (accounts.length === 0) return;
     const list = snap.bots.get(shard) ?? [];
     const fees = snap.fees;
@@ -3204,7 +3445,12 @@ export class Engine {
         bot.strategy === Strategy.newsSignal &&
         (bot.state === BotState.paused || NEWS_ENDED_STATES.includes(bot.state));
       if (!ENGINE_ACTIVE_STATES.includes(bot.state) && !newsManaged) continue;
-      const account = accounts.find((a) => a.id === bot.sodexAccountId);
+      // Bot `ondo` chỉ khớp account Ondo, bot `sodex` chỉ khớp account SoDEX (DEC-422).
+      const account = accounts.find((a) =>
+        a.venue === Venue.ondo
+          ? bot.venue === Venue.ondo && a.id === bot.ondoAccountId
+          : bot.venue === Venue.sodex && a.id === bot.sodexAccountId,
+      );
       if (account === undefined) continue;
       let r = this.#runners.get(bot.id);
       if (r === undefined) {
@@ -3258,11 +3504,11 @@ export class Engine {
       }
       // Key `active` mới nhất của account (Renew key, DEC-59): runner dùng key mới ngay, không cần nạp lại bot. Key mới thì
       // bỏ nấc chờ huỷ của key cũ (DEC-310).
-      if (r.account.apiKeyId !== account.apiKeyId) {
+      if (keyOf(r.account) !== keyOf(account)) {
         this.#cancelBackoff.delete(account.id);
         this.#cancelRetryAt.delete(r.botId);
       }
-      r.account = r.paper ? { ...account, paper: true } : account;
+      r.account = r.paper && account.venue === Venue.sodex ? { ...account, paper: true } : account;
       if (r.strategy === Strategy.newsSignal) {
         // Quyền của chủ bot đọc lại mỗi vòng: mất quyền / công tắc tắt thì chỉ còn quản lý lệnh đang mở (#419 engine B1).
         r.newsEntries =
@@ -3337,18 +3583,122 @@ export class Engine {
   /**
    * Chỗ DUY NHẤT chọn cổng đặt lệnh theo `mode` và `venue` của bot (DEC-105, DEC-421). Bot paper nhận PaperGateway và
    * account có cờ `paper`, nên kể cả khi bị gọi nhầm, HttpGateway cũng từ chối. Thiếu PaperGateway thì không chạy bot
-   * paper. Bot không phải `sodex` (Ondo Perps) chưa có cổng (OndoGateway là P4, #675): không nạp, không gửi gì.
+   * paper. Bot `ondo` (#675): chỉ `live`, chỉ khi `ONDO_ENABLED` bật, nhận OndoGateway với account Ondo; không có bot
+   * paper trên Ondo. Công tắc tắt thì không nạp, không gửi gì. Bot `sodex` không bao giờ nhận OndoGateway và ngược lại.
    */
   #gatewayFor(
     mode: string,
     venue: string,
     account: VenueAccountRef,
-  ): { gateway: Gateway; account: AccountRef; paper: boolean } | null {
+  ): { gateway: Gateway<VenueAccountRef>; account: VenueAccountRef; paper: boolean } | null {
+    if (venue === Venue.ondo && account.venue === Venue.ondo) {
+      if (mode !== "live" || this.#d.ondo === null) return null;
+      return { gateway: this.#ondoGateway(), account, paper: false };
+    }
     if (venue !== Venue.sodex || account.venue !== Venue.sodex) return null;
-    if (mode === "live") return { gateway: this.#d.gateway, account, paper: false };
+    if (mode === "live") return { gateway: this.#sodexGateway(), account, paper: false };
     if (mode === "paper" && this.#d.paper !== undefined)
-      return { gateway: this.#d.paper, account: { ...account, paper: true }, paper: true };
+      return {
+        gateway: this.#d.paper,
+        account: { ...account, paper: true },
+        paper: true,
+      };
     return null;
+  }
+
+  /**
+   * Cổng SoDEX dưới kiểu chung của runner. HttpGateway chỉ khai báo account SoDEX; runner chỉ đưa nó account SoDEX (chọn ở
+   * `#gatewayFor` / `#gatewayOf`) và HttpGateway còn tự từ chối account khác sàn lúc chạy (`VenueRefusedError`).
+   */
+  #sodexGateway(): Gateway<VenueAccountRef> {
+    return this.#d.gateway;
+  }
+
+  /** Cổng Ondo dưới kiểu chung của runner; OndoGateway tự từ chối account SoDEX lúc chạy. Chỉ gọi khi `#d.ondo` có. */
+  #ondoGateway(): Gateway<VenueAccountRef> {
+    if (this.#d.ondo === null) throw new Error("Ondo is not enabled");
+    return this.#d.ondo.gateway;
+  }
+
+  /**
+   * Cổng thật của một account cho các bước đối soát không đi qua runner (lệnh đang mở, `unknown`, lưới an toàn fill): Ondo
+   * → OndoGateway, SoDEX → HttpGateway (#675). Account Ondo chỉ có trong snapshot khi công tắc bật.
+   */
+  #gatewayOf(account: VenueAccountRef): Gateway<VenueAccountRef> {
+    return account.venue === Venue.ondo ? this.#ondoGateway() : this.#sodexGateway();
+  }
+
+  /**
+   * Bot `ondo` mà account Ondo không còn `active` (key đã xoá / dòng thiếu, DEC-422): pause `API_KEY_DELETED` như bot SoDEX
+   * mất key, không để đứng mãi ở `starting`. Bỏ runner nếu còn (không còn key để ký). Bot đang `stopping` không pause được
+   * (`applyReason` trả null): giữ nguyên, log; dead man's switch của Ondo huỷ lệnh đang nằm sổ khi WS không login được nữa.
+   */
+  /**
+   * Stop của bot Ondo (#675): sau khi huỷ từng lệnh bot biết, huỷ thêm mọi lệnh của các market của bot bằng
+   * `cancelAllOrders({market})`, để lệnh `unknown` đã vào sổ (chưa đối soát xong) cũng bị gỡ. Mỗi market Ondo chỉ một bot
+   * team đang chạy (DEC-421), nên huỷ theo market chỉ chạm lệnh của chính bot này. Một lần mỗi lần Stop (bot giữ `stopping`
+   * qua nhiều vòng khi chờ đối soát). Kết quả không rõ / lỗi chỉ ghi log: lệnh bot biết vẫn đi qua huỷ từng lệnh và đối soát.
+   */
+  async #ondoStopSweep(r: Runner): Promise<void> {
+    const account = r.account;
+    if (account.venue !== Venue.ondo || r.paper || this.#d.ondo === null) return;
+    if (this.#ondoSwept.has(r.botId)) return;
+    this.#ondoSwept.add(r.botId);
+    const markets = this.#marketsOf(r.market, r.config);
+    try {
+      const res = await this.#d.ondo.gateway.cancelMarkets(account, markets, {
+        shard: r.shard,
+        epoch: r.epoch,
+      });
+      const failed = res.filter((x) => x.outcome !== "ok");
+      if (failed.length > 0)
+        this.#d.log.warn(
+          {
+            botId: r.botId,
+            markets: failed.map((x) => x.market),
+            outcomes: failed.map((x) => x.outcome),
+          },
+          "ondo cancel-all on stop not confirmed for some markets",
+        );
+    } catch (error) {
+      if (error instanceof FencedError) throw error;
+      this.#d.log.warn({ err: error, botId: r.botId }, "ondo cancel-all on stop failed");
+    }
+  }
+
+  async #pauseOndoOrphans(shard: number, epoch: number, list: readonly BotRow[]): Promise<void> {
+    for (const bot of list) {
+      this.#runners.delete(bot.id);
+      const reason = ReasonCode.apiKeyDeleted;
+      const changed = await this.#fenced({ shard, epoch }, async (tx) => {
+        const [b] = await tx
+          .select({ state: bots.state })
+          .from(bots)
+          .where(eq(bots.id, bot.id))
+          .for("update");
+        const next = b === undefined ? null : applyReason(b.state, reason);
+        if (next === null) return false;
+        await tx.update(bots).set({ state: next, reasonCode: reason }).where(eq(bots.id, bot.id));
+        await tx.insert(outbox).values({
+          topic: `user.${bot.ondoAccountId ?? bot.userId}.bot`,
+          payload: { botId: bot.id, state: next, reasonCode: reason },
+        });
+        await tx.insert(botEvents).values({
+          botId: bot.id,
+          type: "state",
+          decision: "Paused",
+          why: reason,
+          occurredAt: new Date(this.#d.now()),
+        });
+        return true;
+      });
+      this.#d.log.warn(
+        { botId: bot.id, state: bot.state, paused: changed },
+        changed
+          ? "ondo account key is gone; bot paused"
+          : "ondo account key is gone; bot state cannot be paused",
+      );
+    }
   }
 
   /**
@@ -3358,7 +3708,7 @@ export class Engine {
    */
   async #refuseStaleRun(
     bot: typeof bots.$inferSelect,
-    account: AccountRef,
+    account: VenueAccountRef,
     shard: number,
     epoch: number,
     savedVersionId: string,
@@ -3406,7 +3756,7 @@ export class Engine {
   async #load(
     bot: typeof bots.$inferSelect,
     version: typeof botVersions.$inferSelect,
-    account: AccountRef,
+    account: VenueAccountRef,
     shard: number,
     epoch: number,
   ): Promise<Runner | undefined> {
@@ -3781,7 +4131,7 @@ export class Engine {
         const rows = await this.#d.db
           .select()
           .from(orders)
-          .where(and(eq(orders.sodexAccountId, r.account.id), inArray(orders.clOrdId, ids)));
+          .where(and(this.#orderAccount(r.account.id), inArray(orders.clOrdId, ids)));
         await this.#reportFarmEnded(r, ids, rows, [], this.#d.now());
       }
     }
@@ -4753,7 +5103,7 @@ export class Engine {
           .values(
             places.map((o) => ({
               botId: r.botId,
-              sodexAccountId: r.account.id,
+              ...this.#orderAccountColumns(r.account),
               clOrdId: o.clOrdID,
               market: o.market,
               engine: o.engine,
@@ -4789,7 +5139,7 @@ export class Engine {
           tx
             .update(orders)
             .set({ status: "rejected", rejectCode: code })
-            .where(and(eq(orders.sodexAccountId, r.account.id), eq(orders.clOrdId, o.clOrdID))),
+            .where(and(this.#orderAccount(r.account.id), eq(orders.clOrdId, o.clOrdID))),
         );
         await this.#event(
           r,
@@ -4835,7 +5185,7 @@ export class Engine {
               .delete(orders)
               .where(
                 and(
-                  eq(orders.sodexAccountId, r.account.id),
+                  this.#orderAccount(r.account.id),
                   inArray(orders.clOrdId, ids),
                   eq(orders.status, "unknown"),
                 ),
@@ -4885,13 +5235,10 @@ export class Engine {
               r.makerReduceRejects = 0;
             }
             await this.#fenced(r, async (tx) => {
-              const where = and(
-                eq(orders.sodexAccountId, r.account.id),
-                eq(orders.clOrdId, res.clOrdID),
-              );
+              const where = and(this.#orderAccount(r.account.id), eq(orders.clOrdId, res.clOrdID));
               await tx
                 .update(orders)
-                .set({ sodexOrderId: res.orderId, ackedAt: new Date(at) })
+                .set({ ...orderIdColumns(res.orderId), ackedAt: new Date(at) })
                 .where(where);
               // User stream có thể đã báo khớp / bị từ chối trước response này: không ghi đè về "open" (DEC-122).
               await tx
@@ -4917,9 +5264,7 @@ export class Engine {
               tx
                 .update(orders)
                 .set({ status: "not_placed", rejectCode: res.code })
-                .where(
-                  and(eq(orders.sodexAccountId, r.account.id), eq(orders.clOrdId, res.clOrdID)),
-                ),
+                .where(and(this.#orderAccount(r.account.id), eq(orders.clOrdId, res.clOrdID))),
             );
             await this.#feed(r, { type: "orderReject", at, clOrdID: res.clOrdID, code: res.code });
           } else if (res.outcome === "rejected") {
@@ -4927,9 +5272,7 @@ export class Engine {
               tx
                 .update(orders)
                 .set({ status: "rejected", rejectCode: res.code, rejectMessage: res.message })
-                .where(
-                  and(eq(orders.sodexAccountId, r.account.id), eq(orders.clOrdId, res.clOrdID)),
-                ),
+                .where(and(this.#orderAccount(r.account.id), eq(orders.clOrdId, res.clOrdID))),
             );
             const sent = toSend.find((o) => o.clOrdID === res.clOrdID);
             this.#d.log.warn(
@@ -5020,7 +5363,7 @@ export class Engine {
         .innerJoin(bots, eq(bots.id, orders.botId))
         .where(
           and(
-            eq(orders.sodexAccountId, r.account.id),
+            this.#orderAccount(r.account.id),
             // Lệnh paper không nằm trên sổ SoDEX: bot thật chỉ so với lệnh thật, bot paper chỉ so với lệnh của chính nó.
             r.paper ? eq(orders.botId, r.botId) : eq(bots.mode, "live"),
             inArray(orders.market, markets),
@@ -5051,6 +5394,8 @@ export class Engine {
 
   async #perTradeBlocked(r: Runner, list: readonly OrderIntent[]): Promise<OrderIntent[]> {
     if (list.length === 0) return [];
+    // Account Ondo không có giới hạn rủi ro theo account ở P4 (DEC-422): chỉ giới hạn của bot; không đọc bảng SoDEX.
+    if (r.account.venue === Venue.ondo) return [];
     const now = this.#d.now();
     let c = this.#riskCache.get(r.account.id);
     if (c === undefined || now - c.at > 30_000) {
@@ -5224,7 +5569,7 @@ export class Engine {
     const [row] = await this.#d.db
       .select()
       .from(orders)
-      .where(and(eq(orders.sodexAccountId, r.account.id), eq(orders.clOrdId, a.clOrdID)))
+      .where(and(this.#orderAccount(r.account.id), eq(orders.clOrdId, a.clOrdID)))
       .limit(1);
     if (row?.status !== "open") return;
     const res = await r.gateway.modifyStop(
@@ -5348,7 +5693,7 @@ export class Engine {
     const rows = await this.#d.db
       .select()
       .from(orders)
-      .where(and(eq(orders.sodexAccountId, r.account.id), inArray(orders.clOrdId, [...clOrdIDs])));
+      .where(and(this.#orderAccount(r.account.id), inArray(orders.clOrdId, [...clOrdIDs])));
     const open = rows.filter((o) => o.status === "open" || o.status === "partially_filled");
     // Một Set dùng chung cho mọi lần huỷ của bot (DEC-254): hai lần huỷ chạy song song từng giữ hai Set riêng, lần xong
     // sau với Set rỗng xoá luôn mục của lần kia và lệnh chờ huỷ bị mất (lệnh mồ côi nằm tới lúc quét).
@@ -5729,6 +6074,7 @@ export class Engine {
       r,
       open.map((o) => o.clOrdId).filter((id) => !keep.has(id)),
     );
+    await this.#ondoStopSweep(r);
     // Lệnh có kết quả `unknown` (timeout) có thể đã nằm trên SoDEX (quy tắc 1.7). Trước đây Stop bỏ qua chúng rồi bỏ
     // runner, nên không ai đối soát / huỷ: lệnh mồ côi nằm lại (harness tranh chấp). Stop của người dùng giữ bot ở
     // `stopping` tới khi #reconcile đối soát xong (≤ NOT_FOUND_AFTER_MS); lệnh hoá ra đang mở thì lượt sau huỷ ở trên.
@@ -5757,7 +6103,7 @@ export class Engine {
           eq(orders.botId, r.botId),
           eq(orders.status, "unknown"),
           or(
-            isNull(orders.sodexOrderId),
+            and(isNull(orders.sodexOrderId), isNull(orders.venueOrderId)),
             isNull(orders.missingConfirmedAt),
             gt(orders.missingConfirmedAt, new Date(this.#d.now() - UNKNOWN_CHECK_WINDOW_MS)),
           ),
@@ -5961,6 +6307,7 @@ export class Engine {
         until: this.#d.now() + STREAM_HOLD_MS,
       });
     }
+    this.#ondoSwept.delete(r.botId);
     this.#runners.delete(r.botId);
   }
 
@@ -5986,7 +6333,7 @@ export class Engine {
       this.#d.log.warn({ botId: r.botId }, "close not sent: shard lease not confirmed");
       return false;
     }
-    const mine = and(eq(orders.sodexAccountId, r.account.id), inArray(orders.clOrdId, ids));
+    const mine = and(this.#orderAccount(r.account.id), inArray(orders.clOrdId, ids));
     const read = () =>
       this.#d.db
         .select({ clOrdId: orders.clOrdId, status: orders.status, rejectCode: orders.rejectCode })
@@ -6025,7 +6372,7 @@ export class Engine {
     await this.#fenced(r, (tx) =>
       tx.delete(orders).where(
         and(
-          eq(orders.sodexAccountId, r.account.id),
+          this.#orderAccount(r.account.id),
           inArray(
             orders.clOrdId,
             failed.map((f) => f.clOrdId),
@@ -6195,10 +6542,21 @@ export class Engine {
     bot: typeof bots.$inferSelect,
     config: unknown,
     rules: Record<string, MarketRules>,
-    route: { account: AccountRef; paper: boolean },
+    route: { account: VenueAccountRef; paper: boolean },
     builderRate: number,
     taker = false,
   ): string {
+    // Ondo Perps (DEC-421 mục 6): phí cố định của bảng Base, không builder fee; quy tắc 4–5 chỉ áp cho SoDEX.
+    if (route.account.venue === Venue.ondo)
+      return (
+        taker
+          ? oneWayTakerFeeFraction({
+              engine: "perps",
+              takerPct: ONDO_FEE_PCT.taker,
+              builderRate: 0,
+            })
+          : oneWayFeeFraction({ engine: "perps", makerPct: ONDO_FEE_PCT.maker, builderRate: 0 })
+      ).toString();
     const own =
       !route.paper &&
       this.#d.builderId !== undefined &&
@@ -6392,13 +6750,13 @@ export class Engine {
     await this.#perAccount(
       "reconcile",
       pending,
-      (o) => o.sodexAccountId,
+      (o) => accountOf(o),
       async (o) => {
         const r = this.#runners.get(o.botId);
         if (r?.shard !== shard) return;
         const confirmedAt = o.missingConfirmedAt?.getTime();
         const givingUp =
-          o.sodexOrderId !== null &&
+          venueOrderIdOf(o) !== null &&
           confirmedAt !== undefined &&
           now - confirmedAt >= UNKNOWN_CHECK_WINDOW_MS;
         // Không có trong kế hoạch tra của vòng (ngân sách REST của worker): chờ vòng sau, không đổi nhịp tra lại.
@@ -6406,7 +6764,7 @@ export class Engine {
         // SoDEX đã nhận lệnh mà sau đó không tìm thấy: tra lại giãn dần 15 → 30 → 60 s, không phải mỗi vòng. Quá
         // UNKNOWN_CHECK_WINDOW_MS tính từ lần tra THÀNH CÔNG đầu tiên xác nhận không thấy (`missing_confirmed_at`, bền qua
         // khởi động lại) thì ghi cho người dùng một lần (quy tắc 1.7). Chưa có lần xác nhận nào thì không bỏ cuộc.
-        if (o.sodexOrderId !== null) {
+        if (venueOrderIdOf(o) !== null) {
           const c = this.#unknownChecks.get(o.id) ?? { n: 0, at: 0 };
           const confirmed = o.missingConfirmedAt?.getTime();
           if (confirmed !== undefined && now - confirmed >= UNKNOWN_CHECK_WINDOW_MS) {
@@ -6535,7 +6893,7 @@ export class Engine {
       // Lịch sử lệnh REST của SoDEX trễ hơn lịch sử khớp: hỏi trade của lệnh trước khi kết luận.
       if (!r.paper) {
         const trades = await this.#orderTrades(r.account, o);
-        const t = foundFromTrades(o, trades, o.sodexOrderId ?? 0n);
+        const t = foundFromTrades(o, trades, venueOrderIdOf(o) ?? 0n);
         if (t !== null) {
           this.#d.log.info(
             { botId: r.botId, clOrdID: o.clOrdId, filled: t.found.filledQty, done: t.done },
@@ -6555,7 +6913,7 @@ export class Engine {
       }
       // SoDEX đã nhận lệnh (có orderID): không phải "chưa đặt". Giữ `unknown`, đối soát lại sau (quy tắc 1.7). Lần tra
       // thành công đầu tiên mà vẫn không thấy được ghi lại (kể cả dòng `unknown` cũ chưa có dấu này).
-      if (o.sodexOrderId !== null) {
+      if (venueOrderIdOf(o) !== null) {
         if (o.missingConfirmedAt === null)
           await this.#fenced(r, (tx) =>
             tx
@@ -6565,6 +6923,17 @@ export class Engine {
           );
         return;
       }
+      // Ondo (#675): tra `client:<id>` ngay sau timeout có thể chưa thấy lệnh Ondo vừa nhận. Một lần không thấy chưa đủ để
+      // kết luận "chưa đặt": cần thêm một lần không thấy ở một vòng sau (vẫn sau NOT_FOUND_AFTER_MS) rồi mới ghi `not_placed`.
+      if (r.account.venue === Venue.ondo && !this.#ondoMissSeen.has(o.id)) {
+        this.#ondoMissSeen.add(o.id);
+        this.#d.log.info(
+          { botId: r.botId, clOrdID: o.clOrdId },
+          "unknown ondo order not found yet; checking once more next tick",
+        );
+        return;
+      }
+      this.#ondoMissSeen.delete(o.id);
       await this.#fenced(r, (tx) =>
         tx
           .update(orders)
@@ -6587,6 +6956,7 @@ export class Engine {
       return;
     }
     this.#unknownChecks.delete(o.id);
+    this.#ondoMissSeen.delete(o.id);
     await this.#fenced(r, (tx) =>
       tx
         .update(orders)
@@ -6598,7 +6968,7 @@ export class Engine {
             (found.status === "cancelled" && o.type === "market")
               ? "open"
               : found.status,
-          sodexOrderId: found.orderId,
+          ...orderIdColumns(found.orderId),
           reconciledAt: new Date(now),
           ackedAt: o.ackedAt ?? new Date(now),
         })
@@ -6633,7 +7003,7 @@ export class Engine {
    * dùng chung cho đối soát từng lệnh và lưới an toàn fill (giữ hạn mức REST, M4).
    */
   #accountTrades(
-    account: AccountRef,
+    account: VenueAccountRef,
     market: string,
     engine: "spot" | "perps",
     /** Bản đang giữ đọc trước mốc này (`#readSeq`) thì đọc lại. */
@@ -6645,14 +7015,18 @@ export class Engine {
     const cached = this.#tradesCache.get(key);
     if (cached !== undefined && cached.seq >= notBefore) return cached.p;
     // Đọc thật: ghi vào cửa sổ ngân sách đọc của worker (DEC-310), kể cả lưới an toàn fill.
-    if (account.paper !== true)
+    if (account.venue === Venue.ondo || account.paper !== true)
       (urgent ? this.#urgentLog : this.#lookupLog).push({
         at: this.#d.now(),
         weight: TRADES_WEIGHT,
       });
     const entry = {
       seq: ++this.#readSeq,
-      p: this.#d.gateway.recentTrades(account, { market, engine }, urgent ? { urgent } : undefined),
+      p: this.#gatewayOf(account).recentTrades(
+        account,
+        { market, engine },
+        urgent ? { urgent } : undefined,
+      ),
     };
     this.#tradesCache.set(key, entry);
     entry.p.catch(() => {
@@ -6663,7 +7037,7 @@ export class Engine {
 
   /** Trade SoDEX của một lệnh (theo clOrdID), từ lịch sử khớp dùng chung của vòng. */
   async #orderTrades(
-    account: AccountRef,
+    account: VenueAccountRef,
     o: { clOrdId: string; market: string; engine: "spot" | "perps" },
     notBefore = 0,
     urgent = false,
@@ -6678,13 +7052,13 @@ export class Engine {
    * không được kết luận lệnh đã xong (lệnh limit khớp một phần có thể vẫn nằm trên sổ).
    */
   async #recordTrades(
-    account: AccountRef,
+    account: VenueAccountRef,
     o: typeof orders.$inferSelect,
     trades: readonly OrderTrade[],
     now: number,
   ): Promise<void> {
     for (const t of trades) await this.onTrade(account.id, { ...t, clOrdID: o.clOrdId });
-    const t = foundFromTrades(o, trades, o.sodexOrderId ?? 0n);
+    const t = foundFromTrades(o, trades, venueOrderIdOf(o) ?? 0n);
     if (t?.found.avgPrice == null) return;
     await this.#fillFromTrades(
       account.id,
@@ -6712,7 +7086,7 @@ export class Engine {
       const [cur] = await this.#d.db
         .select({ filledSize: orders.filledSize })
         .from(orders)
-        .where(and(eq(orders.sodexAccountId, accountId), eq(orders.clOrdId, clOrdID)))
+        .where(and(this.#orderAccount(accountId), eq(orders.clOrdId, clOrdID)))
         .limit(1);
       if (cur === undefined || !dec(total).gt(cur.filledSize)) return;
       const fee = feeBeyond(trades, cur.filledSize).toString();
@@ -6732,8 +7106,7 @@ export class Engine {
   ): (OrderRow & { suspect: boolean; cancelling: boolean })[] {
     // Lệnh bot thật của shard (snapshot của vòng, DEC-105: không bao giờ lệnh paper).
     const rows = snap.open.get(shard) ?? [];
-    const gap = (o: { sodexAccountId: string; engine: "spot" | "perps" }) =>
-      this.#inGap(o.sodexAccountId, o.engine, now);
+    const gap = (o: OrderRow) => this.#inGap(accountOf(o), o.engine, now);
     // Lệnh bot đã gửi huỷ mà SoDEX chưa xác nhận: đọc trạng thái thật thay vì huỷ lại mãi (DEC-121).
     const cancelling = (o: { botId: string; clOrdId: string }) =>
       this.#pendingCancels.get(o.botId)?.has(o.clOrdId) === true;
@@ -6758,7 +7131,7 @@ export class Engine {
     const lastCheck = (o: { id: string }) => this.#openChecks.get(o.id) ?? 0;
     const suspect = (o: OrderRow) =>
       o.type === "market" || cancelling(o) || unconfirmed.includes(o) ? 0 : 1;
-    const accounts = new Set((snap.accounts.get(shard) ?? []).map((a) => a.id));
+    const accounts = new Set(shardAccounts(snap, shard).map((a) => a.id));
     const perAccount = new Map<string, number>();
     return [...open, ...unconfirmed]
       .filter(
@@ -6774,10 +7147,10 @@ export class Engine {
       )
       .filter((o) => {
         // Account còn kết nối; tối đa OPEN_CHECK_BATCH lệnh mỗi account mỗi vòng (DEC-308).
-        if (!accounts.has(o.sodexAccountId)) return false;
-        const n = perAccount.get(o.sodexAccountId) ?? 0;
+        if (!accounts.has(accountOf(o))) return false;
+        const n = perAccount.get(accountOf(o)) ?? 0;
         if (n >= OPEN_CHECK_BATCH) return false;
-        perAccount.set(o.sodexAccountId, n + 1);
+        perAccount.set(accountOf(o), n + 1);
         return true;
       })
       .map((o) => ({ ...o, suspect: suspect(o) === 0, cancelling: cancelling(o) }));
@@ -6789,8 +7162,8 @@ export class Engine {
    */
   #unknownDue(shard: number, snap: TickSnapshot, now: number): OrderRow[] {
     return snap.unknown.filter((o) => {
-      if (shardOf(o.sodexAccountId, this.#d.shards) !== shard) return false;
-      if (o.sodexOrderId === null) return true;
+      if (shardOf(accountOf(o), this.#d.shards) !== shard) return false;
+      if (venueOrderIdOf(o) === null) return true;
       const c = this.#unknownChecks.get(o.id) ?? { n: 0, at: 0 };
       const confirmed = o.missingConfirmedAt?.getTime();
       if (confirmed !== undefined && now - confirmed >= UNKNOWN_CHECK_WINDOW_MS) return false;
@@ -6822,14 +7195,14 @@ export class Engine {
           .filter((x) => !this.#runners.has(x.bot.id))
           .map((x) => x.bot.id),
       );
-      for (const o of this.#unknownDue(shard, snap, now)) pushTo(suspects, o.sodexAccountId, o);
+      for (const o of this.#unknownDue(shard, snap, now)) pushTo(suspects, accountOf(o), o);
       for (const o of this.#openDue(shard, snap, now)) {
         if (o.cancelling && urgentRoom > 0) {
           urgentRoom -= 1;
           snap.urgent.add(o.id);
           continue;
         }
-        pushTo(o.suspect ? suspects : loading.has(o.botId) ? later : others, o.sodexAccountId, o);
+        pushTo(o.suspect ? suspects : loading.has(o.botId) ? later : others, accountOf(o), o);
       }
     }
     const room =
@@ -6894,7 +7267,7 @@ export class Engine {
     const now = this.#d.now();
     const due = this.#openDue(shard, snap, now);
     if (due.length === 0) return;
-    const accounts = new Map((snap.accounts.get(shard) ?? []).map((a) => [a.id, a]));
+    const accounts = new Map(shardAccounts(snap, shard).map((a) => [a.id, a]));
     const cancelling = (o: { botId: string; clOrdId: string }) =>
       this.#pendingCancels.get(o.botId)?.has(o.clOrdId) === true;
     // Chỉ lệnh có trong kế hoạch tra của vòng (ngân sách REST của cả worker, DEC-310).
@@ -6903,9 +7276,9 @@ export class Engine {
     await this.#perAccount(
       "reconcileOpen",
       batch,
-      (o) => o.sodexAccountId,
+      (o) => accountOf(o),
       async (o) => {
-        const account = accounts.get(o.sodexAccountId);
+        const account = accounts.get(accountOf(o));
         if (account === undefined) return;
         if (!this.#lookupAllowed(snap, o.id, now)) return;
         this.#openChecks.set(o.id, now);
@@ -6915,7 +7288,11 @@ export class Engine {
         // Chỉ lệnh nằm trong phần ngân sách riêng của kế hoạch: hết phần đó thì tra như lệnh nghi ngờ thường, có phần dự
         // trữ cho lệnh ghi (review #239 M1).
         const urgent = snap.urgent.has(o.id);
-        const found = await this.#d.gateway.lookup(account, ref, urgent ? { urgent } : undefined);
+        const found = await this.#gatewayOf(account).lookup(
+          account,
+          ref,
+          urgent ? { urgent } : undefined,
+        );
         if (found.status === "open") {
           this.#missingSince.delete(o.id);
           // Lần huỷ trước nhận OrderNotFound mà lệnh vẫn nằm sổ (vào sổ muộn): huỷ lại ở #retryCancels.
@@ -6927,7 +7304,7 @@ export class Engine {
           // Lịch sử lệnh REST trễ vài giây sau khi khớp: không tìm thấy chưa có nghĩa là đã huỷ. Hỏi trade của lệnh trước,
           // kể cả stop loss gốc (stop đã kích hoạt và khớp cũng có thể chưa vào lịch sử).
           const trades = await this.#orderTrades(account, o, 0, urgent);
-          const t = foundFromTrades(o, trades, o.sodexOrderId ?? 0n);
+          const t = foundFromTrades(o, trades, venueOrderIdOf(o) ?? 0n);
           if (t?.done === true) {
             this.#d.log.info(
               { botId: o.botId, clOrdID: o.clOrdId, filled: t.found.filledQty },
@@ -6952,9 +7329,9 @@ export class Engine {
           if (t !== null) await this.#recordTrades(account, o, trades, now);
           // Stop loss gốc đã được SoDEX nhận (DEC-118) mà không còn, không có trade: SoDEX huỷ nó khi vị thế đóng. Lịch sử
           // khớp dùng chung có thể đã đọc TRƯỚC lần tra này (stop vừa kích hoạt và khớp ở giữa): đọc lại trước khi ghi huỷ.
-          if (t === null && isNativeStop(o) && o.status === "open" && o.sodexOrderId !== null) {
+          if (t === null && isNativeStop(o) && o.status === "open" && venueOrderIdOf(o) !== null) {
             const again = await this.#orderTrades(account, o, lookedAt, urgent);
-            const fired = foundFromTrades(o, again, o.sodexOrderId);
+            const fired = foundFromTrades(o, again, venueOrderIdOf(o) ?? 0n);
             if (fired?.done === true) {
               await this.#settleOrder(
                 shard,
@@ -6981,7 +7358,7 @@ export class Engine {
               { botId: o.botId, clOrdID: o.clOrdId },
               "native stop no longer on SoDEX and no trades; recorded as cancelled",
             );
-            await this.onOrderClosed(o.sodexAccountId, o.clOrdId, "cancelled", now);
+            await this.onOrderClosed(accountOf(o), o.clOrdId, "cancelled", now);
             return;
           }
           // Chờ NOT_FOUND_AFTER_MS tính từ lần đầu không thấy (không từ lúc gửi: lệnh nằm sổ lâu cũng được chờ đủ). Vẫn
@@ -7001,7 +7378,7 @@ export class Engine {
             // Account đang trong nấc chờ vì huỷ bị từ chối cả request: chưa gửi, như chưa rõ (thử lại lượt sau).
             if (this.#cancelBlockedUntil(account.id, now) === null)
               try {
-                const res = await this.#d.gateway.cancel(account, [ref], {
+                const res = await this.#gatewayOf(account).cancel(account, [ref], {
                   shard,
                   epoch: held.epoch,
                 });
@@ -7068,7 +7445,7 @@ export class Engine {
           if (wasCancelling) this.#pendingCancels.get(o.botId)?.delete(o.clOrdId);
           // Volume Farm chờ xác nhận này trước khi vào lượt mới (DEC-317): báo một lần như user stream.
           if (!toUnknown && this.#runners.get(o.botId)?.strategy === Strategy.volumeFarm)
-            await this.onOrderClosed(o.sodexAccountId, o.clOrdId, "cancelled", now);
+            await this.onOrderClosed(accountOf(o), o.clOrdId, "cancelled", now);
           return;
         }
         this.#missingSince.delete(o.id);
@@ -7276,7 +7653,7 @@ export class Engine {
       .from(orders)
       .where(
         and(
-          eq(orders.sodexAccountId, r.account.id),
+          this.#orderAccount(r.account.id),
           eq(orders.market, r.market),
           gt(orders.submittedAt, new Date(now - MAKER_BACKFILL_WINDOW_MS)),
         ),
@@ -7287,18 +7664,22 @@ export class Engine {
       await r.gateway.recentTrades(r.account, { market: r.market, engine: "perps" })
     ).filter((t) => byId.has(t.clOrdID));
     if (trades.length === 0) return;
+    const sentIds = sent.map((o) => o.id);
+    // Trade đã ghi của các lệnh này: Ondo ở `ondo_fills`, SoDEX ở `fills` (DEC-422).
     const recorded = new Set(
-      (
-        await this.#d.db
-          .select({ tradeId: fills.sodexTradeId })
-          .from(fills)
-          .where(
-            inArray(
-              fills.orderId,
-              sent.map((o) => o.id),
-            ),
-          )
-      ).map((f) => String(f.tradeId)),
+      r.account.venue === Venue.ondo
+        ? (
+            await this.#d.db
+              .select({ tradeId: ondoFills.venueTradeId })
+              .from(ondoFills)
+              .where(inArray(ondoFills.orderId, sentIds))
+          ).map((f) => f.tradeId)
+        : (
+            await this.#d.db
+              .select({ tradeId: fills.sodexTradeId })
+              .from(fills)
+              .where(inArray(fills.orderId, sentIds))
+          ).map((f) => String(f.tradeId)),
     );
     const byOrder = new Map<string, typeof trades>();
     for (const t of trades) byOrder.set(t.clOrdID, [...(byOrder.get(t.clOrdID) ?? []), t]);
@@ -7366,7 +7747,10 @@ export class Engine {
               gapAccounts.length === 0
                 ? undefined
                 : and(
-                    inArray(orders.sodexAccountId, gapAccounts),
+                    or(
+                      inArray(orders.sodexAccountId, gapAccounts),
+                      inArray(orders.ondoAccountId, gapAccounts),
+                    ),
                     ne(orders.status, "rejected"),
                     ne(orders.status, "not_placed"),
                     or(
@@ -7382,7 +7766,7 @@ export class Engine {
         dec(o.filledSize).lt(o.size) &&
         (o.status === "unknown" ||
           (o.status === "cancelled" && o.doneFedAt === null) ||
-          this.#inGap(o.sodexAccountId, o.engine, now)),
+          this.#inGap(accountOf(o), o.engine, now)),
     );
   }
 
@@ -7405,13 +7789,13 @@ export class Engine {
     const rows = (snap.backfill.get(shard) ?? []).filter((o) => runners.has(o.botId));
     const groups = new Map<string, typeof rows>();
     for (const o of rows) {
-      const key = `${o.sodexAccountId}:${o.engine}:${o.market}`;
+      const key = `${accountOf(o)}:${o.engine}:${o.market}`;
       groups.set(key, [...(groups.get(key) ?? []), o]);
     }
     await this.#perAccount(
       "backfillFills",
       [...groups],
-      ([, list]) => list[0]?.sodexAccountId ?? "",
+      ([, list]) => (list[0] === undefined ? "" : accountOf(list[0])),
       async ([key, list]) => {
         const first = list[0];
         const r = first === undefined ? undefined : runners.get(first.botId);
@@ -7421,7 +7805,7 @@ export class Engine {
             (o.submittedAt?.getTime() ?? 0) > now - FILL_BACKFILL_WINDOW_MS &&
             (o.status === "unknown" || (o.status === "cancelled" && o.doneFedAt === null)),
         );
-        const gap = this.#streamGaps.get(`${first.sodexAccountId}:${first.engine}`) ?? -Infinity;
+        const gap = this.#streamGaps.get(`${accountOf(first)}:${first.engine}`) ?? -Infinity;
         const gapDue =
           now - gap < STREAM_GAP_MS &&
           now - gap >= BACKFILL_TRADE_GRACE_MS &&
@@ -7441,7 +7825,7 @@ export class Engine {
   }
 
   async #backfillGroup(
-    account: AccountRef,
+    account: VenueAccountRef,
     market: string,
     engine: "spot" | "perps",
     list: readonly (typeof orders.$inferSelect)[],
@@ -7465,7 +7849,7 @@ export class Engine {
       await this.#inOrderQueue(account.id, clOrdID, async () => {
         const [o] = await this.#d.db.select().from(orders).where(eq(orders.id, listed.id)).limit(1);
         if (o === undefined) return;
-        const t = foundFromTrades(o, own, o.sodexOrderId ?? 0n);
+        const t = foundFromTrades(o, own, venueOrderIdOf(o) ?? 0n);
         if (t === null || !dec(t.found.filledQty).gt(o.filledSize)) return;
         const avg = t.found.avgPrice ?? "0";
         if (o.doneFedAt !== null && !LATE_FILL_STRATEGIES.has(r.strategy)) {
@@ -7560,8 +7944,13 @@ export class Engine {
    */
   async #checkPositions(shard: number): Promise<void> {
     const now = this.#d.now();
+    // Đối chiếu vị thế theo account chỉ cho SoDEX ở P4 (bot Ondo: P8 #679, DEC-422).
     const runners = [...this.#runners.values()].filter(
-      (r) => r.shard === shard && !r.paper && r.engines.includes("perps"),
+      (r) =>
+        r.shard === shard &&
+        !r.paper &&
+        r.engines.includes("perps") &&
+        r.account.venue === Venue.sodex,
     );
     const due = [...new Set(runners.map((r) => r.account.id))].filter(
       (id) =>
@@ -7592,7 +7981,7 @@ export class Engine {
     const holders = new Map<string, number>();
     for (const b of rows)
       for (const m of this.#perpMarketsOf(b.strategy, b.market, b.engine, b.config)) {
-        const key = `${b.accountId}:${m}`;
+        const key = `${b.accountId ?? ""}:${m}`;
         holders.set(key, (holders.get(key) ?? 0) + 1);
       }
     // Lệnh `news_signal` đang mở (#419 engine A) cũng giữ vị thế trên market đó: market có thêm lệnh news thì không còn
@@ -7615,7 +8004,7 @@ export class Engine {
     }
     for (const b of rows) {
       const shared = Object.keys(b.mismatch ?? {}).filter(
-        (m) => (holders.get(`${b.accountId}:${m}`) ?? 0) > 1,
+        (m) => (holders.get(`${b.accountId ?? ""}:${m}`) ?? 0) > 1,
       );
       if (shared.length > 0) await this.#dropMismatch(b.id, shared);
     }
@@ -7900,10 +8289,16 @@ export class Engine {
     // thường khớp trước lệnh vào kế tiếp; giao dịch tay trùng khối lượng một lệnh cũ không có dấu hiệu này (review B1).
     const matches: (typeof sized)[number][] = [];
     for (const o of sized) {
-      const [last] = await this.#d.db
-        .select({ at: sql<Date | null>`max(${fills.filledAt})` })
-        .from(fills)
-        .where(eq(fills.orderId, o.id));
+      const [last] =
+        r.account.venue === Venue.ondo
+          ? await this.#d.db
+              .select({ at: sql<Date | null>`max(${ondoFills.filledAt})` })
+              .from(ondoFills)
+              .where(eq(ondoFills.orderId, o.id))
+          : await this.#d.db
+              .select({ at: sql<Date | null>`max(${fills.filledAt})` })
+              .from(fills)
+              .where(eq(fills.orderId, o.id));
       const lastAt = last?.at == null ? null : new Date(last.at).getTime();
       if (lastAt === null || lastAt > anchor || lastAt < anchor - ADOPT_WINDOW_MS) continue;
       const [later] = await this.#d.db
@@ -7936,10 +8331,16 @@ export class Engine {
       const [cur] = await this.#d.db.select().from(orders).where(eq(orders.id, o.id)).limit(1);
       if (cur === undefined || !["filled", "cancelled"].includes(cur.status)) return;
       if (cur.filledSize !== o.filledSize) return;
-      const [fee] = await this.#d.db
-        .select({ total: sql<string>`coalesce(sum(${fills.fee}), 0)::text` })
-        .from(fills)
-        .where(eq(fills.orderId, o.id));
+      const [fee] =
+        r.account.venue === Venue.ondo
+          ? await this.#d.db
+              .select({ total: sql<string>`coalesce(sum(${ondoFills.fee}), 0)::text` })
+              .from(ondoFills)
+              .where(eq(ondoFills.orderId, o.id))
+          : await this.#d.db
+              .select({ total: sql<string>`coalesce(sum(${fills.fee}), 0)::text` })
+              .from(fills)
+              .where(eq(fills.orderId, o.id));
       this.#d.log.warn(
         { botId: r.botId, market, clOrdID: o.clOrdId, quantity: o.filledSize },
         "position mismatch is a fill of the bot's own order the strategy had dropped; adopting it",
@@ -8239,7 +8640,7 @@ export class Engine {
   async #settleOrder(
     shard: number,
     epoch: number,
-    account: AccountRef,
+    account: VenueAccountRef,
     o: typeof orders.$inferSelect,
     reported: Extract<LookupResult, { filledQty: string }>,
     now: number,
