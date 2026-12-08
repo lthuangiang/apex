@@ -113,7 +113,10 @@ export async function deskMarketFacts(
   const rows = await db
     .select({ market: bots.market, engine: bots.engine, state: bots.state })
     .from(bots)
-    .where(and(eq(bots.userId, userId), ne(bots.state, BotState.archived)));
+    .where(
+      // Nguồn thị trường là SoDEX: market của bot Ondo (team, DEC-421) không đọc ở đây (DEC-423).
+      and(eq(bots.userId, userId), eq(bots.venue, "sodex"), ne(bots.state, BotState.archived)),
+    );
   const engineOf = new Map(
     rows.map((r) => [r.market, r.engine === "spot" ? "spot" : "perps"] as const),
   );
@@ -138,7 +141,9 @@ export async function deskMarketCard(
     db
       .select({ market: bots.market, strategy: bots.strategy })
       .from(bots)
-      .where(and(eq(bots.userId, userId), ne(bots.state, BotState.archived))),
+      .where(
+        and(eq(bots.userId, userId), eq(bots.venue, "sodex"), ne(bots.state, BotState.archived)),
+      ),
   ]);
   const byMarket = new Map<string, string[]>();
   for (const r of rows) byMarket.set(r.market, [...(byMarket.get(r.market) ?? []), r.strategy]);

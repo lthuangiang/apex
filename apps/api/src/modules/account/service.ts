@@ -1323,7 +1323,8 @@ export async function platformStats(
       created24h: sql<number>`count(*) filter (where ${bots.createdAt} >= ${since(DAY)})::int`,
     })
     .from(bots)
-    .where(and(isNull(bots.archivedAt), eq(bots.mode, "live")));
+    // Số bot SoDEX: bot Ondo (team) không tính (DEC-423), như volume ở trên chỉ từ `fills` SoDEX.
+    .where(and(isNull(bots.archivedAt), eq(bots.mode, "live"), eq(bots.venue, "sodex")));
 
   // ── Daily chart ───────────────────────────────────────────────────────────
   const periodStart = since(period * DAY);

@@ -117,6 +117,7 @@ describe("realtime", () => {
           userId,
           environment: "sandbox",
           keyId: `ondoKeyId_TESTONLY${String(Math.random()).slice(2, 8)}`,
+          secretCiphertext: "vault:v1:test",
           kmsKeyRef: "vault-transit:drift-ondo",
           last4: "ONLY",
           scopes: ["trade"],
