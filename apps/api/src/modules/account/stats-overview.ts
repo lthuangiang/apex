@@ -89,7 +89,8 @@ export async function statsOverview(
   const from = new Date(now.getTime() - period * DAY);
   const prevFrom = new Date(now.getTime() - 2 * period * DAY);
   const notional = sql`${fills.price} * ${fills.size}`;
-  const live = and(eq(bots.mode, "live"));
+  // Platform Stats là số của SoDEX: bot Ondo (team, DEC-421) không vào số bot, lệnh, fill, lý do dừng (DEC-424).
+  const live = and(eq(bots.mode, "live"), eq(bots.venue, "sodex"));
 
   // ── KPI kỳ này / kỳ trước ────────────────────────────────────────────────
   const inCur = sql`${fills.filledAt} >= ${from}`;
@@ -118,7 +119,7 @@ export async function statsOverview(
       connected: sql<number>`(select count(distinct ${sodexAccounts.userId}) from ${sodexAccounts} where ${sodexAccounts.status} = 'connected')::int`,
       // Câu con có join: viết tên cột kèm bí danh bảng (drizzle bỏ tên bảng khỏi cột trong sql thô).
       approved: sql<number>`(select count(distinct sa.user_id) from ${sodexAccounts} sa join ${builderApprovals} ba on ba.sodex_account_id = sa.id where coalesce(ba.max_fee_rate_perps, 0) > 0 or coalesce(ba.max_fee_rate_spot, 0) > 0)::int`,
-      firstBot: sql<number>`(select count(distinct ${bots.userId}) from ${bots} where ${bots.mode} = 'live')::int`,
+      firstBot: sql<number>`(select count(distinct ${bots.userId}) from ${bots} where ${bots.mode} = 'live' and ${bots.venue} = 'sodex')::int`,
       firstFill: sql<number>`(select count(distinct b.user_id) from ${fills} f join ${orders} o on o.id = f.order_id join ${bots} b on b.id = o.bot_id where b.mode = 'live')::int`,
       active7d: sql<number>`(select count(distinct b.user_id) from ${fills} f join ${orders} o on o.id = f.order_id join ${bots} b on b.id = o.bot_id where b.mode = 'live' and f.filled_at >= ${new Date(now.getTime() - 7 * DAY)})::int`,
     })

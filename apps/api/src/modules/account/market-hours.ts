@@ -337,7 +337,8 @@ async function positionCuts(db: Db, q: { market: string; from: Date }): Promise<
       left join candles_1m c
         on c.market = b.market and c.ts = date_trunc('minute', o.created_at) - interval '1 minute'
       left join bot_versions bv on bv.id = b.active_version_id
-      where b.market = ${q.market} and b.mode = 'live' and b.strategy = ${Strategy.volumeMaker}`);
+      where b.market = ${q.market} and b.mode = 'live' and b.venue = 'sodex'
+        and b.strategy = ${Strategy.volumeMaker}`);
   return rowsOf<Omit<CutFill, "orderSize"> & { config: unknown }>(r).map(({ config, ...x }) => ({
     ...x,
     orderSize: orderSizeOf(config),
@@ -367,7 +368,8 @@ async function mmBotWindows(db: Db, from: Date): Promise<MmBotWindow[]> {
         from bots b
         join bot_versions v on v.id = b.active_version_id
         join orders o on o.bot_id = b.id and o.created_at >= ${from}
-        where b.mode = 'live' and b.strategy = ${Strategy.volumeMaker} and ${mmModelBotSql(sql`v.config`)}
+        where b.mode = 'live' and b.venue = 'sodex' and b.strategy = ${Strategy.volumeMaker}
+          and ${mmModelBotSql(sql`v.config`)}
         group by 1),
     f as (
       select o.bot_id, f.price, f.size,
@@ -433,7 +435,7 @@ const str = (v: Decimal | null, dp = 2): string | null =>
 async function marketList(db: Db, from: Date): Promise<string[]> {
   const r = await db.execute(sql`
     select market from bots
-      where strategy in (${Strategy.volumeMaker}, ${Strategy.volumeFarm}) and mode = 'live'
+      where strategy in (${Strategy.volumeMaker}, ${Strategy.volumeFarm}) and mode = 'live' and venue = 'sodex'
     union
     select distinct market from mm_market_hourly where hour >= ${from}
     order by 1`);
@@ -647,7 +649,8 @@ interface BotHoursQuery {
 }
 
 const botFilter = (q: BotHoursQuery) => ({
-  own: sql`${q.userId === undefined ? sql`true` : sql`b.user_id = ${q.userId}`} and ${
+  // Market hours là phân tích market SoDEX: bot Ondo (team) không tính (DEC-424).
+  own: sql`b.venue = 'sodex' and ${q.userId === undefined ? sql`true` : sql`b.user_id = ${q.userId}`} and ${
     q.modelBotsOnly === true
       ? mmModelBotSql(sql`(select v.config from bot_versions v where v.id = b.active_version_id)`)
       : sql`true`

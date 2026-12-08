@@ -203,7 +203,11 @@ export interface BotInfo {
   config: unknown;
 }
 
-/** Mọi bot Market Making / Volume Builder tiền thật (kể cả đã dừng / lưu trữ); bảng bots nhỏ. Không bao giờ bot paper. */
+/**
+ * Mọi bot Market Making / Volume Builder tiền thật SoDEX (kể cả đã dừng / lưu trữ); bảng bots nhỏ. Không bao giờ bot paper.
+ * Bot Ondo (team, DEC-421) không vào Signal Analysis: giá tham chiếu (`candles_1m`, `mid_1s`) chỉ có cho market SoDEX, và
+ * số của Ondo không được trộn vào tổng nghiên cứu tín hiệu SoDEX (DEC-424).
+ */
 export async function liveBots(
   q: Exec,
   strategies: readonly BotInfo["strategy"][],
@@ -214,7 +218,7 @@ export async function liveBots(
            bv.version, bv.config
       from bots b
       left join bot_versions bv on bv.id = b.active_version_id
-      where b.mode = 'live' and b.strategy in (${inList(strategies)})`);
+      where b.mode = 'live' and b.venue = 'sodex' and b.strategy in (${inList(strategies)})`);
   return rowsOf<BotInfo>(r);
 }
 

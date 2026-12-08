@@ -5,6 +5,8 @@ import {
   createDb,
   equitySnapshots,
   fills,
+  ondoAccounts,
+  ondoFills,
   orders,
   outbox,
   riskAlerts,
@@ -191,5 +193,75 @@ describe("builder revenue reconciliation", () => {
     expect(Number(perps?.difference)).toBeCloseTo(1.2, 10);
     expect(spot).toMatchObject({ status: "matched", fills: 1 });
     expect(Number(spot?.difference)).toBe(0);
+  });
+
+  it("never counts Ondo fills in SoDEX builder revenue (#679, DEC-421)", async () => {
+    const { userId } = await seed();
+    const [acc] = await db
+      .insert(ondoAccounts)
+      .values({
+        userId,
+        environment: "sandbox",
+        keyId: "ondoKeyId_TESTONLY679",
+        secretCiphertext: "vault:v1:test",
+        kmsKeyRef: "vault-transit:drift-ondo",
+        last4: "ONLY",
+        scopes: ["trade"],
+        status: "active",
+      })
+      .returning();
+    const [b] = await db
+      .insert(bots)
+      .values({
+        userId,
+        venue: "ondo",
+        ondoAccountId: acc?.id ?? "",
+        strategy: "volume_maker",
+        market: "NVDA-USD.P",
+        engine: "perps",
+        name: "Ondo MM",
+        state: "running",
+      })
+      .returning();
+    const [o] = await db
+      .insert(orders)
+      .values({
+        botId: b?.id ?? "",
+        ondoAccountId: acc?.id ?? "",
+        clOrdId: "vm:o1",
+        venueOrderId: "ab12",
+        market: "NVDA-USD.P",
+        engine: "perps",
+        side: "buy",
+        type: "limit",
+        timeInForce: "GTC",
+        size: "10",
+        status: "filled",
+        reduceOnly: false,
+        tag: "vm:q",
+        epoch: 1,
+      })
+      .returning();
+    // builder_fee khác null có chủ đích (Ondo thật luôn null): bộ cộng SoDEX không được thấy dòng này.
+    await db.insert(ondoFills).values({
+      orderId: o?.id ?? "",
+      venueTradeId: "f00d",
+      price: "180",
+      size: "10",
+      fee: "0.342",
+      builderFee: "5",
+      filledAt: new Date("2026-10-26T03:00:00Z"),
+    });
+    await reconcileDay(db, "2026-10-26");
+    const rows = await db
+      .select()
+      .from(builderRevenueDaily)
+      .where(eq(builderRevenueDaily.date, "2026-10-26"));
+    expect(
+      rows.map((r) => [r.engine, r.fills, Number(r.fromFills), Number(r.notional)]).sort(),
+    ).toEqual([
+      ["perps", 0, 0, 0],
+      ["spot", 0, 0, 0],
+    ]);
   });
 });

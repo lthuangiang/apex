@@ -1,7 +1,15 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Server } from "node:http";
 
-import { createDb, runMigrations, sessions, sodexAccounts, users, type Db } from "@drift/db";
+import {
+  createDb,
+  ondoAccounts,
+  runMigrations,
+  sessions,
+  sodexAccounts,
+  users,
+  type Db,
+} from "@drift/db";
 import { connect, type NatsConnection } from "@nats-io/transport-node";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import { GenericContainer, Wait, type StartedTestContainer } from "testcontainers";
@@ -56,7 +64,7 @@ async function sessionFor(email: string) {
     expiresAt: far,
     absoluteExpiresAt: far,
   });
-  return { token, accountId: account?.id ?? "" };
+  return { token, accountId: account?.id ?? "", userId: user?.id ?? "" };
 }
 
 function open(token?: string) {
@@ -97,5 +105,43 @@ describe("realtime", () => {
     });
     ws.close();
     expect(received).toEqual(["realtime.ready", `user.${mine.accountId}.bot`]);
+  });
+
+  it("also pushes bot events of the user's own Ondo account (#679)", async () => {
+    const mine = await sessionFor("ondo-mine@x.test");
+    const other = await sessionFor("ondo-other@x.test");
+    const ondo = async (userId: string) => {
+      const [a] = await db
+        .insert(ondoAccounts)
+        .values({
+          userId,
+          environment: "sandbox",
+          keyId: `ondoKeyId_TESTONLY${String(Math.random()).slice(2, 8)}`,
+          secretCiphertext: "vault:v1:test",
+          kmsKeyRef: "vault-transit:drift-ondo",
+          last4: "ONLY",
+          scopes: ["trade"],
+          status: "active",
+        })
+        .returning();
+      return a?.id ?? "";
+    };
+    const myOndo = await ondo(mine.userId);
+    const otherOndo = await ondo(other.userId);
+    const ws = open(mine.token);
+    const received: string[] = [];
+    await new Promise<void>((resolve) => {
+      ws.on("message", (raw: Buffer) => {
+        const msg = JSON.parse(raw.toString()) as { subject: string };
+        received.push(msg.subject);
+        if (msg.subject === "realtime.ready") {
+          nc.publish(`user.${otherOndo}.bot`, JSON.stringify({ botId: "x" }));
+          nc.publish(`user.${myOndo}.bot`, JSON.stringify({ botId: "y", state: "paused" }));
+        }
+        if (msg.subject.startsWith("user.")) resolve();
+      });
+    });
+    ws.close();
+    expect(received).toEqual(["realtime.ready", `user.${myOndo}.bot`]);
   });
 });

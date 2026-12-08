@@ -80,6 +80,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  or,
   sql,
 } from "drizzle-orm";
 import { getAddress } from "viem";
@@ -384,7 +385,8 @@ export async function ackAlert(deps: AccountDeps, userId: string, alertId: strin
 
 /**
  * Emergency halt: mọi bot đang chạy / tạm dừng chuyển `stopping` (huỷ lệnh, không đóng vị thế). Không hỏi 2FA vì
- * chỉ giảm rủi ro, khách phải dừng được ngay (DEC-115).
+ * chỉ giảm rủi ro, khách phải dừng được ngay (DEC-115). Gồm cả bot Ondo của chính người dùng (team, DEC-421): cùng mã
+ * `EMERGENCY_HALT`, cùng cách dừng (DEC-424, PM chốt 2026-12-08).
  */
 export async function halt(
   deps: AccountDeps,
@@ -394,7 +396,16 @@ export async function halt(
   const a = await connected(deps.db, userId);
   if (a === null) throw new AppError(ErrorCode.notFound, "No SoDEX account connected.");
   const n = await deps.db.transaction(async (tx) => {
-    const list = await tx.select().from(bots).where(eq(bots.sodexAccountId, a.id)).for("update");
+    const list = await tx
+      .select()
+      .from(bots)
+      .where(
+        or(
+          eq(bots.sodexAccountId, a.id),
+          and(eq(bots.userId, userId), eq(bots.venue, "ondo"), isNotNull(bots.ondoAccountId)),
+        ),
+      )
+      .for("update");
     let count = 0;
     for (const b of list) {
       const next = applyCommand(b.state, BotCommand.stop);
@@ -404,7 +415,7 @@ export async function halt(
         .set({ state: next, reasonCode: ReasonCode.emergencyHalt })
         .where(eq(bots.id, b.id));
       await tx.insert(outbox).values({
-        topic: `user.${a.id}.bot`,
+        topic: `user.${b.sodexAccountId ?? b.ondoAccountId ?? a.id}.bot`,
         payload: { botId: b.id, state: next, reasonCode: ReasonCode.emergencyHalt },
       });
       count += 1;
@@ -1323,7 +1334,8 @@ export async function platformStats(
       created24h: sql<number>`count(*) filter (where ${bots.createdAt} >= ${since(DAY)})::int`,
     })
     .from(bots)
-    .where(and(isNull(bots.archivedAt), eq(bots.mode, "live")));
+    // Số bot SoDEX: bot Ondo (team) không tính (DEC-424), như volume ở trên chỉ từ `fills` SoDEX.
+    .where(and(isNull(bots.archivedAt), eq(bots.mode, "live"), eq(bots.venue, "sodex")));
 
   // ── Daily chart ───────────────────────────────────────────────────────────
   const periodStart = since(period * DAY);

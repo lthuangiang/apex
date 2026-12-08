@@ -231,6 +231,47 @@ const STREAM_WAIT_WARN_MS = 120_000;
 export function isNativeStop(o: { type: string; tag: string; reduceOnly: boolean }): boolean {
   return o.type === "market" && o.reduceOnly && o.tag.endsWith(":sl");
 }
+/**
+ * Tên sàn trong câu Decisions của engine (#679, DEC-424). Bot SoDEX: chữ "SoDEX" như câu đã duyệt, không đổi một ký tự. Bot
+ * Ondo: nhãn sàn đã duyệt "Ondo Perps" (`bots.venue.ondo` trong apps/web/messages/en.json). Bản Ondo của từng câu: PM duyệt
+ * 2026-12-08 (`ONDO_DECISIONS_PENDING_REVIEW`, PR #690).
+ */
+export const SODEX_NAME = "SoDEX";
+export const ONDO_NAME = "Ondo Perps";
+export function exchangeName(a: Pick<VenueAccountRef, "venue">): string {
+  return a.venue === Venue.ondo ? ONDO_NAME : SODEX_NAME;
+}
+/** Mục Settings để thay key của sàn: "SoDEX access" (đã duyệt) hoặc tab "Ondo Perps" (#678). */
+export function keySettingsOf(a: Pick<VenueAccountRef, "venue">): string {
+  return a.venue === Venue.ondo ? "Settings › Ondo Perps" : "Settings › SoDEX access";
+}
+/**
+ * Câu Decisions có bản Ondo (tên sàn thay cho "SoDEX"), PM duyệt 2026-12-08 (#679); giữ danh sách để rà khi thêm câu mới. Chỉ để rà: engine ghi câu thẳng vào
+ * `bot_events`, web không dịch. Bản SoDEX của các câu này không đổi.
+ */
+export const ONDO_DECISIONS_PENDING_REVIEW = [
+  "unknownGaveUpWhy",
+  "leverageWhy",
+  "marginPauseWhy",
+  "rejectLogText",
+  "Leverage not set",
+  "Can't sign with your API key",
+  "Paused: could not read market info",
+  "Paused: reduce-only orders rejected",
+  "insufficient margin detail",
+  "market not listed",
+  "reject code detail",
+  "first orders acknowledged",
+  "cancel confirmed after Binance move",
+  "Couldn't close your position",
+  "Close order not sent",
+  "Order not placed",
+  "Order found",
+  "Order result unknown (not found)",
+  "Fill found after the order ended",
+  "Order <status> confirmed",
+] as const;
+
 /** Tiêu đề Decisions của lệnh `unknown` (chỉ để hiển thị; trạng thái bền nằm ở cột của `orders`). */
 const UNKNOWN_DECISION = "Order result unknown";
 /**
@@ -238,8 +279,8 @@ const UNKNOWN_DECISION = "Order result unknown";
  * sau), nên không được khẳng định "has no trades": chỉ nói điều đã biết (SoDEX đã nhận, giờ không còn trong lịch sử lệnh) và
  * phần chưa biết (đã khớp bao nhiêu). Câu chữ mới, chờ PM duyệt.
  */
-export const unknownGaveUpWhy = (clOrdID: string) =>
-  `${clOrdID}: SoDEX accepted it, but it is no longer in the order history, so DeskLabs can't confirm how much of it filled. Check this bot's position on SoDEX.`;
+export const unknownGaveUpWhy = (clOrdID: string, ex = SODEX_NAME) =>
+  `${clOrdID}: ${ex} accepted it, but it is no longer in the order history, so DeskLabs can't confirm how much of it filled. Check this bot's position on ${ex}.`;
 
 /**
  * Lệnh làm tăng |vị thế| của bot (người dùng chốt, DEC-303): chỉ loại này phải chờ user stream.
@@ -789,8 +830,8 @@ export interface UserStreams<A extends VenueAccountRef = AccountRef> {
 }
 
 /** Lý do "Leverage set". Bot paper không gửi gì tới SoDEX (PaperGateway, DEC-105) nên không ghi "SoDEX confirmed". */
-function leverageWhy(paper: boolean, what: string): string {
-  return paper ? `Simulated ${what}. Nothing was sent to SoDEX.` : `SoDEX confirmed ${what}.`;
+function leverageWhy(paper: boolean, what: string, ex = SODEX_NAME): string {
+  return paper ? `Simulated ${what}. Nothing was sent to SoDEX.` : `${ex} confirmed ${what}.`;
 }
 
 /** Engine (Spot / Perps) mà bot giao dịch, theo chiến lược và cấu hình. */
@@ -1012,8 +1053,9 @@ export const MAX_MARGIN_REJECTS = 3;
 export const MARGIN_REJECTS_IN_WINDOW = 5;
 export const MARGIN_REJECT_WINDOW_MS = 60_000;
 /** Câu trong Decisions khi pause vì thiếu margin (câu chữ đã duyệt). */
-export const MARGIN_PAUSE_WHY =
-  "Paused: not enough margin on SoDEX. Add funds or lower the order size or leverage, then resume.";
+export const marginPauseWhy = (ex = SODEX_NAME): string =>
+  `Paused: not enough margin on ${ex}. Add funds or lower the order size or leverage, then resume.`;
+export const MARGIN_PAUSE_WHY = marginPauseWhy();
 
 /**
  * Lệnh bị SoDEX từ chối vì lý do thật (không phải post-only / chặn tự khớp, `NORMAL_REJECT_CODES`) được ghi Decisions,
@@ -1022,8 +1064,8 @@ export const MARGIN_PAUSE_WHY =
  */
 export const REJECT_LOG_WINDOW_MS = 60_000;
 /** Câu Decisions cho lệnh bị SoDEX từ chối (câu chữ đã duyệt). */
-export const rejectLogText = (reason: string, n: number): string =>
-  `Order refused by SoDEX: ${reason} (${String(n)} in the last minute).`;
+export const rejectLogText = (reason: string, n: number, ex = SODEX_NAME): string =>
+  `Order refused by ${ex}: ${reason} (${String(n)} in the last minute).`;
 
 /**
  * Lệnh đóng của Stop chưa rời DeskLabs: thử lại sau 5 s → 15 s → 60 s (rồi giữ 60 s); vẫn chưa gửi được sau 10 phút thì
@@ -1210,6 +1252,16 @@ function shardAccounts(snap: TickSnapshot, shard: number): VenueAccountRef[] {
 /** Key đang dùng của account (đổi key thì runner bỏ nấc chờ huỷ của key cũ, DEC-310). */
 function keyOf(a: VenueAccountRef): string {
   return a.venue === Venue.ondo ? a.keyId : a.apiKeyId;
+}
+
+/**
+ * Người nhận của `jobs.notify` theo sàn (#679): bot SoDEX gửi `sodexAccountId` như cũ; bot Ondo gửi `ondoAccountId`, jobs
+ * tìm chủ qua `ondo_accounts` (trước đây gửi id account Ondo trong `sodexAccountId` nên thông báo bị bỏ).
+ */
+export function notifyOwner(
+  a: VenueAccountRef,
+): { sodexAccountId: string } | { ondoAccountId: string } {
+  return a.venue === Venue.ondo ? { ondoAccountId: a.id } : { sodexAccountId: a.id };
 }
 
 /** Cột order ID tương ứng khi ghi kết quả sàn trả về (DEC-422). */
@@ -2170,7 +2222,11 @@ export class Engine {
         r,
         "decision",
         "Leverage set",
-        leverageWhy(r.paper, `${String(leverage)}× ${NEWS_MARGIN_MODE} on ${market}`),
+        leverageWhy(
+          r.paper,
+          `${String(leverage)}× ${NEWS_MARGIN_MODE} on ${market}`,
+          exchangeName(r.account),
+        ),
         at,
       );
     await this.#saveLeverageDone(r, r.versionId, r.leverageDone);
@@ -4648,7 +4704,7 @@ export class Engine {
         await tx.insert(outbox).values({
           topic: "jobs.notify",
           payload: {
-            sodexAccountId: r.account.id,
+            ...notifyOwner(r.account),
             type: "copy_bot_opened",
             data,
             dedupeKey: `copy_bot_opened:${data.botId}:${data.clOrdID}`,
@@ -4850,7 +4906,13 @@ export class Engine {
       const first = confirmed[0];
       if (first === undefined) return;
       const what = `${String(first.leverage)}× ${first.marginMode} on ${confirmed.map((x) => x.market).join(", ")}`;
-      await this.#event(r, "decision", "Leverage set", leverageWhy(r.paper, what), at);
+      await this.#event(
+        r,
+        "decision",
+        "Leverage set",
+        leverageWhy(r.paper, what, exchangeName(r.account)),
+        at,
+      );
       // Lưu lại để lần nạp lại runner (chuyển shard, khởi động lại) cùng version không đặt / ghi lại. Chỉ khi version
       // chưa đổi giữa chừng (version mới bắt đầu lại từ tập rỗng).
       if (r.versionId === versionId) await this.#saveLeverageDone(r, versionId, done);
@@ -4956,7 +5018,7 @@ export class Engine {
         r,
         "error",
         "Leverage not set",
-        `SoDEX rejected ${what} (code ${res.code}). No orders were sent.`,
+        `${exchangeName(r.account)} rejected ${what} (code ${res.code}). No orders were sent.`,
         at,
       );
     } else if (res.outcome === "not_sent") {
@@ -4978,7 +5040,7 @@ export class Engine {
         r,
         "error",
         "Can't sign with your API key",
-        `DeskLabs can't sign with your API key (${code}). Nothing was sent to SoDEX. Renew it in Settings › SoDEX access.`,
+        `DeskLabs can't sign with your API key (${code}). Nothing was sent to ${exchangeName(r.account)}. Renew it in ${keySettingsOf(r.account)}.`,
         at,
       );
       await this.pauseAccount(r.account.id, ReasonCode.apiKeyUnusable);
@@ -4992,9 +5054,9 @@ export class Engine {
         r,
         "error",
         code === "market_info_unavailable"
-          ? "Paused: could not read SoDEX market info"
+          ? `Paused: could not read ${exchangeName(r.account)} market info`
           : "Paused: could not reach the signer",
-        `Nothing was sent to SoDEX after ${String(attempts)} attempts (${code}).`,
+        `Nothing was sent to ${exchangeName(r.account)} after ${String(attempts)} attempts (${code}).`,
         at,
       );
       await this.#pauseBot(r, ReasonCode.orderRejected, `not sent (${code})`);
@@ -5071,7 +5133,7 @@ export class Engine {
               await tx.insert(outbox).values({
                 topic: "jobs.notify",
                 payload: {
-                  sodexAccountId: r.account.id,
+                  ...notifyOwner(r.account),
                   type: "copy_bot_skipped",
                   data,
                   dedupeKey: `copy_bot_skipped:${data.botId}:${data.market ?? "*"}:${String(data.at)}`,
@@ -5429,7 +5491,7 @@ export class Engine {
               tx.insert(outbox).values({
                 topic: "jobs.notify",
                 payload: {
-                  sodexAccountId: r.account.id,
+                  ...notifyOwner(r.account),
                   type: "unknown_order",
                   data: { botId: r.botId, clOrdID: res.clOrdID },
                 },
@@ -5560,13 +5622,14 @@ export class Engine {
     if ((market ? r.reduceRejects : r.makerReduceRejects) < limit) return false;
     r.reduceRejects = 0;
     r.makerReduceRejects = 0;
+    const ex = exchangeName(r.account);
     const sodex =
-      res.message === null ? `SoDEX code ${res.code}` : `SoDEX code ${res.code}: ${res.message}`;
+      res.message === null ? `${ex} code ${res.code}` : `${ex} code ${res.code}: ${res.message}`;
     await this.#event(
       r,
       "error",
-      `Paused: SoDEX rejected ${String(limit)} reduce-only orders in a row`,
-      `Last: ${o.side} ${o.quantity} ${o.market} (${sodex}). Your ${o.market} position on SoDEX may already be closed or smaller than the bot expects. Check Positions on SoDEX before you resume.`,
+      `Paused: ${ex} rejected ${String(limit)} reduce-only orders in a row`,
+      `Last: ${o.side} ${o.quantity} ${o.market} (${sodex}). Your ${o.market} position on ${ex} may already be closed or smaller than the bot expects. Check Positions on ${ex} before you resume.`,
       at,
     );
     await this.#pauseBot(r, ReasonCode.orderRejected, `${String(limit)} reduce-only rejects`);
@@ -5605,8 +5668,10 @@ export class Engine {
     await this.#event(
       r,
       "error",
-      MARGIN_PAUSE_WHY,
-      `SoDEX rejected ${String(n)} orders for insufficient margin (SoDEX code -1: ${last.message ?? "insufficient margin"}).${what}`,
+      marginPauseWhy(exchangeName(r.account)),
+      r.account.venue === Venue.ondo
+        ? `${ONDO_NAME} rejected ${String(n)} orders for insufficient margin (${last.message ?? "insufficient margin"}).${what}`
+        : `SoDEX rejected ${String(n)} orders for insufficient margin (SoDEX code -1: ${last.message ?? "insufficient margin"}).${what}`,
       at,
     );
     await this.#pauseBot(r, ReasonCode.orderRejected, `insufficient margin (${String(n)} rejects)`);
@@ -5644,7 +5709,7 @@ export class Engine {
       await this.#event(
         r,
         "error",
-        `DeskLabs didn't send the order: ${o?.market ?? r.market} is not listed on SoDEX.`,
+        `DeskLabs didn't send the order: ${o?.market ?? r.market} is not listed on ${exchangeName(r.account)}.`,
         last.trim(),
         at,
       );
@@ -5653,8 +5718,8 @@ export class Engine {
     await this.#event(
       r,
       "error",
-      rejectLogText(reason, entry.times.length),
-      `SoDEX code ${code}.${last}`,
+      rejectLogText(reason, entry.times.length, exchangeName(r.account)),
+      `${exchangeName(r.account)} code ${code}.${last}`,
       at,
     );
   }
@@ -5669,7 +5734,7 @@ export class Engine {
       // Bot paper không gửi gì lên SoDEX: không được ghi là SoDEX đã xác nhận (DEC-105).
       r.paper
         ? "Simulated orders placed. Nothing was sent to SoDEX."
-        : "SoDEX acknowledged the first orders.",
+        : `${exchangeName(r.account)} acknowledged the first orders.`,
       at,
     );
   }
@@ -5967,7 +6032,7 @@ export class Engine {
           r,
           "decision",
           `${o.side === "sell" ? "Ask" : "Bid"} cancelled`,
-          `SoDEX confirmed the cancel at ${clockTime(done)} UTC, ${String(done - binanceAt)} ms after the move on Binance.`,
+          `${exchangeName(r.account)} confirmed the cancel at ${clockTime(done)} UTC, ${String(done - binanceAt)} ms after the move on Binance.`,
           done,
         );
       }
@@ -6133,7 +6198,7 @@ export class Engine {
         await tx.insert(outbox).values({
           topic: "jobs.notify",
           payload: {
-            sodexAccountId: r.account.id,
+            ...notifyOwner(r.account),
             type: next === "stopped" ? "bot_stopped" : "bot_paused",
             data: { botId: r.botId, reasonCode: reason, ...(r.paper ? { paper: true } : {}) },
           },
@@ -6195,7 +6260,7 @@ export class Engine {
       await tx.insert(outbox).values({
         topic: "jobs.notify",
         payload: {
-          sodexAccountId: r.account.id,
+          ...notifyOwner(r.account),
           type: next === "stopped" ? "bot_stopped" : "bot_paused",
           data: { botId: r.botId, reasonCode: reason, ...(r.paper ? { paper: true } : {}) },
         },
@@ -6464,7 +6529,7 @@ export class Engine {
         await tx.insert(outbox).values({
           topic: "jobs.notify",
           payload: {
-            sodexAccountId: r.account.id,
+            ...notifyOwner(r.account),
             type: next === "stopped" ? "bot_stopped" : "bot_paused",
             data: { botId: r.botId, reasonCode: notify, ...(r.paper ? { paper: true } : {}) },
           },
@@ -6570,7 +6635,7 @@ export class Engine {
           botId: r.botId,
           type: "error",
           decision: "Couldn't close your position",
-          why: `SoDEX didn't receive the close order (${code}). Your ${markets} position is still open — close it on SoDEX.`,
+          why: `${exchangeName(r.account)} didn't receive the close order (${code}). Your ${markets} position is still open — close it on ${exchangeName(r.account)}.`,
           occurredAt: new Date(now),
         });
         if (!r.paper)
@@ -6599,7 +6664,7 @@ export class Engine {
         r,
         "error",
         "Close order not sent",
-        `SoDEX didn't receive the close order (${code}). DeskLabs will try again.`,
+        `${exchangeName(r.account)} didn't receive the close order (${code}). DeskLabs will try again.`,
         now,
       );
     }
@@ -7001,7 +7066,7 @@ export class Engine {
         botId: r.botId,
         type: "reconcile",
         decision: UNKNOWN_DECISION,
-        why: unknownGaveUpWhy(o.clOrdId),
+        why: unknownGaveUpWhy(o.clOrdId, exchangeName(r.account)),
         occurredAt: new Date(now),
       });
       if (!r.paper)
@@ -7123,7 +7188,7 @@ export class Engine {
         r,
         "reconcile",
         "Order not placed",
-        `${o.clOrdId} was not found on SoDEX.`,
+        `${o.clOrdId} was not found on ${exchangeName(r.account)}.`,
         now,
       );
       await this.#feed(r, {
@@ -7156,7 +7221,7 @@ export class Engine {
     await this.#event(
       r,
       "reconcile",
-      "Order found on SoDEX",
+      `Order found on ${exchangeName(r.account)}`,
       `${o.clOrdId} is ${found.status}.`,
       now,
     );
@@ -7612,7 +7677,7 @@ export class Engine {
                 botId: o.botId,
                 type: "reconcile",
                 decision: UNKNOWN_DECISION,
-                why: `${o.clOrdId}: not found on SoDEX and no trades yet. Checking again before anything else is sent for it.`,
+                why: `${o.clOrdId}: not found on ${exchangeName(account)} and no trades yet. Checking again before anything else is sent for it.`,
                 occurredAt: new Date(now),
               });
           });
@@ -8085,7 +8150,7 @@ export class Engine {
         botId: r.botId,
         type: "reconcile",
         decision: "Fill found after the order ended",
-        why: `${o.clOrdId}: SoDEX shows ${dec(filled).toString()} filled, the bot had counted ${dec(o.filledSize).toString()}. Check this bot's position on SoDEX.`,
+        why: `${o.clOrdId}: ${exchangeName(r.account)} shows ${dec(filled).toString()} filled, the bot had counted ${dec(o.filledSize).toString()}. Check this bot's position on ${exchangeName(r.account)}.`,
         occurredAt: new Date(now),
       });
       if (!r.paper)
@@ -8893,7 +8958,7 @@ export class Engine {
           botId: o.botId,
           type: "reconcile",
           decision: `Order ${found.status}`,
-          why: `${o.clOrdId}: confirmed from SoDEX (${found.filledQty} filled).`,
+          why: `${o.clOrdId}: confirmed from ${exchangeName(account)} (${found.filledQty} filled).`,
           occurredAt: new Date(now),
         });
       }

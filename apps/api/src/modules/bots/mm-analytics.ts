@@ -1,4 +1,4 @@
-import { botVersions, candles1m, fills, orders } from "@drift/db";
+import { botVersions, candles1m, orders, venueFills } from "@drift/db";
 import {
   MM_HORIZONS,
   NORMAL_REJECT_CODES,
@@ -62,22 +62,26 @@ export async function mmAnalytics(
 
   const rows = await db
     .select({
-      at: fills.filledAt,
+      at: venueFills.filledAt,
       side: orders.side,
       tag: orders.tag,
-      price: fills.price,
-      size: fills.size,
-      fee: fills.fee,
-      builder: fills.builderFee,
-      maker: fills.isMaker,
+      price: venueFills.price,
+      size: venueFills.size,
+      fee: venueFills.fee,
+      builder: venueFills.builderFee,
+      maker: venueFills.isMaker,
       submitted: orders.submittedAt,
     })
-    .from(fills)
-    .innerJoin(orders, eq(orders.id, fills.orderId))
+    .from(venueFills)
+    .innerJoin(orders, eq(orders.id, venueFills.orderId))
     .where(
-      and(eq(orders.botId, botId), like(orders.tag, "vm:%"), gte(fills.filledAt, new Date(from))),
+      and(
+        eq(orders.botId, botId),
+        like(orders.tag, "vm:%"),
+        gte(venueFills.filledAt, new Date(from)),
+      ),
     )
-    .orderBy(asc(fills.filledAt));
+    .orderBy(asc(venueFills.filledAt));
   const fs: Fill[] = rows.map((r) => ({
     at: r.at.getTime(),
     side: r.side,

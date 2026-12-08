@@ -1,6 +1,6 @@
 import { bots, candles1m, mid1s, mmMarketHourly, type Db } from "@drift/db";
 import { Decimal, Strategy } from "@drift/shared";
-import { and, desc, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 
 import type { HourBucket, MmCostCollector } from "./mm-cost";
 
@@ -25,6 +25,8 @@ export async function mmBotMarkets(db: Db): Promise<string[]> {
     .from(bots)
     .where(
       and(
+        // Chỉ market SoDEX: bot Ondo (DEC-421) có dữ liệu thị trường riêng (ondo-ingest), không vào mid_1s / book SoDEX (DEC-424).
+        eq(bots.venue, "sodex"),
         sql`${bots.strategy} = ${Strategy.volumeMaker}`,
         inArray(bots.state, ["starting", "running", "resuming", "pausing", "paused"]),
       ),
@@ -39,6 +41,8 @@ export async function farmBotMarkets(db: Db): Promise<string[]> {
     .from(bots)
     .where(
       and(
+        // Chỉ market SoDEX: bot Ondo (DEC-421) có dữ liệu thị trường riêng (ondo-ingest), không vào mid_1s / book SoDEX (DEC-424).
+        eq(bots.venue, "sodex"),
         sql`${bots.strategy} = ${Strategy.volumeFarm}`,
         inArray(bots.state, ["starting", "running", "resuming", "pausing", "paused"]),
       ),

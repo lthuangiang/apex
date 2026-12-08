@@ -6,9 +6,9 @@ import {
   bots,
   botVersions,
   deskItems,
-  fills,
   goals,
   orders,
+  venueFills,
   type Db,
 } from "@drift/db";
 import {
@@ -170,17 +170,21 @@ async function volumeFarmFills(db: Db, botId: string, since: number): Promise<Re
     .select({
       tag: orders.tag,
       side: orders.side,
-      price: fills.price,
-      size: fills.size,
-      fee: fills.fee,
-      builderFee: fills.builderFee,
-      isMaker: fills.isMaker,
-      at: fills.filledAt,
+      price: venueFills.price,
+      size: venueFills.size,
+      fee: venueFills.fee,
+      builderFee: venueFills.builderFee,
+      isMaker: venueFills.isMaker,
+      at: venueFills.filledAt,
     })
-    .from(fills)
-    .innerJoin(orders, eq(orders.id, fills.orderId))
+    .from(venueFills)
+    .innerJoin(orders, eq(orders.id, venueFills.orderId))
     .where(
-      and(eq(orders.botId, botId), like(orders.tag, "vf:%"), gte(fills.filledAt, new Date(since))),
+      and(
+        eq(orders.botId, botId),
+        like(orders.tag, "vf:%"),
+        gte(venueFills.filledAt, new Date(since)),
+      ),
     );
   return rows.map((r) => ({
     tag: r.tag,

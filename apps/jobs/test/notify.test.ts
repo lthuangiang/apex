@@ -3,6 +3,7 @@ import {
   createDb,
   notifications,
   notificationSettings,
+  ondoAccounts,
   runMigrations,
   sodexAccounts,
   users,
@@ -59,6 +60,52 @@ async function seed() {
 }
 
 describe("jobs.notify", () => {
+  it("finds the owner of an Ondo bot from ondoAccountId (#679)", async () => {
+    const [u] = await db
+      .insert(users)
+      .values({ email: `${String(Math.random())}@x.test` })
+      .returning();
+    const userId = u?.id ?? "";
+    const [acc] = await db
+      .insert(ondoAccounts)
+      .values({
+        userId,
+        environment: "sandbox",
+        keyId: `ondoKeyId_TESTONLY${String(Math.random()).slice(2, 8)}`,
+        secretCiphertext: "vault:v1:test",
+        kmsKeyRef: "vault-transit:drift-ondo",
+        last4: "ONLY",
+        scopes: ["trade"],
+        status: "active",
+      })
+      .returning();
+    const [b] = await db
+      .insert(bots)
+      .values({
+        userId,
+        venue: "ondo",
+        ondoAccountId: acc?.id ?? "",
+        strategy: "volume_maker",
+        market: "NVDA-USD.P",
+        engine: "perps",
+        name: "MM · NVDA",
+        state: "paused",
+      })
+      .returning();
+    const sent: string[] = [];
+    await handleNotify(
+      { db, sendEmail: (to) => Promise.resolve(void sent.push(to)) },
+      {
+        ondoAccountId: acc?.id ?? "",
+        type: "bot_paused",
+        data: { botId: b?.id ?? "", reasonCode: "API_KEY_DELETED" },
+      },
+    );
+    const rows = await db.select().from(notifications).where(eq(notifications.userId, userId));
+    expect(rows.map((r) => r.channel).sort()).toEqual(["email", "in_app"]);
+    expect(sent).toEqual([u?.email]);
+  });
+
   it("always delivers bot errors in-app and by email, even if the user tried to turn them off", async () => {
     const { userId, email, accountId, botId } = await seed();
     await db
@@ -180,6 +227,25 @@ describe("jobs.notify", () => {
     expect(m.text).toContain("No real money was used.");
     expect(emailText("bot_stopped", { reasonCode: "BOT_MAX_LOSS" }, "Grid").text).not.toContain(
       "fake",
+    );
+  });
+
+  it("names the exchange that rejected the order by venue (#679, DEC-424)", () => {
+    const data = { reasonCode: "ORDER_REJECTED" };
+    expect(emailText("bot_paused", data, "MM").text).toContain(": SoDEX rejected an order.");
+    expect(emailText("bot_paused", data, "MM", "sodex").text).toBe(
+      emailText("bot_paused", data, "MM").text,
+    );
+    const ondo = emailText("bot_paused", data, "MM", "ondo").text;
+    expect(ondo).toContain(": Ondo Perps rejected an order.");
+    expect(ondo).not.toContain("SoDEX");
+    // WEEKLY_COST_CAP (P6, bot Ondo Volume Builder) dùng câu chung.
+    expect(emailText("bot_paused", { reasonCode: "WEEKLY_COST_CAP" }, "VB", "ondo").text).toContain(
+      ": weekly cost cap reached.",
+    );
+    // Lý do khác không đổi theo sàn.
+    expect(emailText("bot_paused", { reasonCode: "STOP_LOSS" }, "MM", "ondo").text).toBe(
+      emailText("bot_paused", { reasonCode: "STOP_LOSS" }, "MM").text,
     );
   });
 });

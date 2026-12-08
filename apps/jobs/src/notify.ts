@@ -2,6 +2,7 @@ import {
   bots,
   notifications,
   notificationSettings,
+  ondoAccounts,
   outbox,
   sodexAccounts,
   telegramLinks,
@@ -17,6 +18,7 @@ import {
   SYSTEM_GROUPS,
   type NotificationChannel,
   type NotificationType,
+  type Venue,
 } from "@drift/shared";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -30,6 +32,8 @@ import { feeTierMessage } from "./telegram-render";
 export const notifyPayloadSchema = z.object({
   userId: z.uuid().optional(),
   sodexAccountId: z.uuid().optional(),
+  /** Bot Ondo (team, DEC-421): engine gửi account Ondo của bot; chủ tìm qua `ondo_accounts` (#679). */
+  ondoAccountId: z.uuid().optional(),
   type: z.enum(NOTIFICATION_TYPES),
   data: z.record(z.string(), z.unknown()).default({}),
   /** Khoá chống trùng (DEC-212): đã có bản cùng user × kênh × khoá thì bỏ. */
@@ -60,15 +64,21 @@ const REASON_TEXT: Record<string, string> = {
   BUDGET_DONE: "budget used",
   MAX_CYCLES: "max cycles reached",
 };
+/** Bản theo sàn của `REASON_TEXT` (#679, DEC-424): bot Ondo không ghi "SoDEX". PM duyệt 2026-12-08. */
+const ONDO_REASON_TEXT: Record<string, string> = {
+  ORDER_REJECTED: "Ondo Perps rejected an order",
+};
 
 /** Câu chữ email (tiếng Anh). Bản nháp chờ duyệt (DEC-41). */
 export function emailText(
   type: NotificationType,
   data: Record<string, unknown>,
   botName: string | null,
+  venue: Venue = "sodex",
 ): { subject: string; text: string } {
   const bot = botName ?? "A bot";
-  const reason = REASON_TEXT[typeof data.reasonCode === "string" ? data.reasonCode : ""] ?? "";
+  const code = typeof data.reasonCode === "string" ? data.reasonCode : "";
+  const reason = (venue === "ondo" ? ONDO_REASON_TEXT[code] : undefined) ?? REASON_TEXT[code] ?? "";
   // Bài thử tiền giả (DEC-105): ghi rõ "fake money" để không ai tưởng là tiền thật.
   if (data.paper === true && (type === "bot_paused" || type === "bot_stopped")) {
     const verb = type === "bot_stopped" ? "stopped" : "paused";
@@ -198,6 +208,14 @@ export async function handleNotify(deps: NotifyDeps, raw: unknown): Promise<void
       .limit(1);
     userId = a?.userId;
   }
+  if (userId === undefined && p.ondoAccountId !== undefined) {
+    const [a] = await deps.db
+      .select({ userId: ondoAccounts.userId })
+      .from(ondoAccounts)
+      .where(eq(ondoAccounts.id, p.ondoAccountId))
+      .limit(1);
+    userId = a?.userId;
+  }
   if (userId === undefined) return;
   const group = groupOf(p.type);
   const rows = await deps.db
@@ -225,9 +243,13 @@ export async function handleNotify(deps: NotifyDeps, raw: unknown): Promise<void
     const [b] =
       botId === null
         ? []
-        : await deps.db.select({ name: bots.name }).from(bots).where(eq(bots.id, botId)).limit(1);
+        : await deps.db
+            .select({ name: bots.name, venue: bots.venue })
+            .from(bots)
+            .where(eq(bots.id, botId))
+            .limit(1);
     if (u !== undefined) {
-      const m = emailText(p.type, p.data, b?.name ?? null);
+      const m = emailText(p.type, p.data, b?.name ?? null, b?.venue);
       const send = deps.sendEmail;
       const uid = userId;
       // Ghi bản `email` (kèm khoá chống trùng) rồi mới gửi, trong một transaction: bản cùng user × kênh × khoá đã có

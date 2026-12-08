@@ -10,6 +10,7 @@ import {
   PERFORMANCE_MIN_FILLS,
   performanceCost,
   Strategy,
+  Venue,
   type CostTotals,
   type DeskPerformance,
   type DeskPerformanceQuery,
@@ -513,7 +514,10 @@ export async function deskPerformance(
   });
 }
 
-/** Bot tiền thật Market Making / Volume Builder của chính người gọi. */
+/**
+ * Bot tiền thật Market Making / Volume Builder SoDEX của chính người gọi. Bot Ondo (team, DEC-421) không vào: số và gợi ý
+ * ở đây tính theo phí / nến SoDEX và chỉ đọc `fills` SoDEX (DEC-424).
+ */
 async function ownBots(db: Db, userId: string): Promise<OwnBot[]> {
   return (
     await db
@@ -523,6 +527,7 @@ async function ownBots(db: Db, userId: string): Promise<OwnBot[]> {
         and(
           eq(bots.userId, userId),
           eq(bots.mode, "live"),
+          eq(bots.venue, Venue.sodex),
           inArray(bots.strategy, [...STRATEGIES]),
         ),
       )
