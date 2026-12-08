@@ -683,7 +683,7 @@ describe("Market Making on Ondo (#677, DEC-423)", () => {
     await e.stop();
   });
 
-  it("does not quote while the price feed is closed", async () => {
+  it("keeps quoting while the price feed is closed (DEC-425)", async () => {
     const sodex = new FakeSodex();
     const ondo = new FakeOndo();
     const md = new FakeOndoMarket();
@@ -693,7 +693,7 @@ describe("Market Making on Ondo (#677, DEC-423)", () => {
     md.lastPrice = { price: "100.00", at: clock };
     md.top = { bid: "99.98", ask: "100.02", at: clock };
     await seconds(e, md, 8);
-    expect(ondo.received).toEqual([]);
+    expect(ondo.received.length).toBeGreaterThan(0);
     expect((await botOf(botId))?.state).toBe("running");
     await e.stop();
   });
