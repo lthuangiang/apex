@@ -144,6 +144,7 @@ class FakeOndo extends Recorder<OndoAccountRef> implements OndoGatewayApi {
     outcome: "ok",
     version: this.amends.filter((x) => x.clOrdID === clOrdID).length,
   });
+  // Method của class đọc `this` (như OndoGateway.amend): engine gọi tách khỏi gateway thì test "amends a small move" vỡ.
   amend(
     a: OndoAccountRef,
     o: { clOrdID: string; price?: string; version: number; postOnly: boolean },

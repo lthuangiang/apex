@@ -12,6 +12,7 @@ import { builderFeesOf, cachedMmFeeOf } from "./modules/account/builder-fees";
 import { registerAccountRoutes } from "./modules/account/routes";
 import { registerAuthRoutes } from "./modules/auth/routes";
 import { registerBacktestRoutes } from "./modules/backtests/routes";
+import type { OndoBotDeps } from "./modules/bots/ondo";
 import { registerBotRoutes } from "./modules/bots/routes";
 import {
   adaptiveDcaOn,
@@ -35,7 +36,6 @@ import { registerNewsBotRoutes } from "./modules/news-signal-bots/routes";
 import type { CimdDeps } from "./modules/oauth/cimd";
 import { registerOauthRoutes } from "./modules/oauth/routes";
 import { registerOndoKeyRoutes } from "./modules/ondo/routes";
-import type { OndoBotDeps } from "./modules/bots/ondo";
 import type { OndoKeyDeps } from "./modules/ondo/service";
 import { registerProfileRoutes } from "./modules/profile/routes";
 import { registerPublicRoutes } from "./modules/public/routes";

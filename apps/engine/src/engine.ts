@@ -5719,8 +5719,7 @@ export class Engine {
   ): Promise<void> {
     const fail = (code: string) =>
       this.#feed(r, { type: "orderReject", at, clOrdID: a.clOrdID, code, amendFailed: true });
-    const amend = r.gateway.amend;
-    if (amend === undefined) {
+    if (r.gateway.amend === undefined) {
       await fail("AMEND_UNSUPPORTED");
       return;
     }
@@ -5733,8 +5732,7 @@ export class Engine {
       await fail("AMEND_ORDER_NOT_OPEN");
       return;
     }
-    const res = await amend.call(
-      r.gateway,
+    const res = await r.gateway.amend(
       r.account,
       {
         clOrdID: a.clOrdID,
