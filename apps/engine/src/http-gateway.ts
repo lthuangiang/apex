@@ -1,5 +1,5 @@
 import { postJson, type ClientTls } from "@drift/runtime";
-import { DRIFT_BUILDER_FEE_RATE, dec, isBuilderAccount } from "@drift/shared";
+import { DRIFT_BUILDER_FEE_RATE, Venue, dec, isBuilderAccount } from "@drift/shared";
 import {
   MonotonicNonceSource,
   orderResultSchema,
@@ -53,7 +53,18 @@ export class PaperRefusedError extends Error {
     super("HttpGateway refuses paper bots");
   }
 }
-function refusePaper(account: AccountRef): void {
+/**
+ * Account không phải SoDEX (Ondo Perps, DEC-421) không bao giờ được đi qua cổng SoDEX hay signer. Kiểu đã chặn ở mức biên
+ * dịch; đây là chốt lúc chạy, ném lỗi như bot paper để lỗi định tuyến lộ ra ngay.
+ */
+export class VenueRefusedError extends Error {
+  constructor(readonly venue: string) {
+    super(`HttpGateway refuses venue ${venue}`);
+  }
+}
+/** Chốt định tuyến ở đầu mọi phương thức và ngay trước khi xin signer ký. */
+function refuseRoute(account: { venue: Venue; paper?: true }): void {
+  if (account.venue !== Venue.sodex) throw new VenueRefusedError(String(account.venue));
   if (account.paper === true) throw new PaperRefusedError();
 }
 
@@ -207,6 +218,7 @@ export class HttpGateway implements Gateway {
     fence: Fence,
     count: number,
   ) {
+    refuseRoute(account);
     const nonce = this.#nonces.next(account.address);
     // Lỗi ở bước ký: request chưa rời DRIFT → NotSentError (không phải `unknown`).
     const signature = await this.signer
@@ -247,7 +259,7 @@ export class HttpGateway implements Gateway {
     fence: Fence,
     builderFeeRate = DRIFT_BUILDER_FEE_RATE,
   ): Promise<SubmitResult[]> {
-    refusePaper(account);
+    refuseRoute(account);
     const out: SubmitResult[] = [];
     // Account của chính builder: không gắn builder fee (không tự thu phí của mình, DEC-47).
     const builder = isBuilderAccount(account.sodexAccountId, this.builderId, this.builderExempt)
@@ -394,7 +406,7 @@ export class HttpGateway implements Gateway {
     input: { market: string; leverage: number; marginMode: "cross" | "isolated" },
     fence: Fence,
   ): Promise<LeverageResult> {
-    refusePaper(account);
+    refuseRoute(account);
     const info = await this.#info(input.market);
     if (info?.engine !== "perps") return { outcome: "rejected", code: "MARKET_NOT_FOUND" };
     const payload = perpsUpdateLeverage({
@@ -423,7 +435,7 @@ export class HttpGateway implements Gateway {
     account: AccountRef,
     market: string,
   ): Promise<{ setting: LeverageSetting | null; position: LeverageSetting | null }> {
-    refusePaper(account);
+    refuseRoute(account);
     const state = await this.rest.getPerpsAccountState(account.address);
     const s = state.S.find((x) => x.s === market);
     const p = state.P.find((x) => x.s === market && Number(x.sz) !== 0);
@@ -440,7 +452,7 @@ export class HttpGateway implements Gateway {
     list: readonly { clOrdID: string; market: string; engine: "spot" | "perps" }[],
     fence: Fence,
   ): Promise<CancelResult[]> {
-    refusePaper(account);
+    refuseRoute(account);
     const out: CancelResult[] = [];
     for (const o of list) {
       const info = await this.#info(o.market);
@@ -492,7 +504,7 @@ export class HttpGateway implements Gateway {
     o: { clOrdID: string; market: string; stopPrice: string },
     fence: Fence,
   ): Promise<ModifyStopResult> {
-    refusePaper(account);
+    refuseRoute(account);
     const info = await this.#info(o.market);
     if (info === undefined) return { outcome: "unknown" };
     const payload = perpsModifyOrder({
@@ -523,7 +535,7 @@ export class HttpGateway implements Gateway {
     q: { market: string; engine: "spot" | "perps" },
     opts?: ReadOptions,
   ): Promise<(OrderTrade & { clOrdID: string })[]> {
-    refusePaper(account);
+    refuseRoute(account);
     const rows = await this.#readsFor(opts).getTrades(q.engine, account.address, {
       accountID: account.sodexAccountId,
       symbol: q.market,
@@ -545,7 +557,7 @@ export class HttpGateway implements Gateway {
     account: AccountRef,
     opts?: ReadOptions,
   ): Promise<Map<string, { size: string; entryPrice: string }>> {
-    refusePaper(account);
+    refuseRoute(account);
     const state = await this.#readsFor(opts).getPerpsAccountState(account.address);
     const out = new Map<string, { size: string; entryPrice: string }>();
     for (const p of state.P) {
@@ -568,7 +580,7 @@ export class HttpGateway implements Gateway {
     o: { clOrdID: string; market: string; engine: "spot" | "perps" },
     opts?: ReadOptions,
   ): Promise<OrderTrade[]> {
-    refusePaper(account);
+    refuseRoute(account);
     const rows = await this.#readsFor(opts).getTrades(o.engine, account.address, {
       accountID: account.sodexAccountId,
       symbol: o.market,
@@ -592,7 +604,7 @@ export class HttpGateway implements Gateway {
     o: { clOrdID: string; market: string; engine: "spot" | "perps" },
     opts?: ReadOptions,
   ): Promise<LookupResult> {
-    refusePaper(account);
+    refuseRoute(account);
     const reads = this.#readsFor(opts);
     const q = { accountID: account.sodexAccountId, symbol: o.market };
     const open = (await reads.getOpenOrders(o.engine, account.address, q)).find(
@@ -626,7 +638,7 @@ export class HttpGateway implements Gateway {
   }
 
   async builderApproved(account: AccountRef): Promise<boolean> {
-    refusePaper(account);
+    refuseRoute(account);
     if (isBuilderAccount(account.sodexAccountId, this.builderId, this.builderExempt)) return true;
     // Đọc nền (chừa phần dự trữ cho lệnh ghi): đọc lỗi thì không pause (DEC-113).
     return readDriftApproval(await this.reads.getBuilderApprovals(account.address), this.builderId)

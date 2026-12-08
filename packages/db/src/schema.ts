@@ -1,4 +1,4 @@
-import { ApiKeyStatus, SodexNetwork, UserRole } from "@drift/shared";
+import { ApiKeyStatus, SodexNetwork, UserRole, Venue } from "@drift/shared";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -29,6 +29,14 @@ const id = () =>
   uuid("id")
     .primaryKey()
     .$defaultFn(() => uuidv7());
+
+/**
+ * Sàn của account / bot (DEC-421). Mọi dòng cũ là `sodex` nhờ default; engine chỉ nạp account và bot `sodex` vào cổng SoDEX.
+ */
+const venue = () =>
+  text("venue", { enum: [Venue.sodex, Venue.ondo] })
+    .notNull()
+    .default(Venue.sodex);
 
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -152,6 +160,7 @@ export const sodexAccounts = pgTable(
     sodexAccountId: bigint("sodex_account_id", { mode: "bigint" }).notNull(),
     network: text("network", { enum: [SodexNetwork.mainnet, SodexNetwork.testnet] }).notNull(),
     status: text("status", { enum: ["connecting", "connected", "disconnected"] }).notNull(),
+    venue: venue(),
     ...timestamps,
   },
   (t) => [
@@ -542,6 +551,8 @@ export const bots = pgTable(
     mode: text("mode", { enum: ["live", "paper"] })
       .notNull()
       .default("live"),
+    /** Sàn bot giao dịch (DEC-421); luôn trùng `venue` của account. Bot `ondo` chưa có cổng đặt lệnh nên engine không nạp. */
+    venue: venue(),
     reasonCode: text("reason_code"),
     needsAttention: boolean("needs_attention").notNull().default(false),
     /** Người dùng chọn đóng vị thế khi Stop (DEC-81); engine đọc lúc xử lý `stopping`. */

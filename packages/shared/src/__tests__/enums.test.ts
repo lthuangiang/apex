@@ -6,8 +6,10 @@ import {
   REASON_CODE_META,
   ReasonCode,
   ReasonScope,
+  Venue,
   isTransitionalBotState,
 } from "../enums";
+import { venueSchema } from "../schemas";
 
 describe("enums", () => {
   it("marks only in-flight states as transitional", () => {
@@ -35,5 +37,13 @@ describe("enums", () => {
 
   it("throws from assertNever when reached at runtime", () => {
     expect(() => assertNever("x" as never)).toThrow("Unexpected value: x");
+  });
+
+  it("knows exactly the SoDEX and Ondo venues and rejects anything else (DEC-421)", () => {
+    expect(Object.values(Venue).sort()).toEqual(["ondo", "sodex"]);
+    expect(venueSchema.parse("sodex")).toBe(Venue.sodex);
+    expect(venueSchema.parse("ondo")).toBe(Venue.ondo);
+    expect(venueSchema.safeParse("hyperliquid").success).toBe(false);
+    expect(venueSchema.safeParse("SODEX").success).toBe(false);
   });
 });

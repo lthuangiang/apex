@@ -1,10 +1,15 @@
-import type { NotSentRejectCode } from "@drift/shared";
+import type { NotSentRejectCode, Venue } from "@drift/shared";
 import type { OrderIntent } from "@drift/strategies";
 
 // Cổng ra SoDEX của engine. Bản thật (http-gateway.ts) ký qua signer và gửi bằng SignedWriteClient;
 // test dùng bản giả. Không retry ghi (quy tắc 1.7): kết quả không rõ là `unknown`.
 
-export interface AccountRef {
+/**
+ * Account trên SoDEX. Mọi cổng hiện có (HttpGateway, PaperGateway) chỉ nhận loại này: Ondo không bao giờ lọt vào cổng
+ * SoDEX ở mức kiểu, và HttpGateway kiểm tra lại `venue` lúc chạy (DEC-421).
+ */
+export interface SodexAccountRef {
+  venue: typeof Venue.sodex;
   /** id trong DB. */
   id: string;
   address: `0x${string}`;
@@ -17,6 +22,26 @@ export interface AccountRef {
    */
   paper?: true;
 }
+
+/**
+ * Account trên Ondo Perps (DEC-421, chỉ role team). Chỗ giữ chỗ cho P4 (#675): chưa có OndoGateway nên engine từ chối
+ * mọi bot `ondo`. Không bao giờ chứa secret: chỉ id của key và 4 ký tự cuối.
+ */
+export interface OndoAccountRef {
+  venue: typeof Venue.ondo;
+  /** id trong DB. */
+  id: string;
+  ondoAccountId: string;
+  apiKeyId: string;
+  apiKeyName: string;
+  last4: string;
+}
+
+/** Account của mọi sàn, phân biệt bằng `venue`. */
+export type VenueAccountRef = SodexAccountRef | OndoAccountRef;
+
+/** Account mà các cổng SoDEX nhận. Giữ tên cũ để mọi chỗ gọi hiện có không đổi. */
+export type AccountRef = SodexAccountRef;
 
 /** Fencing token: signer từ chối ký nếu epoch không còn là epoch hiện tại của shard. */
 export interface Fence {

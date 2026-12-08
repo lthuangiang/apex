@@ -74,6 +74,7 @@ import {
   type DepthCapScope,
   inDepthCapScope,
   parseDepthCapMarkets,
+  Venue,
 } from "@drift/shared";
 import {
   mmOrderContextSchema,
@@ -2976,13 +2977,16 @@ export class Engine {
         apiKeys,
         and(eq(apiKeys.sodexAccountId, sodexAccounts.id), eq(apiKeys.status, "active")),
       )
-      .where(eq(sodexAccounts.status, "connected"));
+      // Chỉ account SoDEX (DEC-421): account Ondo chưa có cổng đặt lệnh, không bao giờ vào snapshot nên không bước nào (đặt
+      // lệnh, đối soát, kiểm tra builder fee, stream) gọi HttpGateway hay signer cho nó.
+      .where(and(eq(sodexAccounts.status, "connected"), eq(sodexAccounts.venue, Venue.sodex)));
     const shardOfAccount = new Map<string, number>();
     for (const r of accountRows) {
       const shard = shardOf(r.account.id, shards);
       if (!owned.has(shard)) continue;
       shardOfAccount.set(r.account.id, shard);
       pushTo(snap.accounts, shard, {
+        venue: Venue.sodex,
         id: r.account.id,
         address: r.account.address as `0x${string}`,
         sodexAccountId: r.account.sodexAccountId,
@@ -3330,13 +3334,16 @@ export class Engine {
   }
 
   /**
-   * Chỗ DUY NHẤT chọn cổng đặt lệnh theo `mode` của bot (DEC-105). Bot paper nhận PaperGateway và account có cờ
-   * `paper`, nên kể cả khi bị gọi nhầm, HttpGateway cũng từ chối. Thiếu PaperGateway thì không chạy bot paper.
+   * Chỗ DUY NHẤT chọn cổng đặt lệnh theo `mode` và `venue` của bot (DEC-105, DEC-421). Bot paper nhận PaperGateway và
+   * account có cờ `paper`, nên kể cả khi bị gọi nhầm, HttpGateway cũng từ chối. Thiếu PaperGateway thì không chạy bot
+   * paper. Bot không phải `sodex` (Ondo Perps) chưa có cổng (OndoGateway là P4, #675): không nạp, không gửi gì.
    */
   #gatewayFor(
     mode: string,
+    venue: string,
     account: AccountRef,
   ): { gateway: Gateway; account: AccountRef; paper: boolean } | null {
+    if (venue !== Venue.sodex || account.venue !== Venue.sodex) return null;
     if (mode === "live") return { gateway: this.#d.gateway, account, paper: false };
     if (mode === "paper" && this.#d.paper !== undefined)
       return { gateway: this.#d.paper, account: { ...account, paper: true }, paper: true };
@@ -3413,9 +3420,12 @@ export class Engine {
       this.#d.log.warn({ botId: bot.id, strategy: bot.strategy }, "unknown strategy");
       return undefined;
     }
-    const route = this.#gatewayFor(bot.mode, account);
+    const route = this.#gatewayFor(bot.mode, bot.venue, account);
     if (route === null) {
-      this.#d.log.warn({ botId: bot.id, mode: bot.mode }, "no gateway for bot mode");
+      this.#d.log.warn(
+        { botId: bot.id, mode: bot.mode, venue: bot.venue },
+        bot.venue === Venue.sodex ? "no gateway for bot mode" : "venue not supported; bot not loaded",
+      );
       return undefined;
     }
     // Cờ theo tài khoản chỉ chặn bot đang muốn CHẠY (starting / running / resuming). Bot đang pausing / stopping vẫn
