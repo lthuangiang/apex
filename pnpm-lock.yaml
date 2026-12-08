@@ -467,6 +467,9 @@ importers:
       '@drift/hyperliquid':
         specifier: workspace:*
         version: link:../../packages/hyperliquid
+      '@drift/ondo':
+        specifier: workspace:*
+        version: link:../../packages/ondo
       '@drift/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime

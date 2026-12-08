@@ -13,6 +13,7 @@
   "dependencies": {
     "@drift/db": "workspace:*",
     "@drift/hyperliquid": "workspace:*",
+    "@drift/ondo": "workspace:*",
     "@drift/runtime": "workspace:*",
     "@drift/shared": "workspace:*",
     "@drift/sodex": "workspace:*",

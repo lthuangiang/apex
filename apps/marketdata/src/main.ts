@@ -10,6 +10,7 @@ import {
   liveCopyBots,
 } from "@drift/db";
 import { chargedFetch, HlUserFillsStream, HyperliquidClient } from "@drift/hyperliquid";
+import { OndoRestClient, OndoWsClient } from "@drift/ondo";
 import { Lease, runAsLeader } from "@drift/runtime";
 import {
   AppError,
@@ -54,6 +55,8 @@ import {
   topVolumeMarkets,
 } from "./mm-cost-store";
 import { MmRawRecorder } from "./mm-raw";
+import { loadOndoMarketdataConfig, ondoIngestEnabled } from "./ondo-config";
+import { OndoIngest } from "./ondo-ingest";
 import { SodexBookRelay } from "./sodex-book";
 import { srBookResponder } from "./sr-book";
 import { backfillSymbols, startLeaderFeedsThenBackfill, type CancelFlag } from "./startup";
@@ -90,6 +93,8 @@ const env = z
   })
   .parse(process.env);
 const log = pino({ level: env.LOG_LEVEL, base: { service: "marketdata" } });
+// Ondo Perps (DEC-421, #676): dữ liệu public, sau công tắc `ONDO_ENABLED` (mặc định tắt). Sai cấu hình thì dừng ngay.
+const ondo = loadOndoMarketdataConfig(process.env);
 // SoDEX Debugger (DEC-309): ghi mọi lời gọi SoDEX (hàng đợi trong bộ nhớ, pool DB riêng, không chặn).
 const sodexCalls = createSodexCallRecorder({
   service: "marketdata",
@@ -675,13 +680,45 @@ function launch(attempt = 0) {
   });
 }
 
+// Ondo chạy riêng với phần SoDEX: SoDEX khởi động lỗi (và thử lại) không làm dừng dữ liệu Ondo, và ngược lại.
+let ondoIngest: OndoIngest | null = null;
+function startOndo() {
+  if (!ondoIngestEnabled(ondo) || ondoIngest !== null) return;
+  // Chỉ endpoint public: không signer. Bucket theo IP ra ngoài, tách khỏi bucket theo account của engine.
+  const ondoRest = new OndoRestClient({
+    baseUrl: ondo.ONDO_REST_URL,
+    rateLimit: new RedisRateLimitStore(redis),
+    bucketKey: `ondo:ip:${env.SODEX_EGRESS_KEY}`,
+  });
+  ondoIngest = new OndoIngest({
+    markets: ondo.ONDO_MARKETS,
+    rest: ondoRest,
+    openWs: (callbacks) => new OndoWsClient({ url: ondo.ONDO_WS_URL, callbacks }),
+    store: redis,
+    now: Date.now,
+    info: (detail, message) => {
+      log.info(detail, message);
+    },
+    warn: (detail, message) => {
+      log.warn(detail, message);
+    },
+  });
+  ondoIngest.start();
+}
+function stopOndo() {
+  ondoIngest?.stop();
+  ondoIngest = null;
+}
+
 const stopLeader = runAsLeader(new Lease(redis, "lease:marketdata"), {
   onLead: () => {
     leading = true;
+    startOndo();
     launch();
   },
   onLose: () => {
     leading = false;
+    stopOndo();
     if (startRetry !== null) clearTimeout(startRetry);
     startRetry = null;
     log.warn("marketdata lost leadership");
@@ -693,6 +730,7 @@ const stopLeader = runAsLeader(new Lease(redis, "lease:marketdata"), {
 });
 
 async function shutdown() {
+  stopOndo();
   await stopLeader();
   await nc.drain();
   await sodexCalls?.close();
