@@ -32,6 +32,7 @@ import { HttpGateway, NotSentError, httpSigner, marketInfo } from "./http-gatewa
 import { withLastUsed } from "./last-used";
 import { ENGINE_LOG_REDACT } from "./log";
 import { OndoGateway } from "./ondo-gateway";
+import { redisOndoMarket } from "./ondo-market";
 import { httpOndoSigner } from "./ondo-signer";
 import { OndoStreams } from "./ondo-streams";
 import { PaperGateway } from "./paper-gateway";
@@ -309,6 +310,8 @@ const ondo: OndoEngineDeps | undefined =
     : {
         gateway: new OndoGateway({ clientFor: (account) => ondoClientOf(account).rest }),
         streams: ondoStreams,
+        // Dữ liệu thị trường Ondo marketdata ghi Redis (DEC-423): rules, giá, sổ, nến, nguồn giá ngoài.
+        market: redisOndoMarket(redis),
       };
 const engine: Engine = new Engine({
   db,
@@ -458,6 +461,8 @@ const loop = (async () => {
       await syncStreams();
       // Stream Ondo + dead man's switch theo account có bot đang chạy (#675).
       ondoStreams?.sync(engine.activeOndoAccounts());
+      // Giá / sổ / nguồn giá ngoài của bot Ondo từ Redis (DEC-423); công tắc tắt thì không làm gì.
+      if (ondo !== undefined) await engine.pollOndoMarkets();
     } catch (error) {
       log.error({ err: error }, "engine tick failed");
     }

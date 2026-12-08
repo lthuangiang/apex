@@ -21,7 +21,7 @@ import { Redis } from "ioredis";
 import { GenericContainer, type StartedTestContainer } from "testcontainers";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { Engine } from "../src/engine";
+import { Engine, type OndoMarketReader } from "../src/engine";
 import type {
   AccountRef,
   AmendResult,
@@ -138,8 +138,52 @@ class FakeOndo extends Recorder<OndoAccountRef> implements OndoGatewayApi {
     this.marketsCancelled.push([...markets]);
     return Promise.resolve(markets.map((market) => ({ market, outcome: "ok" as const })));
   }
-  amend(): Promise<AmendResult> {
-    return Promise.reject(new Error("amend is not used by the engine in P4"));
+  readonly amends: { clOrdID: string; price?: string; version: number; postOnly: boolean }[] = [];
+  amendResult: (clOrdID: string) => AmendResult = (clOrdID) => ({
+    clOrdID,
+    outcome: "ok",
+    version: this.amends.filter((x) => x.clOrdID === clOrdID).length,
+  });
+  amend(
+    a: OndoAccountRef,
+    o: { clOrdID: string; price?: string; version: number; postOnly: boolean },
+  ): Promise<AmendResult> {
+    this.accounts.push(`${a.venue}:${a.id}`);
+    this.amends.push({
+      clOrdID: o.clOrdID,
+      ...(o.price === undefined ? {} : { price: o.price }),
+      version: o.version,
+      postOnly: o.postOnly,
+    });
+    return Promise.resolve(this.amendResult(o.clOrdID));
+  }
+}
+
+/** Dữ liệu thị trường Ondo giả (thay Redis của marketdata, DEC-423). */
+class FakeOndoMarket implements OndoMarketReader {
+  feedState: "open" | "closed" | "unknown" = "open";
+  lastPrice: { price: string; at: number } | null = null;
+  top: { bid: string; ask: string; at: number } | null = null;
+  rules(market: string) {
+    return Promise.resolve(market === MARKET ? rules : undefined);
+  }
+  last() {
+    return Promise.resolve(this.lastPrice);
+  }
+  book() {
+    return Promise.resolve(this.top);
+  }
+  depthTop() {
+    const t = this.top;
+    return Promise.resolve(
+      t === null ? null : { bid: t.bid, ask: t.ask, bidNotional: "50000", askNotional: "50000" },
+    );
+  }
+  candles() {
+    return Promise.resolve([]);
+  }
+  feed() {
+    return Promise.resolve(this.feedState);
   }
 }
 
@@ -180,7 +224,13 @@ function newRedis() {
   return r;
 }
 
-function makeEngine(sodex: FakeSodex, ondo: FakeOndo, ondoEnabled: boolean, workerId = "w1") {
+function makeEngine(
+  sodex: FakeSodex,
+  ondo: FakeOndo,
+  ondoEnabled: boolean,
+  workerId = "w1",
+  market: OndoMarketReader = new FakeOndoMarket(),
+) {
   const e = new Engine({
     db,
     redis: newRedis(),
@@ -190,10 +240,11 @@ function makeEngine(sodex: FakeSodex, ondo: FakeOndo, ondoEnabled: boolean, work
     now: () => clock,
     leaseTtlMs: 30_000,
     shards: SHARDS,
-    rules: () => Promise.resolve(rules),
+    // SoDEX không có market Ondo: rules của bot Ondo chỉ đến từ `md:instr:ondo` (DEC-423).
+    rules: (m) => Promise.resolve(m === MARKET ? undefined : rules),
     feeCheckMs: 0,
     ondoEnabled,
-    ondo: { gateway: ondo },
+    ondo: { gateway: ondo, market },
   });
   engines.push(e);
   return e;
@@ -275,13 +326,15 @@ async function insertBot(
   account: { venue?: "ondo"; ondoAccountId?: string; sodexAccountId?: string },
   market: string,
   state: string,
+  strategy: "futures_grid" | "volume_maker" = "futures_grid",
+  config: Record<string, unknown> = gridConfig(market),
 ) {
   const [bot] = await db
     .insert(bots)
     .values({
       userId,
       ...account,
-      strategy: "futures_grid",
+      strategy,
       market,
       engine: "perps",
       name: "Grid",
@@ -296,7 +349,7 @@ async function insertBot(
       version: 1,
       paramSource: "manual",
       status: "active",
-      config: gridConfig(market),
+      config,
     })
     .returning();
   await db
@@ -555,6 +608,92 @@ describe("engine with Ondo bots (#675)", () => {
     expect(b?.reasonCode).toBe(ReasonCode.apiKeyDeleted);
     // Account đã xoá key không được nạp: không có lời gọi Ondo nào cho account đó.
     expect(ondo.accounts).not.toContain(`ondo:${accountId}`);
+    await e.stop();
+  });
+});
+
+async function seedOndoMaker() {
+  const { accountId, userId } = await seedOndoBot("active", "stopped");
+  const botId = await insertBot(
+    userId,
+    { venue: "ondo", ondoAccountId: accountId },
+    MARKET,
+    "starting",
+    "volume_maker",
+    { market: MARKET, leverage: 2, orderSize: "20", quoteLevel: 0, costBudget: "50" },
+  );
+  return { botId, accountId };
+}
+
+describe("Market Making on Ondo (#677, DEC-423)", () => {
+  // Lệnh mở của test này không làm các test sau (đối soát theo account) thấy account Ondo cũ.
+  afterEach(async () => {
+    await db.execute(
+      sql`update orders set status = 'cancelled' where status in ('open', 'unknown')`,
+    );
+  });
+
+  /** Vài giây của vòng main.ts: dữ liệu Ondo từ Redis rồi tick, mỗi giây một lần; sổ giả mang giờ mới mỗi giây. */
+  async function seconds(e: Engine, md: FakeOndoMarket, n: number) {
+    for (let i = 0; i < n; i += 1) {
+      clock += 1_000;
+      if (md.top !== null) md.top = { ...md.top, at: clock };
+      await e.pollOndoMarkets();
+      await e.tick();
+    }
+  }
+
+  it("quotes with md:instr rules, amends a small move and falls back to cancel when amend fails", async () => {
+    const sodex = new FakeSodex();
+    const ondo = new FakeOndo();
+    const md = new FakeOndoMarket();
+    const { botId } = await seedOndoMaker();
+    const e = makeEngine(sodex, ondo, true, "w1", md);
+    md.lastPrice = { price: "100.00", at: clock };
+    md.top = { bid: "99.98", ask: "100.02", at: clock };
+    await seconds(e, md, 6);
+    const first = ondo.received.filter((o) => o.tag.startsWith("vm:"));
+    expect(first.map((o) => [o.side, o.price, o.timeInForce])).toEqual([
+      ["buy", "99.99", "GTX"],
+      ["sell", "100.01", "GTX"],
+    ]);
+    // Giá chỉ đổi 2 tick (< 10 bp): sửa giá tại chỗ, không huỷ, không đặt mới.
+    md.top = { bid: "100.00", ask: "100.04", at: clock };
+    await seconds(e, md, 4);
+    expect(ondo.amends.map((a) => [a.price, a.version, a.postOnly])).toEqual([
+      ["100.01", 0, true],
+      ["100.03", 0, true],
+    ]);
+    expect(ondo.cancelled).toEqual([]);
+    const bid = (await ordersOf(botId)).find((o) => o.clOrdId === first[0]?.clOrdID);
+    expect(Number(bid?.price)).toBe(100.01);
+    // Lần sửa sau dùng version Ondo trả về; sàn từ chối thì huỷ lệnh đó.
+    ondo.amendResult = (clOrdID) => ({
+      clOrdID,
+      outcome: "rejected",
+      code: "post_only_has_match",
+      message: null,
+    });
+    md.top = { bid: "100.01", ask: "100.05", at: clock };
+    await seconds(e, md, 4);
+    expect(ondo.amends.slice(2).map((a) => a.version)).toEqual([1, 1]);
+    expect(new Set(ondo.cancelled)).toEqual(new Set(first.map((o) => o.clOrdID)));
+    expect(sodex.received).toEqual([]);
+    await e.stop();
+  });
+
+  it("does not quote while the price feed is closed", async () => {
+    const sodex = new FakeSodex();
+    const ondo = new FakeOndo();
+    const md = new FakeOndoMarket();
+    md.feedState = "closed";
+    const { botId } = await seedOndoMaker();
+    const e = makeEngine(sodex, ondo, true, "w1", md);
+    md.lastPrice = { price: "100.00", at: clock };
+    md.top = { bid: "99.98", ask: "100.02", at: clock };
+    await seconds(e, md, 8);
+    expect(ondo.received).toEqual([]);
+    expect((await botOf(botId))?.state).toBe("running");
     await e.stop();
   });
 });

@@ -103,6 +103,8 @@ import {
   type BookTop,
   type MarketRules,
   type MarketSnapshot,
+  type MinuteCandle,
+  ONDO_AMEND_MAX_BP,
   type StepContext,
   type StrategyAction,
   type StrategyEvent,
@@ -756,6 +758,27 @@ export interface OndoEngineDeps {
    * stream của account đã login và Ondo đã ack cả hai kênh (DEC-422). Không truyền (test) thì coi như luôn sẵn sàng.
    */
   streams?: UserStreams<OndoAccountRef>;
+  /**
+   * Dữ liệu thị trường Ondo do marketdata ghi Redis (`md:*:ondo:<SYM>`, #676, DEC-423): quy tắc market, giá, sổ, nến, nguồn
+   * giá ngoài. Không truyền (test) thì bot Ondo không có rules / giá nên không đặt lệnh.
+   */
+  market?: OndoMarketReader;
+}
+
+/** Đọc dữ liệu thị trường Ondo (Redis) cho engine (DEC-423). Mọi hàm trả null / `unknown` khi thiếu hoặc đọc lỗi. */
+export interface OndoMarketReader {
+  /** Quy tắc market từ `md:instr` (`ondoMarketRules`). */
+  rules(market: string): Promise<MarketRules | undefined>;
+  /** Giá khớp gần nhất (`md:last`). */
+  last(market: string): Promise<{ price: string; at: number } | null>;
+  /** Giá mua / bán tốt nhất (`md:book`), `at` = lúc marketdata nhận. */
+  book(market: string): Promise<{ bid: string; ask: string; at: number } | null>;
+  /** Đỉnh sổ 10 mức (`md:depth`) như `orderbook` của SoDEX. */
+  depthTop(market: string): Promise<BookTop | null>;
+  /** Nến 1 phút đã đóng (`md:candles`), cũ → mới. */
+  candles(market: string): Promise<MinuteCandle[]>;
+  /** Nguồn giá ngoài (`md:feed`); thiếu khoá = `unknown`. */
+  feed(market: string): Promise<"open" | "closed" | "unknown">;
 }
 
 export interface UserStreams<A extends VenueAccountRef = AccountRef> {
@@ -2208,9 +2231,12 @@ export class Engine {
     if (every !== undefined) {
       // Nhịp dữ liệu tính theo từng bot: nhiều bot (kể cả của khách khác) cùng market đều nhận được.
       const due = at - (this.#snapshotFed.get(r.botId) ?? 0) >= every;
-      const market = due ? await this.#snapshot(r.market, at) : null;
+      const market = due ? await this.#snapshot(r.market, at, r.account.venue) : null;
       if (due) this.#snapshotFed.set(r.botId, at);
-      await this.#feed(r, market === null ? { type: "timer", at } : { type: "timer", at, market });
+      await this.#feed(
+        r,
+        this.#withFeed(r, market === null ? { type: "timer", at } : { type: "timer", at, market }),
+      );
       return;
     }
     const booksEvery = BOOKS_EVERY_MS[r.strategy];
@@ -2290,16 +2316,97 @@ export class Engine {
    * Nến 1 phút đã đóng (`candles_1m`, marketdata ghi) + đỉnh sổ lệnh cho Volume Farm. Mỗi market đọc SoDEX tối đa
    * mỗi `FARM_SNAPSHOT_MS`; các bot khác cùng market dùng chung bản đã đọc.
    */
-  async #snapshot(market: string, at: number): Promise<MarketSnapshot> {
+  async #snapshot(market: string, at: number, venue: Venue = Venue.sodex): Promise<MarketSnapshot> {
     const hit = this.#snapshots.get(market);
     if (hit !== undefined && at - hit.at < FARM_SNAPSHOT_MS) return hit.snap;
     const loading = this.#snapshotLoads.get(market);
     if (loading !== undefined) return loading;
-    const load = this.#loadSnapshot(market, at).finally(() => {
+    const load = (
+      venue === Venue.ondo ? this.#loadOndoSnapshot(market, at) : this.#loadSnapshot(market, at)
+    ).finally(() => {
       this.#snapshotLoads.delete(market);
     });
     this.#snapshotLoads.set(market, load);
     return load;
+  }
+
+  /**
+   * Bản Ondo của `#loadSnapshot` (DEC-423): nến 1 phút và đỉnh sổ 10 mức từ Redis (`md:candles` / `md:depth`), không đọc
+   * `candles_1m` hay REST SoDEX. Market Ondo có tên riêng (`NVDA-USD.P`) nên dùng chung cache với SoDEX không lẫn.
+   */
+  async #loadOndoSnapshot(market: string, at: number): Promise<MarketSnapshot> {
+    const reader = this.#d.ondo?.market;
+    const [candles, book] =
+      reader === undefined
+        ? [[], null]
+        : await Promise.all([
+            reader.candles(market).catch((): MinuteCandle[] => []),
+            reader.depthTop(market).catch(() => null),
+          ]);
+    const snap: MarketSnapshot = { market, candles, book, bookAt: at };
+    this.#snapshots.set(market, { at, snap });
+    return snap;
+  }
+
+  /** Nguồn giá ngoài Ondo mới nhất theo market (`pollOndoMarkets`, DEC-423). */
+  readonly #ondoFeed = new Map<string, "open" | "closed" | "unknown">();
+  /** `at` của giá / sổ Ondo đã đưa vào engine theo market, để chỉ đưa bản mới. */
+  readonly #ondoLastAt = new Map<string, number>();
+  readonly #ondoBookAt = new Map<string, number>();
+
+  /**
+   * Nhịp đồng hồ của bot Ondo mang kèm nguồn giá ngoài lần đọc gần nhất. Market chưa đọc lần nào (bot vừa nạp trong vòng
+   * này) thì không gắn: chiến lược vẫn giữ không báo giá tới lần đọc đầu tiên (`feedGate`). Bot SoDEX: giữ nguyên.
+   */
+  #withFeed(r: Runner, e: Extract<StrategyEvent, { type: "timer" }>): StrategyEvent {
+    if (r.account.venue !== Venue.ondo) return e;
+    const feed = this.#ondoFeed.get(r.market);
+    return feed === undefined ? e : { ...e, feed };
+  }
+
+  /**
+   * Dữ liệu thị trường của bot Ondo (DEC-423): marketdata chỉ ghi Redis (không NATS), nên main.ts gọi hàm này mỗi giây.
+   * Giá khớp mới → `onPrice` (sự kiện `tick` như NATS `md.<market>.price`); sổ mới → `onFarmBook` / `onMmBook` như tin
+   * `md.<market>.book`; nguồn giá ngoài → gắn vào `timer`. Chỉ đọc market của bot Ondo đang nạp; công tắc tắt thì không làm
+   * gì.
+   */
+  async pollOndoMarkets(): Promise<void> {
+    const reader = this.#d.ondo?.market;
+    if (reader === undefined) return;
+    const markets = new Set(
+      [...this.#runners.values()]
+        .filter((r) => r.account.venue === Venue.ondo)
+        .map((r) => r.market),
+    );
+    for (const m of [...this.#ondoFeed.keys()]) if (!markets.has(m)) this.#ondoFeed.delete(m);
+    for (const market of markets) {
+      try {
+        const [feed, last, book] = await Promise.all([
+          reader.feed(market).catch(() => "unknown" as const),
+          reader.last(market).catch(() => null),
+          reader.book(market).catch(() => null),
+        ]);
+        this.#ondoFeed.set(market, feed);
+        if (book !== null && book.at > (this.#ondoBookAt.get(market) ?? -Infinity)) {
+          this.#ondoBookAt.set(market, book.at);
+          const msg: MmBookMessage = {
+            s: market,
+            b: book.bid,
+            a: book.ask,
+            E: book.at,
+            at: book.at,
+          };
+          this.onFarmBook(msg, book.at);
+          await this.onMmBook(msg, book.at);
+        }
+        if (last !== null && last.at > (this.#ondoLastAt.get(market) ?? -Infinity)) {
+          this.#ondoLastAt.set(market, last.at);
+          await this.onPrice(market, last.price, last.at);
+        }
+      } catch (error) {
+        this.#d.log.warn({ err: error, market }, "ondo market data step failed");
+      }
+    }
   }
 
   async #loadSnapshot(market: string, at: number): Promise<MarketSnapshot> {
@@ -3848,8 +3955,13 @@ export class Engine {
       for (const t of newsTrades(savedState as NewsSignalState))
         if (t.status !== "closed" && !markets.includes(t.market)) markets.push(t.market);
     const rules: Record<string, MarketRules> = {};
+    // Bot Ondo (DEC-423): tick / bước size / min size từ `md:instr:ondo:<SYM>`, không bao giờ từ SoDEX.
+    const ondoMarket = bot.venue === Venue.ondo ? this.#d.ondo?.market : undefined;
     for (const m of markets) {
-      const rr = await this.#d.rules(m);
+      const rr =
+        bot.venue === Venue.ondo
+          ? await ondoMarket?.rules(m).catch(() => undefined)
+          : await this.#d.rules(m);
       if (rr !== undefined) rules[m] = rr;
     }
     // Đòn bẩy đã được SoDEX xác nhận cho đúng version này trước lần nạp lại: đọc lại SoDEX, khớp thì không ghi lại.
@@ -3882,6 +3994,10 @@ export class Engine {
         decisionPayload: true,
         ...(this.#d.feeRate === undefined
           ? { takerFeeRate: this.#feeRateOf(bot, config, rules, route, builderRate, true) }
+          : {}),
+        // Ondo (DEC-423): sửa giá lệnh đang nằm sổ khi giá chỉ đổi nhỏ, rút báo giá quanh lúc nguồn giá ngoài mở lại.
+        ...(route.account.venue === Venue.ondo
+          ? { venueOpts: { amendMaxBp: ONDO_AMEND_MAX_BP, feedGate: true } }
           : {}),
       },
       awaitingFirstAck: bot.state === BotState.starting,
@@ -4984,6 +5100,7 @@ export class Engine {
     const binanceAt = source?.event.type === "fair" ? source.event.binanceAt : undefined;
     if (cancels.length > 0) await this.#cancel(r, cancels, binanceAt);
     for (const a of actions) if (a.type === "modifyStop") await this.#modifyStop(r, a, at);
+    for (const a of actions) if (a.type === "amend") await this.#amend(r, a, at);
     // Chốt cứng: lệnh Perps mở vị thế không bao giờ được gửi khi SoDEX chưa xác nhận đòn bẩy của bot.
     if (!r.leverageSet && places.some((o) => o.engine === "perps" && !o.reduceOnly)) {
       const lev = await this.#ensureLeverage(r, at);
@@ -5584,6 +5701,70 @@ export class Engine {
       );
       await this.#feed(r, { type: "orderReject", at, clOrdID: a.clOrdID, code: res.code });
     }
+  }
+
+  /** `version` hiện tại của lệnh Ondo đã sửa giá (id dòng `orders` → số lần đã sửa, DEC-423); thiếu = 0 (chưa sửa). */
+  readonly #amendVersions = new Map<string, number>();
+
+  /**
+   * Sửa giá một lệnh đang nằm sổ (DEC-423, chỉ cổng có `amend`, tức Ondo). Không bao giờ gửi lại (quy tắc 1.7): mọi kết quả
+   * khác `ok` (cổng không hỗ trợ, lệnh không còn mở trong sổ của DeskLabs, sàn từ chối, sai version, chưa gửi được, không
+   * rõ) báo `orderReject` kèm `amendFailed` để chiến lược huỷ rồi đặt lại. Sai version thì nhớ version sàn vừa trả cho lần
+   * sau.
+   */
+  async #amend(
+    r: Runner,
+    a: Extract<StrategyAction, { type: "amend" }>,
+    at: number,
+  ): Promise<void> {
+    const fail = (code: string) =>
+      this.#feed(r, { type: "orderReject", at, clOrdID: a.clOrdID, code, amendFailed: true });
+    const amend = r.gateway.amend;
+    if (amend === undefined) {
+      await fail("AMEND_UNSUPPORTED");
+      return;
+    }
+    const [row] = await this.#d.db
+      .select()
+      .from(orders)
+      .where(and(this.#orderAccount(r.account.id), eq(orders.clOrdId, a.clOrdID)))
+      .limit(1);
+    if (row?.status !== "open" || row.price === null) {
+      await fail("AMEND_ORDER_NOT_OPEN");
+      return;
+    }
+    const res = await amend.call(
+      r.gateway,
+      r.account,
+      {
+        clOrdID: a.clOrdID,
+        market: row.market,
+        price: a.price,
+        version: this.#amendVersions.get(row.id) ?? 0,
+        postOnly: row.timeInForce === "GTX",
+      },
+      { shard: r.shard, epoch: r.epoch },
+    );
+    if (res.outcome === "ok") {
+      this.#amendVersions.set(row.id, res.version);
+      await this.#fenced(r, (tx) =>
+        tx.update(orders).set({ price: a.price }).where(eq(orders.id, row.id)),
+      );
+      return;
+    }
+    if (res.outcome === "version_mismatch" && res.order !== null)
+      this.#amendVersions.set(row.id, res.order.version);
+    this.#d.log.warn(
+      { botId: r.botId, clOrdID: a.clOrdID, outcome: res.outcome },
+      "amend not done; cancelling instead",
+    );
+    await fail(
+      res.outcome === "rejected" || res.outcome === "not_sent"
+        ? res.code
+        : res.outcome === "version_mismatch"
+          ? "AMEND_VERSION_MISMATCH"
+          : "UNKNOWN",
+    );
   }
 
   /** Lúc sớm nhất được huỷ lại của account đang trong nấc chờ (huỷ bị từ chối cả request); null = huỷ được ngay. */

@@ -111,6 +111,8 @@ const ondoCtx: StepContext = {
   takerFeeRate: "0.000475",
   venueOpts: { amendMaxBp: ONDO_AMEND_MAX_BP, feedGate: true },
 };
+/** Cùng ctx, không có phần riêng của Ondo (bot SoDEX). */
+const sodexCtx: StepContext = (({ venueOpts: _ondoOnly, ...rest }) => rest)(ondoCtx);
 const vmCfg = (over: Partial<VolumeMakerConfig> = {}): VolumeMakerConfig =>
   volumeMakerSchema.parse({
     market: M,
@@ -175,10 +177,11 @@ describe("Market Making on Ondo", () => {
     const byDistance = vmCfg({ quoteLevel: undefined, distanceBp: "1" });
     const gated = vmRun(byDistance, [{ type: "tick", at: 0, market: M, price: "180.00" }]);
     expect((gated.all[0] ?? []).some((a) => a.type === "place")).toBe(false);
-    const sodex = vmRun(byDistance, [{ type: "tick", at: 0, market: M, price: "180.00" }], {
-      ...ondoCtx,
-      venueOpts: undefined,
-    });
+    const sodex = vmRun(
+      byDistance,
+      [{ type: "tick", at: 0, market: M, price: "180.00" }],
+      sodexCtx,
+    );
     expect((sodex.all[0] ?? []).some((a) => a.type === "place")).toBe(true);
   });
 
@@ -199,6 +202,17 @@ describe("Market Making on Ondo", () => {
     expect(s.orders[vmId("vm:1:bid")]).toMatchObject({ status: "live", price: "180.01" });
   });
 
+  it("keeps a quote whose price did not change (no request)", () => {
+    const c = vmCfg();
+    const { all, s } = vmRun(c, [
+      { type: "tick", at: 0, market: M, price: "180.00" },
+      book(3_000, "179.98", "180.02"),
+      book(6_100, "179.98", "180.02"),
+    ]);
+    expect(all[2]?.filter((a) => a.type !== "log")).toEqual([]);
+    expect(s.orders[vmId("vm:1:bid")]?.status).toBe("live");
+  });
+
   it("cancels and replaces when the move is above the amend threshold", () => {
     const c = vmCfg();
     // 180 × 10 bp = 0.18: a 0.30 jump is too far to amend.
@@ -214,7 +228,6 @@ describe("Market Making on Ondo", () => {
 
   it("never amends on SoDEX (no venue options)", () => {
     const c = vmCfg();
-    const sodexCtx: StepContext = { ...ondoCtx, venueOpts: undefined };
     const { all } = vmRun(
       c,
       [
@@ -304,7 +317,7 @@ const vfCfg = (over: Partial<VolumeFarmConfig> = {}): VolumeFarmConfig =>
   });
 
 describe("Volume Builder weekly cost cap on Ondo", () => {
-  const vfCtx: StepContext = { ...ondoCtx, botId: "ondo-vf", venueOpts: undefined };
+  const vfCtx: StepContext = { ...sodexCtx, botId: "ondo-vf" };
   const tue = Date.UTC(2026, 11, 8, 1);
 
   it("adds fill fees to the current reward week and resets the next week", () => {
@@ -348,9 +361,9 @@ describe("Volume Builder weekly cost cap on Ondo", () => {
       week: { start: ondoWeekStart(tue), fees: "0.99" },
     };
     expect(
-      volumeFarm.step(c, below, { type: "timer", at: tue }, vfCtx).actions.some(
-        (a) => a.type === "pause",
-      ),
+      volumeFarm
+        .step(c, below, { type: "timer", at: tue }, vfCtx)
+        .actions.some((a) => a.type === "pause"),
     ).toBe(false);
     const old = { ...volumeFarm.initialState(c), week: { start: ondoWeekStart(tue), fees: "5" } };
     expect(

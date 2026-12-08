@@ -878,10 +878,11 @@ function quote(
       }
   }
   // DEC-423 (chỉ Ondo, `ctx.venueOpts.amendMaxBp`): lệnh đang sống cùng phía, cùng vai trò, cùng khối lượng, chưa khớp gì,
-  // mà giá mới chỉ cách giá cũ ≤ `amendMaxBp` của giá giữa thì sửa giá tại chỗ thay vì huỷ rồi đặt lại. Ghép trước bước
+  // mà giá mới chỉ cách giá cũ ≤ `amendMaxBp` của giá giữa thì sửa giá tại chỗ thay vì huỷ rồi đặt lại; đúng giá cũ thì giữ
+  // nguyên (không gửi gì, giữ chỗ trong hàng chờ). Ghép trước bước
   // DEC-257 để phía đó không bị coi là "còn lệnh mở chưa xác nhận huỷ"; các chốt bên dưới vẫn áp cho lệnh mới, lệnh mới bị
   // bỏ thì lệnh cũ quay lại bị huỷ như thường.
-  const amends = new Map<string, string>();
+  const amends = new Map<string, { oldId: string; same: boolean }>();
   const amendMaxBp = ctx.venueOpts?.amendMaxBp;
   if (amendMaxBp !== undefined && amendMaxBp > 0 && s.positionStuck !== true) {
     const limit = mid.mul(amendMaxBp).div(10_000);
@@ -896,7 +897,6 @@ function quote(
           o.role === "open" &&
           o.side === p.side &&
           dec(o.price).gt(0) &&
-          !dec(o.price).eq(p.price ?? "0") &&
           dec(o.price)
             .sub(p.price ?? "0")
             .abs()
@@ -907,7 +907,7 @@ function quote(
       if (hit === undefined) continue;
       kept.add(hit[0]);
       orders[hit[0]] = hit[1];
-      amends.set(p.clOrdID, hit[0]);
+      amends.set(p.clOrdID, { oldId: hit[0], same: dec(hit[1].price).eq(p.price) });
     }
   }
   // Huỷ rồi mới đặt (DEC-257): huỷ và đặt cùng lúc thì lệnh cũ có thể khớp trong lúc lệnh huỷ đang đi,
@@ -959,7 +959,7 @@ function quote(
   // DEC-423: lệnh mới còn sau mọi chốt → sửa giá lệnh cũ (không đặt lệnh mới); bị chốt bỏ → lệnh cũ bị huỷ như thường và
   // phía đó không đặt lệnh mở mới trong lần này (DEC-253 / DEC-257).
   const amendActions: StrategyAction[] = [];
-  for (const [placeId, oldId] of amends) {
+  for (const [placeId, { oldId, same }] of amends) {
     const old = s.orders[oldId];
     if (old === undefined) continue;
     const i = places.findIndex((p) => p.clOrdID === placeId);
@@ -976,6 +976,7 @@ function quote(
       continue;
     }
     places.splice(i, 1);
+    if (same) continue;
     orders[oldId] = { ...old, price: p.price, since: at };
     amendActions.push({ type: "amend", clOrdID: oldId, price: p.price });
   }
@@ -1563,6 +1564,11 @@ function stepCore(
         const was = s.quotesPaused ?? null;
         if (hold) {
           const pulled = pullAll(housekeep(s, e.at), e.at);
+          // Chưa có lần đọc nguồn giá nào (engine vừa nạp bot): chỉ giữ, không ghi "Quotes paused".
+          if (s.feed == null)
+            return pulled.actions.length === 0
+              ? { actions: [], state: s }
+              : { actions: pulled.actions, state: pulled.state };
           if (was !== null) {
             // Đang giữ: chỉ gửi huỷ khi còn lệnh sống (fill / ack tới muộn), không ghi lại Decisions.
             if (pulled.actions.length === 0) return { actions: [], state: s };
