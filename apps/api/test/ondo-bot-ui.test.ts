@@ -47,7 +47,7 @@ beforeAll(async () => {
         signVerify: () => Promise.reject(new Error("not used")),
         remove: () => Promise.reject(new Error("not used")),
       },
-      reader: () => ({ getApiKeys: () => Promise.reject(new Error("not used")) }),
+      reader: () => ({ getAccount: () => Promise.reject(new Error("not used")) }),
       market: {
         instrument: (m) => Promise.resolve(state.instruments.get(m) ?? null),
         lastPrice: (m) =>

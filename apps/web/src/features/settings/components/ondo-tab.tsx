@@ -125,11 +125,13 @@ function saveError(error: unknown): SaveError {
   if (!(error instanceof ApiError)) return "generic";
   const reason = error.details.reason;
   if (error.code === "ONDO_KEY_SCOPE_INVALID")
-    return reason === "transfer_scope"
-      ? "transferScope"
-      : reason === "missing_trade"
-        ? "missingTrade"
-        : "notListed";
+    return reason === "account_disabled"
+      ? "rejected"
+      : reason === "transfer_scope"
+        ? "transferScope"
+        : reason === "missing_trade"
+          ? "missingTrade"
+          : "notListed";
   if (error.code === "STATE_CONFLICT" && reason === "key_exists") return "exists";
   if (error.code === "ONDO_REJECTED") return "rejected";
   if (error.code === "VALIDATION_FAILED") return "format";
