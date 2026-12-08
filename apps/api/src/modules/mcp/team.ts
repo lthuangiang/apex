@@ -24,7 +24,19 @@ import {
   type TeamUserBots,
   decisionDisplayName,
 } from "@drift/shared";
-import { and, asc, desc, eq, gte, inArray, isNull, lte, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 
 import { needsAttentionOf } from "../bots/position-mismatch";
 
@@ -494,7 +506,8 @@ export async function teamUnknownOrders(
   input: { userId?: string | undefined; cursor?: string | undefined; limit: number },
 ): Promise<TeamUnknownOrders> {
   const now = deps.now();
-  const conds: SQL[] = [eq(orders.status, OrderStatus.unknown)];
+  // Chỉ lệnh SoDEX (lệnh Ondo `unknown` engine tự đối soát theo `client:<id>`; P8 #679 mới đưa vào đây, DEC-422).
+  const conds: SQL[] = [eq(orders.status, OrderStatus.unknown), isNotNull(orders.sodexAccountId)];
   if (input.userId !== undefined) conds.push(eq(bots.userId, input.userId));
   // Con trỏ (thời điểm cắt tới mili giây, id): không sót lệnh cùng mili giây (DB lưu micro giây).
   const t = sql`date_trunc('milliseconds', ${orders.createdAt})`;

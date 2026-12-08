@@ -9,7 +9,7 @@ import {
   type PlatformStats,
   type StatsInsight,
 } from "@drift/shared";
-import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 
 import { needsAttentionSql } from "../bots/position-mismatch";
 import { netCostPerMillion } from "../bots/service";
@@ -151,7 +151,15 @@ export async function statsOverview(
     })
     .from(orders)
     .innerJoin(bots, eq(bots.id, orders.botId))
-    .where(and(live, gte(orders.createdAt, from), sql`${orders.tag} not like '%:sl'`))
+    // Chỉ lệnh SoDEX (lệnh Ondo có `ondo_account_id`, P8 #679 mới gộp, DEC-422).
+    .where(
+      and(
+        live,
+        isNotNull(orders.sodexAccountId),
+        gte(orders.createdAt, from),
+        sql`${orders.tag} not like '%:sl'`,
+      ),
+    )
     .groupBy(bots.strategy);
   const fillRows = await db
     .select({

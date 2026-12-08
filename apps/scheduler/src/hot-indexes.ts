@@ -33,6 +33,13 @@ export const HOT_INDEXES: readonly ConcurrentIndex[] = [
     name: "orders_bot_filled_status_idx",
     create: `CREATE INDEX CONCURRENTLY IF NOT EXISTS "orders_bot_filled_status_idx" ON "orders" USING btree ("bot_id") WHERE "orders"."status" IN ('filled', 'partially_filled')`,
   },
+  {
+    // Lệnh Ondo Perps (#675, DEC-422): khoá duy nhất `(ondo_account_id, cl_ord_id)` như `orders_account_cl_ord_key` của
+    // lệnh SoDEX. Engine tra / cập nhật lệnh Ondo theo cặp này và `insert … on conflict do nothing` dựa vào nó để không
+    // ghi trùng clOrdID. Lúc tạo chưa có dòng Ondo nào nên build chỉ quét bảng, không chặn ghi.
+    name: "orders_ondo_account_cl_ord_key",
+    create: `CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "orders_ondo_account_cl_ord_key" ON "orders" USING btree ("ondo_account_id", "cl_ord_id") WHERE "orders"."ondo_account_id" IS NOT NULL`,
+  },
 ];
 
 /** Tạo các index của #668 nếu thiếu (xem `ensureConcurrentIndexes`). Thiếu index chỉ chậm hơn, không sai kết quả. */

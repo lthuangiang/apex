@@ -9437,7 +9437,7 @@ describe("lost fills (DEC-303)", () => {
     expect(await fees()).toBeCloseTo(0.02, 10);
     // Lệnh không còn trong lịch sử REST; trade: phần đã ghi (0.02) + phần mới (0.03), còn nằm trên sổ một phần.
     const t1 = { ...trade("1"), fee: "0.02" };
-    const t2 = { ...trade("1"), fee: "0.03", tradeId: t1.tradeId + 1n };
+    const t2 = { ...trade("1"), fee: "0.03", tradeId: (t1.tradeId as bigint) + 1n };
     gw.trades.set(id, [t1, t2]);
     clock += 16_000;
     await e.tick();

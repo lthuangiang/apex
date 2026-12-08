@@ -19,7 +19,7 @@ import {
   ErrorCode,
   preferencesBodySchema,
 } from "@drift/shared";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { AuditAction, audit } from "../../lib/audit";
@@ -112,7 +112,8 @@ export function registerProfileRoutes(
       .from(orders)
       .innerJoin(bots, eq(bots.id, orders.botId))
       .leftJoin(fills, eq(fills.orderId, orders.id))
-      .where(eq(bots.userId, auth.userId))
+      // Chỉ lệnh SoDEX: fill Ondo nằm ở `ondo_fills` (P8 #679 chuyển sang `venue_fills`, DEC-422).
+      .where(and(eq(bots.userId, auth.userId), isNotNull(orders.sodexAccountId)))
       .orderBy(asc(orders.submittedAt));
     const header = [
       "submitted_at",

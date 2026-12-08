@@ -383,11 +383,21 @@ export async function copyClashes(
   return out;
 }
 
+/**
+ * Id account SoDEX của bot cho các đường chỉ có ở SoDEX (Start checks, Start again, sửa đòn bẩy). Bot Ondo (#675,
+ * DEC-422) chưa có các đường này ở api (P8 #679) và chưa có đường tạo nào: coi như không tìm thấy.
+ */
+function sodexAccountIdOf(b: { sodexAccountId: string | null }): string {
+  if (b.sodexAccountId === null) throw new AppError(ErrorCode.botNotFound, "Bot not found.");
+  return b.sodexAccountId;
+}
+
 async function assertCopyMarketFree(
   deps: { db: Db | DbTx },
   own: typeof bots.$inferSelect,
 ): Promise<void> {
-  if (own.mode !== "live") return;
+  // Chặn copy trùng market chỉ xét bot SoDEX (bot Ondo không có Copy Trade, #675).
+  if (own.mode !== "live" || own.sodexAccountId === null) return;
   const [v] = await deps.db
     .select({ config: botVersions.config })
     .from(botVersions)
@@ -1103,7 +1113,10 @@ export async function botDetail(deps: BotDeps, userId: string, botId: string): P
           // (account, clOrdID) đi qua index orders_account_cl_ord_key; trang này poll mỗi 5 s.
           .where(
             and(
-              eq(orders.sodexAccountId, b.sodexAccountId),
+              // Bot Ondo: lệnh nằm theo `ondo_account_id` (#675, DEC-422).
+              b.sodexAccountId === null
+                ? eq(orders.ondoAccountId, b.ondoAccountId ?? "")
+                : eq(orders.sodexAccountId, b.sodexAccountId),
               inArray(orders.clOrdId, placedIds),
               eq(orders.botId, botId),
             ),
@@ -1350,7 +1363,7 @@ export async function startChecks(
   const [a] = await deps.db
     .select()
     .from(sodexAccounts)
-    .where(eq(sodexAccounts.id, b.sodexAccountId))
+    .where(eq(sodexAccounts.id, sodexAccountIdOf(b)))
     .limit(1);
   if (version === undefined || a === undefined)
     throw new AppError(ErrorCode.botNotFound, "Bot not found.");
@@ -1602,9 +1615,10 @@ export async function command(
       .set({ state: next, ...extra })
       .where(eq(bots.id, botId))
       .returning();
-    await tx
-      .insert(outbox)
-      .values({ topic: `user.${b.sodexAccountId}.bot`, payload: { botId, state: next } });
+    await tx.insert(outbox).values({
+      topic: `user.${b.sodexAccountId ?? b.ondoAccountId ?? ""}.bot`,
+      payload: { botId, state: next },
+    });
     // Mọi kiểm tra đã qua; từ COMMIT trở đi state mới (và event cho engine) có thể đã ghi (#316).
     markSideEffect();
     return u ?? b;
@@ -1678,7 +1692,7 @@ export async function startBot(
     async (tx, locked) => {
       if (locked.mode === "live") {
         await tx.execute(
-          sql`select pg_advisory_xact_lock(hashtext(${`bot_start:${locked.sodexAccountId}`}))`,
+          sql`select pg_advisory_xact_lock(hashtext(${`bot_start:${locked.sodexAccountId ?? locked.ondoAccountId ?? ""}`}))`,
         );
         await assertCopyMarketFree({ db: tx }, locked);
       }
@@ -1731,7 +1745,11 @@ export async function resumeBot(deps: BotDeps, userId: string, botId: string): P
     }
   }
   // Pause vì rủi ro: chỉ resume khi alert tương ứng đã đóng (daily loss: sang ngày mới; drawdown: về dưới giới hạn).
-  if (b.reasonCode === ReasonCode.riskDailyLoss || b.reasonCode === ReasonCode.riskDrawdown) {
+  // Bot Ondo không có rủi ro theo account (DEC-422): không có alert để chờ.
+  if (
+    b.sodexAccountId !== null &&
+    (b.reasonCode === ReasonCode.riskDailyLoss || b.reasonCode === ReasonCode.riskDrawdown)
+  ) {
     const kind = b.reasonCode === ReasonCode.riskDailyLoss ? "daily_loss" : "max_drawdown";
     const [open] = await deps.db
       .select({ id: riskAlerts.id })
@@ -2021,7 +2039,7 @@ async function rebalancingStartAgainPrecheck(
   const [a] = await deps.db
     .select()
     .from(sodexAccounts)
-    .where(eq(sodexAccounts.id, b.sodexAccountId))
+    .where(eq(sodexAccounts.id, sodexAccountIdOf(b)))
     .limit(1);
   if (a === undefined) throw rebalancingUnknown();
   let real: RealSpot;
@@ -2146,7 +2164,7 @@ export async function checkVersionConfig(
           fieldErrors: { [field]: ["locked"] },
         });
   }
-  await assertLeverageCap(deps, b.sodexAccountId, b.strategy, config);
+  await assertLeverageCap(deps, sodexAccountIdOf(b), b.strategy, config);
   // Giới hạn theo sổ lệnh (#590): chỉ bot tiền thật, chỉ khi bản sửa làm tăng tổng vị thế tối đa ở market nào đó (so với
   // version mới nhất). Sửa không tăng vốn không bao giờ bị chặn, bot đang chạy không bị dừng.
   if (b.mode !== "paper") {

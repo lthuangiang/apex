@@ -1,8 +1,11 @@
-import { ondoAccounts, type Db } from "@drift/db";
+import { bots, ondoAccounts, outbox, type Db } from "@drift/db";
 import type { OndoApiKey, OndoRestSignInput, OndoSigner } from "@drift/ondo";
 import {
   AppError,
+  applyReason,
   ErrorCode,
+  ReasonCode,
+  Venue,
   type OndoEnvironment,
   type OndoKeyConnectBody,
   type OndoKeyScopeRejectReason,
@@ -189,6 +192,9 @@ export async function deleteOndoKey(
   if (live.length === 0) throw new AppError(ErrorCode.notFound, "No Ondo key is connected.");
   markSideEffect();
   for (const r of live) {
+    // Tạm dừng bot Ondo của account trước khi xoá key (#675, DEC-422): engine thôi gửi lệnh, lệnh đang mở giữ nguyên.
+    // Engine cũng tự dừng bot có account mất key (đường dự phòng nếu bước xoá ở signer lỗi giữa chừng).
+    await pauseOndoBots(deps.db, r.id);
     await deps.signer.remove(r.id);
     await audit(deps.db, {
       userId,
@@ -198,6 +204,28 @@ export async function deleteOndoKey(
       ip,
     });
   }
-  // TODO(#675): tạm dừng mọi bot `venue = 'ondo'` của account này với `API_KEY_DELETED` khi bot nối được vào
-  // `ondo_accounts` (P4). Hiện chưa có đường nào tạo bot Ondo nên không có bot nào để dừng.
+}
+
+/** Bot `venue = 'ondo'` của account → trạng thái theo `API_KEY_DELETED` (running → paused…); trả số bot đã đổi. */
+export async function pauseOndoBots(db: Db, ondoAccountId: string): Promise<number> {
+  const reason = ReasonCode.apiKeyDeleted;
+  return db.transaction(async (tx) => {
+    const list = await tx
+      .select({ id: bots.id, state: bots.state })
+      .from(bots)
+      .where(and(eq(bots.venue, Venue.ondo), eq(bots.ondoAccountId, ondoAccountId)))
+      .for("update");
+    let count = 0;
+    for (const b of list) {
+      const next = applyReason(b.state, reason);
+      if (next === null) continue;
+      await tx.update(bots).set({ state: next, reasonCode: reason }).where(eq(bots.id, b.id));
+      await tx.insert(outbox).values({
+        topic: `user.${ondoAccountId}.bot`,
+        payload: { botId: b.id, state: next, reasonCode: reason },
+      });
+      count += 1;
+    }
+    return count;
+  });
 }

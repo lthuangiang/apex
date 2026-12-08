@@ -278,6 +278,9 @@ export class PaperGateway implements Gateway {
       rows.map((r) => r.userId),
     );
     for (const { order: o, strategy, userId } of rows) {
+      // Bot paper luôn là bot SoDEX (không có paper trên Ondo, DEC-421): lệnh không có account SoDEX thì không phải của nó.
+      const accountId = o.sodexAccountId;
+      if (accountId === null) continue;
       const intent = toPaperOrder(o);
       if (!paperCrosses(intent, price)) continue;
       const qty = dec(o.size).sub(o.filledSize);
@@ -329,7 +332,7 @@ export class PaperGateway implements Gateway {
           ? dec(fillPrice)
           : dec(o.avgPrice).mul(o.filledSize).add(dec(fillPrice).mul(qty)).div(total);
       out.push({
-        accountId: o.sodexAccountId,
+        accountId,
         clOrdID: o.clOrdId,
         totalFilled: total.toString(),
         avgPrice: avg.toString(),
