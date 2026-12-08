@@ -2373,7 +2373,18 @@ export async function listBotFills(
     .innerJoin(orders, eq(orders.id, venueFills.orderId))
     .where(eq(orders.botId, botId));
   const rows = await deps.db
-    .select({ f: venueFills, side: orders.side, reduceOnly: orders.reduceOnly })
+    .select({
+      f: {
+        id: venueFills.id,
+        filledAt: venueFills.filledAt,
+        price: venueFills.price,
+        size: venueFills.size,
+        fee: venueFills.fee,
+        isMaker: venueFills.isMaker,
+      },
+      side: orders.side,
+      reduceOnly: orders.reduceOnly,
+    })
     .from(venueFills)
     .innerJoin(orders, eq(orders.id, venueFills.orderId))
     .where(eq(orders.botId, botId))
