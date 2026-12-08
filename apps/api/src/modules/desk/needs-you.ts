@@ -180,7 +180,11 @@ async function volumeFarmFills(db: Db, botId: string, since: number): Promise<Re
     .from(venueFills)
     .innerJoin(orders, eq(orders.id, venueFills.orderId))
     .where(
-      and(eq(orders.botId, botId), like(orders.tag, "vf:%"), gte(venueFills.filledAt, new Date(since))),
+      and(
+        eq(orders.botId, botId),
+        like(orders.tag, "vf:%"),
+        gte(venueFills.filledAt, new Date(since)),
+      ),
     );
   return rows.map((r) => ({
     tag: r.tag,

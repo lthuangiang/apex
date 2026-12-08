@@ -75,7 +75,11 @@ export async function mmAnalytics(
     .from(venueFills)
     .innerJoin(orders, eq(orders.id, venueFills.orderId))
     .where(
-      and(eq(orders.botId, botId), like(orders.tag, "vm:%"), gte(venueFills.filledAt, new Date(from))),
+      and(
+        eq(orders.botId, botId),
+        like(orders.tag, "vm:%"),
+        gte(venueFills.filledAt, new Date(from)),
+      ),
     )
     .orderBy(asc(venueFills.filledAt));
   const fs: Fill[] = rows.map((r) => ({

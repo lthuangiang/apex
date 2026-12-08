@@ -257,10 +257,11 @@ describe("builder revenue reconciliation", () => {
       .select()
       .from(builderRevenueDaily)
       .where(eq(builderRevenueDaily.date, "2026-10-26"));
-    expect(rows.map((r) => [r.engine, r.fills, Number(r.fromFills), Number(r.notional)]).sort())
-      .toEqual([
-        ["perps", 0, 0, 0],
-        ["spot", 0, 0, 0],
-      ]);
+    expect(
+      rows.map((r) => [r.engine, r.fills, Number(r.fromFills), Number(r.notional)]).sort(),
+    ).toEqual([
+      ["perps", 0, 0, 0],
+      ["spot", 0, 0, 0],
+    ]);
   });
 });
