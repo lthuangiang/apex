@@ -257,7 +257,9 @@ describe("OndoIngest: external price source flag (md:feed)", () => {
     await flush();
     const feed = (m: string) => {
       const v = t.kv.values.get(`md:feed:ondo:${m}`);
-      return v === undefined ? undefined : { state: mdFeedStateSchema.parse(v.value), ttl: v.ttlMs };
+      return v === undefined
+        ? undefined
+        : { state: mdFeedStateSchema.parse(v.value), ttl: v.ttlMs };
     };
     expect(feed("NVDA-USD.P")).toEqual({ state: "closed", ttl: ONDO_FEED_TTL_MS });
     expect(feed("XAU-USD.P")?.state).toBe("open");

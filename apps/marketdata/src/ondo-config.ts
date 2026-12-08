@@ -14,7 +14,9 @@ const marketList = z
         .filter((m) => m !== ""),
     ),
   ])
-  .pipe(z.array(z.string().regex(ONDO_PERPS_MARKET_PATTERN, "Expected an Ondo market like NVDA-USD.P")));
+  .pipe(
+    z.array(z.string().regex(ONDO_PERPS_MARKET_PATTERN, "Expected an Ondo market like NVDA-USD.P")),
+  );
 
 /** Trống (compose `${X:-}`) = dùng mặc định. */
 const urlOr = (fallback: string) =>

@@ -217,6 +217,12 @@ services:
       <<: *env
       # Lưu thô bookTicker + trade theo giờ, giữ 48 giờ (DEC-228); ~85 MB / ngày.
       MM_RAW_DIR: /home/node/mm-raw
+      # #676 / DEC-421: dữ liệu public Ondo Perps vào Redis md:*:ondo:*. Mặc định tắt; trống ONDO_MARKETS = không ghi
+      # (DEPLOY 2.30). URL trống = production.
+      ONDO_ENABLED: ${ONDO_ENABLED:-false}
+      ONDO_MARKETS: ${ONDO_MARKETS:-}
+      ONDO_REST_URL: ${ONDO_REST_URL:-}
+      ONDO_WS_URL: ${ONDO_WS_URL:-}
     volumes: [mmraw:/home/node/mm-raw]
 
   scheduler:
