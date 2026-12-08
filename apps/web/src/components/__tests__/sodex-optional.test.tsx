@@ -12,7 +12,9 @@ import { WorkspaceShell } from "../workspace-shell";
 
 // #678: trang của bot Ondo Perps không hiện chip "SoDEX not connected" (desktop và mobile). Trang khác không đổi.
 
-const conn = vi.hoisted(() => ({ status: "disconnected" as "connected" | "disconnected" }));
+const conn = vi.hoisted((): { status: "connected" | "disconnected" } => ({
+  status: "disconnected",
+}));
 
 vi.mock("@/lib/api", () => ({
   ApiError: class extends Error {},

@@ -116,9 +116,9 @@ function wrap(ui: ReactNode) {
 
 beforeEach(() => {
   globalThis.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
+    observe = () => undefined;
+    unobserve = () => undefined;
+    disconnect = () => undefined;
   };
   window.matchMedia = (query: string) =>
     Object.assign(new EventTarget(), {
