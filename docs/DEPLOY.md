@@ -711,6 +711,21 @@ select c.relname, i.indisvalid from pg_index i join pg_class c on c.oid = i.inde
 
 Sau 24 giờ so `idx_tup_fetch` của `orders` trong `pg_stat_user_tables` và chạy lại `EXPLAIN (ANALYZE, BUFFERS)` truy vấn "unconfirmed cancel" của engine (phải thấy `orders_cancelled_unknown_submitted_idx`). Rollback image không cần làm gì: index để lại vô hại (chỉ thêm chi phí ghi nhỏ); muốn bỏ thì `DROP INDEX CONCURRENTLY <tên>`.
 
+### 2.29 Key Ondo Perps cho team: cờ `ONDO_ENABLED`, khoá transit `drift-ondo` và migration `0070_ondo_accounts` (#674, DEC-421)
+
+| Biến | Service | Ý nghĩa |
+|---|---|---|
+| `ONDO_ENABLED` | api | **Mới (#674).** Công tắc route `GET / POST / DELETE /api/v1/team/venues/ondo/key` (chỉ role team). Mặc định **`false`**: mọi route trả 404. Engine / marketdata chưa đọc cờ này (P4+) |
+| `VAULT_ONDO_TRANSIT_KEY` | signer | **Mới (#674), tuỳ chọn.** Tên khoá Vault transit mã hoá secret key Ondo, mặc định `drift-ondo` |
+
+- **Vault (bước tay, chưa tự động):** `vault-init` hiện chưa tạo khoá `drift-ondo` và policy `signer` chưa có quyền với khoá này. Trước khi bật `ONDO_ENABLED`, người vận hành tạo khoá (`vault write -f transit/keys/drift-ondo type=aes256-gcm96`) và thêm hai dòng `path "transit/encrypt/drift-ondo"` / `path "transit/decrypt/drift-ondo"` (`capabilities = ["update"]`) vào policy `signer`, cùng cách với `drift-rewards` ở `infra/vault/prod-init.sh`. Thiếu khoá / quyền thì mọi endpoint `/v1/ondo/*` của signer trả 503, ký lệnh SoDEX không ảnh hưởng. Signer không cần restart khi chỉ đổi policy; đổi `VAULT_ONDO_TRANSIT_KEY` thì phải restart signer.
+- **Signer:** endpoint mới, quyền theo CN client: `POST /v1/ondo/keys`, `/v1/ondo/keys/:id/verify-sign` (chỉ ký đúng `GET /v1/api_keys` cho key `pending`), `/v1/ondo/keys/:id/delete` → chỉ CN `api`; `POST /v1/ondo/sign/rest`, `/v1/ondo/sign/ws-login` → chỉ CN `engine`, kèm fencing `epoch` như `/v1/sign`. Prod dùng chung cert api cho scheduler (2.4.1), nên scheduler cũng gọi được ba endpoint của CN `api`.
+- **Lưu gì:** bảng `ondo_accounts` (user, môi trường `mainnet` / `sandbox`, key ID, secret đã mã hoá, last4, scope, IP whitelist nếu Ondo trả, trạng thái). Mỗi user × môi trường tối đa một key `pending` / `active`. Xoá key hoặc xoá tài khoản thì `secret_ciphertext = null`, trạng thái `deleted`. Không đụng `sodex_accounts` / `bots`.
+- **Gọi ra ngoài:** lúc team dán key, api gọi Ondo `GET /status` (giờ server) và `GET /v1/api_keys` (ký bằng chính key đó) qua `@drift/ondo`, bucket Redis `ondo:acct:<id dòng>`. Không gọi gì khác; không có code path rút / chuyển tiền (quy tắc 1).
+- **Log:** `ondo key: connect failed` (warn, kèm `code` và `details.reason`, không secret); signer `ondo key stored` / `ondo key deleted` (chỉ id dòng). Logger api / engine / signer che header `ONDO-SIGN` / `ONDO-KEY-ID`, `args.sign`, `*.secret` (`ONDO_REDACT_PATHS`).
+- **Migration `0070_ondo_accounts`:** chỉ thêm bảng; bản api / signer trước không đọc bảng này, nên migrate trước hoặc rollback không cần làm gì.
+- **Bật cho team:** sau bước Vault ở trên, đặt `ONDO_ENABLED=true` trong `/opt/drift/.env`, rồi `cd /opt/drift && docker compose up -d api`. Compose trên VPS thiếu dòng `ONDO_ENABLED` trong khối `api` thì thêm theo mẫu `deploy/server/docker-compose.yml`. Nên bật IP whitelist của key Ondo bằng IP server prod (DEC-421).
+
 ## 3. Deploy hằng ngày
 1. PR merge vào `main`, CI xanh.
 2. Người dùng gõ "release" cho PM → PM tạo tag `vX.Y.Z` → `release.yml` build + push image các app đổi (app không đổi được gắn tag mới vào image của tag trước) → PM trả tag (`docs/RELEASE.md`).

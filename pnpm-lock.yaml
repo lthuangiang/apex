@@ -214,6 +214,9 @@ importers:
       '@drift/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@drift/ondo':
+        specifier: workspace:*
+        version: link:../../packages/ondo
       '@drift/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
@@ -336,6 +339,9 @@ importers:
       '@drift/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@drift/ondo':
+        specifier: workspace:*
+        version: link:../../packages/ondo
       '@drift/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
@@ -679,6 +685,9 @@ importers:
 
   apps/signer:
     dependencies:
+      '@drift/ondo':
+        specifier: workspace:*
+        version: link:../../packages/ondo
       '@drift/shared':
         specifier: workspace:*
         version: link:../../packages/shared

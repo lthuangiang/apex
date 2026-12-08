@@ -29,6 +29,7 @@ import { Engine, LOOKUP_BUDGET } from "./engine";
 import type { AccountRef } from "./gateway";
 import { HttpGateway, httpSigner, marketInfo } from "./http-gateway";
 import { withLastUsed } from "./last-used";
+import { ENGINE_LOG_REDACT } from "./log";
 import { PaperGateway } from "./paper-gateway";
 import { engineSodexClients } from "./sodex-clients";
 import { redisEngineHealth } from "./team-incidents";
@@ -70,6 +71,7 @@ const env = z
 const log = pino({
   level: env.LOG_LEVEL,
   base: { service: "engine", worker: env.ENGINE_WORKER_ID },
+  redact: ENGINE_LOG_REDACT,
 });
 const sodex = loadSodexConfig(process.env);
 // Các shard / account chạy song song dùng chung pool 10 kết nối: chờ kết nối có giới hạn, lỗi thì bước đó thử lại ở lượt

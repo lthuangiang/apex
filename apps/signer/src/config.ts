@@ -32,6 +32,11 @@ const envSchema = z
       .string()
       .regex(/^[a-z0-9-]+$/)
       .default("drift-rewards"),
+    /** #674 (DEC-421): khoá transit riêng cho secret key Ondo của team; tách khỏi khoá API key SoDEX để xoay / huỷ riêng. */
+    VAULT_ONDO_TRANSIT_KEY: z
+      .string()
+      .regex(/^[a-z0-9-]+$/)
+      .default("drift-ondo"),
   })
   .refine(
     (env) =>

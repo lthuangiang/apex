@@ -4,6 +4,7 @@ import {
   goals,
   leaderFollows,
   notificationSettings,
+  ondoAccounts,
   orders,
   sessions,
   sodexAccounts,
@@ -192,6 +193,16 @@ export function registerProfileRoutes(
       await removeRewardsWatch(tx, auth.userId, "account_deleted", request.ip);
       // #594 (DEC-404): xoá cảnh báo SoDEX Wealth (FK `wealth_watch.user_id` không cascade).
       await removeWealthWatch(tx, auth.userId, "account_deleted", request.ip);
+      // #674 (DEC-421): bỏ secret Ondo đã mã hoá của tài khoản team (FK `ondo_accounts.user_id` không cascade).
+      await tx
+        .update(ondoAccounts)
+        .set({ secretCiphertext: null, status: "deleted" })
+        .where(
+          and(
+            eq(ondoAccounts.userId, auth.userId),
+            inArray(ondoAccounts.status, ["pending", "active"]),
+          ),
+        );
     });
     await audit(db, {
       userId: auth.userId,

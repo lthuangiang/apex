@@ -97,6 +97,9 @@ export const PRE_SIDE_EFFECT_CODES: ReadonlySet<ErrorCode> = new Set<ErrorCode>(
   ErrorCode.rewardsWatchUnavailable,
   // #420: cờ `SIGNAL_NEWS_BOTS_ENABLED` tắt; kiểm trước mọi thao tác ghi.
   ErrorCode.featureNotReady,
+  // #674: key Ondo có `transfer` / thiếu `trade`: secret vừa lưu ở signer đã bị xoá trước khi ném (trạng thái như trước
+  // request), và dòng chỉ thành `active` sau `markSideEffect()`.
+  ErrorCode.ondoKeyScopeInvalid,
 ]);
 
 interface SideEffectScope {

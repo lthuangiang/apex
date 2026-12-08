@@ -11,6 +11,7 @@ describe("errors", () => {
     expect(new AppError(ErrorCode.ondoUnavailable, "Down").httpStatus).toBe(502);
     expect(new AppError(ErrorCode.ondoTimeout, "Timeout").httpStatus).toBe(504);
     expect(new AppError(ErrorCode.ondoRejected, "Rejected").httpStatus).toBe(422);
+    expect(new AppError(ErrorCode.ondoKeyScopeInvalid, "Scope").httpStatus).toBe(422);
   });
 
   it("builds an error body that passes the shared schema", () => {

@@ -1,4 +1,5 @@
 import { createDb, createSodexCallSink } from "@drift/db";
+import { ONDO_PROD, ONDO_SANDBOX, OndoRestClient } from "@drift/ondo";
 import { loadClientTls, createBotApi } from "@drift/runtime";
 import { parseDepthCapMarkets, SR_LANE_KEY, SR_MARKETS_KEY, SR_QUOTES_KEY } from "@drift/shared";
 import {
@@ -18,7 +19,7 @@ import { buildApp } from "./app";
 import { loadApiConfig } from "./config";
 import { smtpMailer } from "./lib/mailer";
 import { httpRecoClient } from "./lib/reco-client";
-import { httpRewardsSigner, httpSignerClient } from "./lib/signer-client";
+import { httpOndoKeySigner, httpRewardsSigner, httpSignerClient } from "./lib/signer-client";
 import { hyperliquidProvider } from "./modules/chart/hyperliquid";
 import { anthropicLlm } from "./modules/desk/llm";
 import { redisRateLimiter } from "./plugins/rate-limit";
@@ -107,6 +108,19 @@ const app = await buildApp({
   wealthWatchEnabled: () => config.WEALTH_WATCH_ENABLED,
   // #618 / DEC-411: radar tài sản mới (mặc định tắt: nhóm thông báo chỉ với team).
   newListingsEnabled: () => config.NEW_LISTINGS_ENABLED,
+  // #674 / DEC-421: key Ondo Perps cho role team (mặc định tắt). Api chỉ đọc `GET /v1/api_keys` để kiểm scope; bucket
+  // theo dòng `ondo_accounts`, dùng chung Redis rate limit.
+  ondo: {
+    enabled: () => config.ONDO_ENABLED,
+    signer: httpOndoKeySigner(config.SIGNER_URL, loadClientTls(process.env, "SIGNER_CLIENT")),
+    reader: (environment, signer, accountRowId) =>
+      new OndoRestClient({
+        baseUrl: environment === "sandbox" ? ONDO_SANDBOX.restUrl : ONDO_PROD.restUrl,
+        rateLimit,
+        bucketKey: `ondo:acct:${accountRowId}`,
+        signer,
+      }),
+  },
   usMarket: {
     enabled: () => config.US_MARKET_ENABLED,
     wealth: wealthReader,

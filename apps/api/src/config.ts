@@ -100,6 +100,8 @@ const envSchema = z.object({
    * chỉ gửi tin cho team); bảng "New on SoDEX" vẫn hiện (sau `US_MARKET_ENABLED`). Cùng giá trị với scheduler.
    */
   NEW_LISTINGS_ENABLED: z.stringbool().default(false),
+  /** #674 (DEC-421): Ondo Perps cho role team. Tắt (mặc định) thì mọi route `/api/v1/team/venues/ondo/*` trả 404. */
+  ONDO_ENABLED: z.stringbool().default(false),
   /** #589 / #608: trần riêng weight / phút của lời gọi Wealth API (bucket `rl:sodex:wealth:<egress>`; mỗi lời gọi 20). Mặc định 600 = 50% bucket IP mặc định 1200; công thức ở docs/DEPLOY.md mục 2.24. */
   WEALTH_READ_MAX_WEIGHT_PER_MIN: z.coerce.number().int().positive().default(600),
   /** Notifications v2: kênh Telegram (DEC-170). Tắt thì mọi route `/api/v1/telegram/*` trả 404. */

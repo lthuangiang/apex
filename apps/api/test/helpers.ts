@@ -79,6 +79,8 @@ export async function startTestEnv(
     wealthWatchEnabled?: () => boolean;
     /** #618: `NEW_LISTINGS_ENABLED`. Thiếu = tắt (team vẫn thấy nhóm khi US Market bật). */
     newListingsEnabled?: () => boolean;
+    /** #674: key Ondo Perps cho team (signer / client Ondo giả). Thiếu = tắt (route 404). */
+    ondo?: AppDeps["ondo"];
   } = {},
 ): Promise<TestEnv> {
   const container = await new PostgreSqlContainer(POSTGRES_IMAGE).start();
@@ -174,6 +176,7 @@ export async function startTestEnv(
     ...(options.newListingsEnabled === undefined
       ? {}
       : { newListingsEnabled: options.newListingsEnabled }),
+    ...(options.ondo === undefined ? {} : { ondo: options.ondo }),
     deskLlm: options.deskLlm ?? null,
     logStream: new Writable({
       write(chunk: Buffer, _enc, done) {

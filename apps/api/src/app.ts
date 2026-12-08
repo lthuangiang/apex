@@ -1,6 +1,7 @@
 import type { Db } from "@drift/db";
+import { ONDO_REDACT_PATHS } from "@drift/ondo";
 import type { BotApi } from "@drift/runtime";
-import { parseDepthCapMarkets, type DepthCapScope } from "@drift/shared";
+import { AppError, ErrorCode, parseDepthCapMarkets, type DepthCapScope } from "@drift/shared";
 import { fastifyCookie as cookie } from "@fastify/cookie";
 import Fastify, { type FastifyInstance } from "fastify";
 
@@ -32,6 +33,8 @@ import { registerMcpRoutes } from "./modules/mcp/routes";
 import { registerNewsBotRoutes } from "./modules/news-signal-bots/routes";
 import type { CimdDeps } from "./modules/oauth/cimd";
 import { registerOauthRoutes } from "./modules/oauth/routes";
+import { registerOndoKeyRoutes } from "./modules/ondo/routes";
+import type { OndoKeyDeps } from "./modules/ondo/service";
 import { registerProfileRoutes } from "./modules/profile/routes";
 import { registerPublicRoutes } from "./modules/public/routes";
 import { registerRecoRoutes } from "./modules/reco/routes";
@@ -77,6 +80,9 @@ export const REDACT_PATHS = [
   "*.token",
   "*.accessToken",
 ];
+
+/** Danh sách đưa vào pino: cố định + Ondo (#674: header `ONDO-SIGN`, `args.sign`, secret dán vào), bỏ trùng. */
+export const API_LOG_REDACT_PATHS = [...new Set<string>([...REDACT_PATHS, ...ONDO_REDACT_PATHS])];
 
 /** Wealth reader khi tính năng tắt: mọi lời gọi trả `not_provided` (route đã 404 trước đó). */
 const notProvided = () =>
@@ -142,6 +148,11 @@ export interface AppDeps {
   /** #618 / DEC-411: `NEW_LISTINGS_ENABLED` (nhóm thông báo `newListings`). Thiếu = tắt (team vẫn thấy khi US Market bật). */
   newListingsEnabled?: () => boolean;
   /**
+   * #674 (DEC-421): key Ondo Perps cho role team. `enabled` = `ONDO_ENABLED`. Không truyền = tắt: mọi route
+   * `/api/v1/team/venues/ondo/key` trả 404.
+   */
+  ondo?: { enabled: () => boolean } & Pick<OndoKeyDeps, "signer" | "reader">;
+  /**
    * #590 (DEC-402 bổ sung 2026-11-28): market áp giới hạn theo sổ lệnh lúc tạo / sửa bot (`DEPTH_CAP_MARKETS`). Thiếu =
    * danh sách mặc định. Trả về web qua `/features.depthCapMarkets`.
    */
@@ -173,7 +184,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     logger: {
       level: deps.logLevel,
       base: { service: "api" },
-      redact: { paths: REDACT_PATHS, censor: "[redacted]" },
+      redact: { paths: API_LOG_REDACT_PATHS, censor: "[redacted]" },
       ...(deps.logStream === undefined ? {} : { stream: deps.logStream }),
     },
     genReqId: () => crypto.randomUUID(),
@@ -390,6 +401,24 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         getSopointsSummary: () => Promise.resolve({ kind: "error", code: "network" }),
       },
       signer: rw?.signer ?? { encrypt: () => Promise.resolve({ failure: "network" as const }) },
+    },
+  });
+  const ondo = deps.ondo;
+  registerOndoKeyRoutes(app, {
+    enabled: ondo?.enabled ?? (() => false),
+    deps: {
+      db: deps.db,
+      now,
+      signer: ondo?.signer ?? {
+        store: () => Promise.reject(new AppError(ErrorCode.notFound, "Not found.")),
+        signVerify: () => Promise.reject(new AppError(ErrorCode.notFound, "Not found.")),
+        remove: () => Promise.reject(new AppError(ErrorCode.notFound, "Not found.")),
+      },
+      reader:
+        ondo?.reader ??
+        (() => ({
+          getApiKeys: () => Promise.reject(new AppError(ErrorCode.notFound, "Not found.")),
+        })),
     },
   });
   const tg = deps.telegram;
