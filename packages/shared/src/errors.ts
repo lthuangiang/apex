@@ -51,6 +51,13 @@ export const ErrorCode = {
    * xoá trước khi trả lỗi. `details.reason`: `transfer_scope` | `missing_trade` | `key_not_listed`.
    */
   ondoKeyScopeInvalid: "ONDO_KEY_SCOPE_INVALID",
+  /** #677 (DEC-423): tạo / chạy bot Ondo khi user chưa có key Ondo mainnet `active` (Settings › Ondo Perps). */
+  ondoNotConnected: "ONDO_NOT_CONNECTED",
+  /**
+   * #677 (DEC-421 mục 4, DEC-423): market Ondo đã có một bot team khác đang chạy / pause (Ondo cấm self-trading giữa các
+   * tài khoản team). `details.market`, `details.botId`.
+   */
+  ondoMarketTaken: "ONDO_MARKET_TAKEN",
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
@@ -91,6 +98,8 @@ export const ERROR_HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
   ONDO_TIMEOUT: 504,
   ONDO_REJECTED: 422,
   ONDO_KEY_SCOPE_INVALID: 422,
+  ONDO_NOT_CONNECTED: 409,
+  ONDO_MARKET_TAKEN: 409,
 };
 
 export type ErrorDetails = Record<string, unknown>;

@@ -21,6 +21,7 @@ import type {
   StrategyModule,
   VbCounterTrendMode,
 } from "../core/types";
+import { ondoNextWeekStart, ondoWeekStart } from "../core/venue";
 
 import { signalVariantGate } from "./research";
 import type { VolumeFarmConfig } from "./schema";
@@ -205,6 +206,63 @@ export interface VolumeFarmState {
    * gửi huỷ, engine bỏ qua nếu đối soát đã thấy SoDEX huỷ rồi.
    */
   staleXstop?: string | null;
+  /**
+   * Phí gộp của các fill trong tuần thưởng Ondo đang chạy (DEC-423): `start` = thứ Ba 00:00 UTC của tuần. Thiếu / tuần cũ =
+   * 0. Chỉ dùng khi config có `weeklyCostCap`.
+   */
+  week?: { start: number; fees: string } | null;
+  /** Đã gửi pause `WEEKLY_COST_CAP` (chờ engine chuyển trạng thái); Resume gỡ để kiểm lại. */
+  weekCapPaused?: boolean;
+}
+
+/** Phí gộp của tuần thưởng chứa `at` (DEC-423); tuần cũ / chưa có = "0". */
+export function farmWeekFees(s: Pick<VolumeFarmState, "week">, at: number): string {
+  const w = s.week ?? null;
+  return w !== null && w.start === ondoWeekStart(at) ? w.fees : "0";
+}
+
+/** Cộng phí của một fill vào tuần thưởng chứa `at`. */
+function addWeekFee(
+  week: VolumeFarmState["week"],
+  at: number,
+  fee: string,
+): NonNullable<VolumeFarmState["week"]> {
+  const start = ondoWeekStart(at);
+  const base = week?.start === start ? week.fees : "0";
+  return { start, fees: dec(base).add(fee).toString() };
+}
+
+/** Câu Decisions khi chạm trần chi phí tuần (DEC-423; chờ PM duyệt). */
+export const VF_WEEKLY_CAP_DECISION = "Weekly cost cap reached";
+export function vfWeeklyCapWhy(fees: string, cap: string, at: number): string {
+  const next = new Date(ondoNextWeekStart(at)).toISOString().slice(0, 10);
+  return `Fees this week ${dec(fees).toDecimalPlaces(2).toString()} reached the weekly cap of ${cap}. The bot paused before a new trade; the week resets on ${next} 00:00 UTC.`;
+}
+
+/**
+ * Trần chi phí tuần (DEC-423): chỉ xét trước lượt vào mới (bot phẳng), nên không bao giờ bỏ vị thế dở. Đã gửi pause thì
+ * chờ engine, không gửi lại.
+ */
+function weeklyCapGuard(
+  c: VolumeFarmConfig,
+  s: VolumeFarmState,
+  at: number,
+): StepResult<VolumeFarmState> | null {
+  if (c.weeklyCostCap === undefined) return null;
+  const fees = farmWeekFees(s, at);
+  if (dec(fees).lt(c.weeklyCostCap)) return null;
+  if (s.weekCapPaused === true) return none(s);
+  return {
+    actions: [
+      {
+        type: "log",
+        decision: VF_WEEKLY_CAP_DECISION,
+        why: vfWeeklyCapWhy(fees, c.weeklyCostCap, at),
+      },
+      { type: "pause", reason: ReasonCode.weeklyCostCap },
+    ],
+    state: { ...s, weekCapPaused: true },
+  };
 }
 
 /**
@@ -1326,6 +1384,9 @@ function phaseTimer(
       if (cancellingEntries(s).length > 0) return none(s);
       // Version mới đang chờ áp (DEC-304): không mở lượt mới, để engine áp khi bot phẳng.
       if (ctx.versionPending !== undefined) return none(s);
+      // Trần chi phí tuần (DEC-423, bot Ondo): chạm trần thì pause trước lượt mới.
+      const capped = weeklyCapGuard(c, s, at);
+      if (capped !== null) return capped;
       return snap === undefined ? none(s) : tryEnter(c, s, ctx, at, snap.candles);
     }
     case "halted":
@@ -1444,6 +1505,8 @@ function bookFill(
     orders: markFilled(s.orders, e.clOrdID, e.quantity),
     ledger,
     volume: dec(s.volume).add(notional).toString(),
+    // DEC-423: phí gộp theo tuần thưởng, chỉ khi có trần (bot SoDEX không đổi state).
+    ...(c.weeklyCostCap === undefined ? {} : { week: addWeekFee(s.week, e.at, e.fee) }),
   };
   const excessLog: StrategyAction[] = excess.gt(0)
     ? [
@@ -1745,8 +1808,10 @@ export function stepVolumeFarm(
     case "sellStop":
     case "paused":
     case "leaderPosition":
-    case "resumed":
       return none(s);
+    case "resumed":
+      // Người dùng Resume sau khi chạm trần tuần (DEC-423): kiểm lại ở lượt vào kế tiếp (tuần mới thì chạy tiếp).
+      return none(s.weekCapPaused === true ? { ...s, weekCapPaused: false } : s);
   }
 }
 

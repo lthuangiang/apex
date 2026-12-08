@@ -51,6 +51,7 @@ import {
   startOfDay,
   Strategy,
   UserRole,
+  Venue,
   VOLUME_STRATEGIES,
   EXPERIMENTAL_STRATEGIES,
   type BotDetail,
@@ -110,6 +111,19 @@ import { iso } from "../security/service";
 import { verifyTwoFactor, type TwoFactorDeps } from "../security/two-factor";
 
 import { assertDepthFits } from "./depth";
+import {
+  activeOndoAccount,
+  assertNoWeeklyCap,
+  assertOndoAvailable,
+  assertOndoConfig,
+  assertOndoMarketFree,
+  assertOndoRunnable,
+  assertOndoStrategy,
+  lockOndoMarket,
+  ondoStartChecks,
+  weeklyCapStillApplies,
+  type OndoBotDeps,
+} from "./ondo";
 import { hasPositionMismatch, needsAttentionOf } from "./position-mismatch";
 import { botSummaryLine } from "./summary-line";
 
@@ -141,6 +155,8 @@ export interface BotDeps extends TwoFactorDeps {
   verifyApiKey?: (id: string) => Promise<"ok" | "unusable" | "unavailable">;
   /** Market áp giới hạn theo sổ lệnh (`DEPTH_CAP_MARKETS`, #590). Thiếu = danh sách mặc định. */
   depthCapMarkets?: DepthCapScope;
+  /** Bot Ondo Perps của role team (#677, DEC-423). Thiếu = tắt: `venue: "ondo"` trả 404. */
+  ondo?: OndoBotDeps | undefined;
 }
 
 /** Admin đã bật bot khối lượng cho tài khoản này chưa (Users › Volume bots, DEC-80). */
@@ -819,19 +835,35 @@ export async function createBot(
   ip: string | null,
 ): Promise<BotSummary> {
   await assertStrategyAvailable(deps.db, userId, body.strategy);
-  const a = await account(deps.db, userId);
-  const config = parseConfig(body.strategy, newBotDefaults(body.strategy, body.config));
-  assertCopyLeader(body.strategy, config, a.address);
-  await assertLeverageCap(deps, a.id, body.strategy, config);
-  // Bot tạo ở đây luôn là bot tiền thật (bot paper tạo từ AI Desk): kiểm tổng vị thế tối đa theo sổ lệnh (#590).
-  await assertDepthFits(deps, body.strategy, config);
+  let owner: { venue: Venue; sodexAccountId: string | null; ondoAccountId: string | null };
+  let config: Record<string, unknown>;
+  if (body.venue === Venue.ondo) {
+    // Bot Ondo (#677, DEC-423): role team + `ONDO_ENABLED`, key Ondo mainnet active, luôn tiền thật, không builder fee,
+    // không trần đòn bẩy / sổ lệnh của SoDEX.
+    const ondo = await assertOndoAvailable(deps.db, deps.ondo, userId);
+    assertOndoStrategy(body.strategy);
+    const oa = await activeOndoAccount(deps.db, userId);
+    config = parseConfig(body.strategy, newBotDefaults(body.strategy, body.config));
+    await assertOndoConfig(ondo, body.strategy, config);
+    await assertOndoMarketFree(deps.db, requirementOf(body.strategy, config).market, null);
+    owner = { venue: Venue.ondo, sodexAccountId: null, ondoAccountId: oa.id };
+  } else {
+    const a = await account(deps.db, userId);
+    config = parseConfig(body.strategy, newBotDefaults(body.strategy, body.config));
+    assertNoWeeklyCap(body.strategy, config);
+    assertCopyLeader(body.strategy, config, a.address);
+    await assertLeverageCap(deps, a.id, body.strategy, config);
+    // Bot tạo ở đây luôn là bot tiền thật (bot paper tạo từ AI Desk): kiểm tổng vị thế tối đa theo sổ lệnh (#590).
+    await assertDepthFits(deps, body.strategy, config);
+    owner = { venue: Venue.sodex, sodexAccountId: a.id, ondoAccountId: null };
+  }
   const req = requirementOf(body.strategy, config);
   const bot = await deps.db.transaction(async (tx) => {
     const [b] = await tx
       .insert(bots)
       .values({
         userId,
-        sodexAccountId: a.id,
+        ...owner,
         strategy: body.strategy,
         market: req.market,
         engine: req.engine,
@@ -1360,6 +1392,17 @@ export async function startChecks(
     .from(botVersions)
     .where(eq(botVersions.id, b.activeVersionId ?? ""))
     .limit(1);
+  // Bot Ondo (#677): kiểm tra riêng, không đọc SoDEX.
+  if (b.venue === Venue.ondo) {
+    if (version === undefined) throw new AppError(ErrorCode.botNotFound, "Bot not found.");
+    return ondoStartChecks(
+      deps.db,
+      deps.ondo,
+      b,
+      version.config as Record<string, unknown>,
+      deps.now().getTime(),
+    );
+  }
   const [a] = await deps.db
     .select()
     .from(sodexAccounts)
@@ -1382,6 +1425,7 @@ export async function dryRunChecks(
   await assertStrategyAvailable(deps.db, userId, body.strategy);
   const a = await account(deps.db, userId);
   const config = parseConfig(body.strategy, newBotDefaults(body.strategy, body.config));
+  assertNoWeeklyCap(body.strategy, config);
   assertCopyLeader(body.strategy, config, a.address);
   return checksFor(deps, userId, a, body.strategy, config);
 }
@@ -1671,6 +1715,8 @@ export async function startBot(
   const own = await ownBot(deps.db, userId, botId);
   // Team đã tắt chiến lược cho tài khoản: báo rõ, không để bot kẹt Starting (engine không nạp).
   await assertStrategyRunnable(deps.db, userId, own.strategy);
+  // Bot Ondo (#677): công tắc + role team, key còn active, market Ondo chưa có bot team khác (kiểm lại dưới khoá).
+  if (own.venue === Venue.ondo) await assertOndoRunnable(deps.db, deps.ondo, userId, own);
   // Draft lưu trước khi có quy tắc này vẫn bị chặn lúc Start.
   const [active] = await deps.db
     .select({ config: botVersions.config })
@@ -1695,6 +1741,10 @@ export async function startBot(
           sql`select pg_advisory_xact_lock(hashtext(${`bot_start:${locked.sodexAccountId ?? locked.ondoAccountId ?? ""}`}))`,
         );
         await assertCopyMarketFree({ db: tx }, locked);
+      }
+      if (locked.venue === Venue.ondo) {
+        await lockOndoMarket(tx, locked.market);
+        await assertOndoMarketFree(tx, locked.market, locked.id);
       }
       if (locked.state === BotState.stopped) {
         const last =
@@ -1730,6 +1780,29 @@ export async function resumeBot(deps: BotDeps, userId: string, botId: string): P
   const b = await ownBot(deps.db, userId, botId);
   // Team đã tắt chiến lược cho tài khoản: báo rõ, không để bot kẹt Resuming (engine không nạp).
   await assertStrategyRunnable(deps.db, userId, b.strategy);
+  if (b.venue === Venue.ondo) {
+    // Bot Ondo (#677): key bị xoá (`API_KEY_DELETED`) thì `assertOndoRunnable` báo `ONDO_NOT_CONNECTED`.
+    await assertOndoRunnable(deps.db, deps.ondo, userId, b);
+    if (await weeklyCapStillApplies(deps.db, b, deps.now().getTime()))
+      throw new AppError(ErrorCode.botStateConflict, "The reason for the pause still applies.", {
+        reasonCode: b.reasonCode,
+      });
+    return summary(
+      await command(
+        deps,
+        userId,
+        botId,
+        BotCommand.resume,
+        { reasonCode: null },
+        async (tx, locked) => {
+          await lockOndoMarket(tx, locked.market);
+          await assertOndoMarketFree(tx, locked.market, locked.id);
+        },
+      ),
+      null,
+      null,
+    );
+  }
   if (
     b.reasonCode === ReasonCode.builderFeeRevoked ||
     b.reasonCode === ReasonCode.apiKeyExpired ||
@@ -2164,6 +2237,16 @@ export async function checkVersionConfig(
           fieldErrors: { [field]: ["locked"] },
         });
   }
+  // Bot Ondo (#677): dùng chung cho Edit, MCP `draft_bot_change`, AI Desk Apply / Switch back. Công tắc + role team, key Ondo
+  // mainnet `active`, chỉ Market Making / Volume Builder, trần đòn bẩy của market Ondo, Volume Builder bắt buộc trần chi phí
+  // tuần; không có trần đòn bẩy theo account hay giới hạn sổ lệnh của SoDEX (không bao giờ đọc account SoDEX).
+  if (b.venue === Venue.ondo) {
+    const ondo = await assertOndoAvailable(deps.db, deps.ondo, userId);
+    await activeOndoAccount(deps.db, userId);
+    await assertOndoConfig(ondo, b.strategy, config);
+    return config;
+  }
+  assertNoWeeklyCap(b.strategy, config);
   await assertLeverageCap(deps, sodexAccountIdOf(b), b.strategy, config);
   // Giới hạn theo sổ lệnh (#590): chỉ bot tiền thật, chỉ khi bản sửa làm tăng tổng vị thế tối đa ở market nào đó (so với
   // version mới nhất). Sửa không tăng vốn không bao giờ bị chặn, bot đang chạy không bị dừng.
@@ -2229,6 +2312,7 @@ export async function checkNewBotConfig(
   await assertStrategyAvailable(deps.db, userId, strategy);
   const a = await account(deps.db, userId);
   const config = parseConfig(strategy, newBotDefaults(strategy, raw));
+  assertNoWeeklyCap(strategy, config);
   assertCopyLeader(strategy, config, a.address);
   await assertLeverageCap(deps, a.id, strategy, config);
   await assertDepthFits(deps, strategy, config);

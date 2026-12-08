@@ -96,6 +96,11 @@ export type StrategyEvent =
        * khi gửi (`SELF_TRADE_BLOCKED`, `RISK_PER_TRADE`, chưa rời DeskLabs…) không có field này.
        */
       sodex?: boolean;
+      /**
+       * DEC-423: lần sửa giá (`amend`, chỉ Ondo) của lệnh này không thành (sàn từ chối, sai version, không rõ kết quả, chưa
+       * gửi được). Lệnh vẫn có thể còn nằm sổ ở giá cũ: chiến lược KHÔNG coi là đã xong, mà huỷ rồi đặt lại như thường.
+       */
+      amendFailed?: boolean;
     }
   /**
    * Nhịp đồng hồ. Volume Farm nhận kèm dữ liệu thị trường (engine đọc `candles_1m` và orderbook REST, tối đa
@@ -112,6 +117,11 @@ export type StrategyEvent =
        * Stock Index đang "Sell and stop"; lệnh bán chỉ cần phía mua.
        */
       bids?: Readonly<Record<string, BidTop>>;
+      /**
+       * DEC-423: nguồn giá ngoài của market Ondo đang mở hay đóng (`md:feed:ondo:<SYM>`, từ `isClosed`; thiếu khoá = `unknown`).
+       * Engine chỉ gửi cho bot Ondo; Market Making rút báo giá khi đóng / không rõ và 5 phút sau khi mở lại.
+       */
+      feed?: "open" | "closed" | "unknown";
     }
   | { type: "fundingPaid"; at: number; market: string; amount: string }
   /** Funding của market (engine lấy từ market_stats / marketdata). */
@@ -280,6 +290,11 @@ export type StrategyAction =
   | { type: "cancel"; clOrdID: string }
   /** Dời giá kích hoạt của stop loss gốc trên SoDEX (DEC-118); SoDEX từ chối thì engine báo `orderReject` cho lệnh đó. */
   | { type: "modifyStop"; clOrdID: string; stopPrice: string }
+  /**
+   * DEC-423: sửa giá một lệnh limit post-only đang nằm sổ, giữ nguyên clOrdID và khối lượng (chỉ khi
+   * `StepContext.venueOpts.amendMaxBp` có, tức Ondo). Không thành thì engine báo `orderReject` kèm `amendFailed`.
+   */
+  | { type: "amend"; clOrdID: string; price: string }
   | { type: "pause"; reason: ReasonCode }
   /**
    * Kết quả một tín hiệu trên bot này (bot `news_signal`): engine ghi `news_signal_deliveries`. `reason` là `SignalReason`
@@ -353,6 +368,14 @@ export interface StepContext {
    * config hay schema zod của người dùng, nên không thể đi từ DB / API vào bot thật. Thiếu = hành vi hiện tại.
    */
   vbResearch?: VbResearchOptions;
+  /**
+   * Khả năng riêng của sàn (DEC-423). Thiếu = SoDEX, hành vi như cũ. Engine chỉ đặt cho bot Ondo tiền thật; backtest, dry
+   * run, paper không bao giờ đặt.
+   * - `amendMaxBp`: Market Making được sửa giá lệnh đang nằm sổ (`amend`) khi giá mới cách giá cũ không quá ngần này bp
+   *   của giá giữa; xa hơn thì huỷ rồi đặt lại.
+   * - `feedGate`: rút báo giá khi nguồn giá ngoài đóng / không rõ và ngay sau khi mở lại (`ONDO_FEED_WINDOW`).
+   */
+  venueOpts?: { amendMaxBp?: number; feedGate?: boolean };
 }
 
 /**
