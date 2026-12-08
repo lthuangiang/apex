@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { BotState, ReasonCode, Strategy } from "../enums";
+import { BotState, ReasonCode, Strategy, Venue } from "../enums";
 import { dec } from "../money";
 import { decimalStringSchema, isoDateTimeSchema, uuidSchema } from "../schemas";
 
@@ -123,6 +123,11 @@ export const createBotBodySchema = z.object({
   config: z.record(z.string(), z.unknown()),
   paramSource: z.enum(["ai", "ai_edited", "manual"]),
   aiSuggestionId: uuidSchema.optional(),
+  /**
+   * Sàn của bot (DEC-421, #677). Thiếu = `sodex`. `ondo` chỉ cho role team khi `ONDO_ENABLED` bật, chỉ `volume_maker` /
+   * `volume_farm`, cần key Ondo mainnet `active`; bot luôn là tiền thật, không bước builder fee (DEC-423).
+   */
+  venue: z.enum(Venue).optional(),
 });
 export type CreateBotBody = z.infer<typeof createBotBodySchema>;
 

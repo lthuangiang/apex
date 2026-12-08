@@ -1,7 +1,17 @@
 import { createDb, createSodexCallSink } from "@drift/db";
 import { ONDO_PROD, ONDO_SANDBOX, OndoRestClient } from "@drift/ondo";
 import { loadClientTls, createBotApi } from "@drift/runtime";
-import { parseDepthCapMarkets, SR_LANE_KEY, SR_MARKETS_KEY, SR_QUOTES_KEY } from "@drift/shared";
+import {
+  MarketDataKind,
+  marketDataKey,
+  mdInstrumentValueSchema,
+  mdPriceValueSchema,
+  parseDepthCapMarkets,
+  SR_LANE_KEY,
+  SR_MARKETS_KEY,
+  SR_QUOTES_KEY,
+  Venue,
+} from "@drift/shared";
 import {
   createSodexCallRecorder,
   ipBucket,
@@ -50,6 +60,18 @@ const lastPrice = async (market: string) => {
   const parsed = z.object({ price: z.string(), at: z.number() }).safeParse(JSON.parse(raw));
   return parsed.success ? parsed.data : null;
 };
+
+/** #677 (DEC-423): đọc một khoá `md:<kind>:ondo:<SYM>` của marketdata; thiếu / sai dạng = null. */
+async function readOndoMd<T>(kind: MarketDataKind, market: string, schema: z.ZodType<T>) {
+  const raw = await redis.get(marketDataKey(kind, market, Venue.ondo));
+  if (raw === null) return null;
+  try {
+    const parsed = schema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
 
 const prices = async (markets: readonly string[]) => {
   const keys = [...new Set(markets)];
@@ -112,6 +134,10 @@ const app = await buildApp({
   // theo dòng `ondo_accounts`, dùng chung Redis rate limit.
   ondo: {
     enabled: () => config.ONDO_ENABLED,
+    market: {
+      instrument: (market) => readOndoMd(MarketDataKind.instr, market, mdInstrumentValueSchema),
+      lastPrice: (market) => readOndoMd(MarketDataKind.last, market, mdPriceValueSchema),
+    },
     signer: httpOndoKeySigner(config.SIGNER_URL, loadClientTls(process.env, "SIGNER_CLIENT")),
     reader: (environment, signer, accountRowId) =>
       new OndoRestClient({

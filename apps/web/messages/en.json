@@ -2878,6 +2878,8 @@
     }
   },
   "_pendingReview": [
+    "reasons.WEEKLY_COST_CAP",
+    "notifications.reasonText.WEEKLY_COST_CAP",
     "signalAnalysis.filters.botKeys",
     "signalAnalysis.research.trace",
     "signalAnalysis.research.sources.names.claude",
@@ -4067,6 +4069,7 @@
     "BUILDER_FEE_REVOKED": "Paused: builder fee approval is 0",
     "API_KEY_EXPIRED": "Paused: DeskLabs API key expired",
     "API_KEY_DELETED": "Paused: DeskLabs API key deleted",
+    "WEEKLY_COST_CAP": "Paused: weekly cost cap reached",
     "RISK_DAILY_LOSS": "Paused: daily loss limit reached",
     "RISK_DRAWDOWN": "Paused: drawdown limit reached",
     "BOT_MAX_LOSS": "Paused: max loss for this bot reached",
@@ -4936,6 +4939,7 @@
       "API_KEY_EXPIRED": "DeskLabs API key expired",
       "API_KEY_UNUSABLE": "DeskLabs can’t sign with your API key",
       "API_KEY_DELETED": "DeskLabs API key deleted",
+      "WEEKLY_COST_CAP": "Weekly cost cap reached",
       "RISK_DAILY_LOSS": "Daily loss limit reached",
       "RISK_DRAWDOWN": "Drawdown limit reached",
       "BOT_MAX_LOSS": "Max loss for this bot reached",
