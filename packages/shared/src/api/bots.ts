@@ -106,6 +106,11 @@ export const featuresSchema = z.object({
    * market; thiếu trường / `[]` = không market nào.
    */
   depthCapMarkets: z.array(z.string()).default([]),
+  /**
+   * #678 (DEC-421): thẻ Settings › Ondo Perps. Công tắc `ONDO_ENABLED` của api bật và user thuộc role `team`. Thiếu
+   * trường = false (an toàn).
+   */
+  ondoTeam: z.boolean().default(false),
   /** Builder fee hiệu lực theo chiến lược của user (DEC-159), phần mười bp; thiếu key = mặc định. */
   builderFees: z.record(z.string(), z.number().int()).default({}),
   /** Thẻ builder fee Market Making; null khi chưa đăng nhập. */

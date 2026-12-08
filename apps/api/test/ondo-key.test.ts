@@ -1,7 +1,12 @@
 import { createHmac, randomUUID } from "node:crypto";
 
 import { ONDO_SANDBOX, OndoRestClient } from "@drift/ondo";
-import { errorResponseSchema, ondoKeyStateSchema, ondoKeyViewSchema } from "@drift/shared";
+import {
+  errorResponseSchema,
+  featuresSchema,
+  ondoKeyStateSchema,
+  ondoKeyViewSchema,
+} from "@drift/shared";
 import { MemoryRateLimitStore, type FetchLike } from "@drift/sodex";
 import { v7 as uuidv7 } from "uuid";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -171,6 +176,18 @@ describe("Ondo key routes (#674)", () => {
       (await client.request("DELETE", PATH, { body: { environment: "sandbox" } })).statusCode,
     ).toBe(404);
     expect(held.size).toBe(0);
+  });
+
+  it("features.ondoTeam is true only for team while ONDO_ENABLED is on (#678)", async () => {
+    const features = async (client: TestClient) =>
+      featuresSchema.parse(JSON.parse((await client.request("GET", "/api/v1/features")).body))
+        .ondoTeam;
+    const team = await user();
+    const regular = await user("user");
+    expect(await features(team.client)).toBe(true);
+    expect(await features(regular.client)).toBe(false);
+    state.enabled = false;
+    expect(await features(team.client)).toBe(false);
   });
 
   it("returns 403 for non-team users and stores nothing", async () => {
