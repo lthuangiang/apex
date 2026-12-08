@@ -1,0 +1,79 @@
+{
+  "success": true,
+  "result": {
+    "perps": {
+      "tradingPairs": [
+        {
+          "market": "NVDA-USD.P",
+          "underlyingMarket": "NVDA-USD",
+          "displayName": "NVDAUSD",
+          "longName": "NVIDIA",
+          "pair": {
+            "base": "NVDA",
+            "quote": "USD"
+          },
+          "baseIncrement": "0.01",
+          "quoteIncrement": "0.01",
+          "dailyInterestRate": "0.0003",
+          "fundingIntervalDivisions": 8,
+          "interestDampingRange": "0.0000625",
+          "fundingRateCap": "0.01",
+          "marginInfo": [
+            {
+              "positionBracketUsd": "1000000",
+              "maxLeverage": "15",
+              "maintenanceMarginRate": "0.03334",
+              "maintenanceAmount": "0"
+            }
+          ],
+          "defaultLeverage": "15",
+          "maxPositionBaseSize": "4500",
+          "fundingRateMultiplier": "0.5",
+          "basisTradeMaxCollateralBaseSize": "100",
+          "makerFee": "0.00015",
+          "takerFee": "0.00035",
+          "impactPriceQuoteSize": "1000",
+          "discoveryOracleThreshold": "0.9",
+          "maxDiscoveryResetsAllowed": 1,
+          "tags": ["Stock"],
+          "tradingState": "TRADING"
+        },
+        {
+          "market": "XAU-USD.P",
+          "underlyingMarket": "XAU-USD",
+          "displayName": "XAUUSD",
+          "longName": "Gold",
+          "pair": {
+            "base": "XAU",
+            "quote": "USD"
+          },
+          "baseIncrement": "0.001",
+          "quoteIncrement": "0.01",
+          "dailyInterestRate": "0.0003",
+          "fundingIntervalDivisions": 8,
+          "interestDampingRange": "0.0000625",
+          "fundingRateCap": "0.01",
+          "marginInfo": [
+            {
+              "positionBracketUsd": "1000000",
+              "maxLeverage": "25",
+              "maintenanceMarginRate": "0.02",
+              "maintenanceAmount": "0"
+            }
+          ],
+          "defaultLeverage": "25",
+          "maxPositionBaseSize": "230",
+          "fundingRateMultiplier": "0.5",
+          "basisTradeMaxCollateralBaseSize": "6",
+          "makerFee": "0.00015",
+          "takerFee": "0.00035",
+          "impactPriceQuoteSize": "1000",
+          "discoveryOracleThreshold": "0.9",
+          "maxDiscoveryResetsAllowed": 2,
+          "tags": ["Commodity"],
+          "tradingState": "TRADING"
+        }
+      ]
+    }
+  }
+}

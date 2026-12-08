@@ -1,0 +1,36 @@
+{
+  "success": true,
+  "result": [
+    {
+      "market": "NVDA-USD.P",
+      "price": "133.47",
+      "size": "15",
+      "cost": "2002.05",
+      "aggressor_side": "sell",
+      "time": "2026-12-08T08:01:23.505570207Z",
+      "id": "6ff1649382ed1d8686857cdc8bedc750"
+    },
+    {
+      "market": "NVDA-USD.P",
+      "price": "133.24",
+      "size": "15",
+      "cost": "1998.6",
+      "aggressor_side": "buy",
+      "time": "2026-12-08T02:30:36.888365809Z",
+      "id": "ae0cc1ec28e6eb2e42d65796d4f404ec"
+    },
+    {
+      "market": "NVDA-USD.P",
+      "price": "130.6",
+      "size": "15",
+      "cost": "1959",
+      "aggressor_side": "buy",
+      "time": "2026-12-08T01:11:25.638198688Z",
+      "id": "0bd210626b1cf7a3b79a295e48f21cc2"
+    }
+  ],
+  "pageInfo": {
+    "prevCursor": "",
+    "nextCursor": "PMRHA33TEI5DCNBQGM2DSNRTHAWCEZDJOIRDUML5"
+  }
+}

@@ -41,6 +41,11 @@ export const ErrorCode = {
   rewardsTokenInvalid: "REWARDS_TOKEN_INVALID",
   /** Không bật được báo box mới (signer / Vault / gateway lỗi); chưa lưu gì, token vẫn chỉ ở trình duyệt. */
   rewardsWatchUnavailable: "REWARDS_WATCH_UNAVAILABLE",
+  /** Ondo Perps (DEC-421, `@drift/ondo`): lỗi mạng / 5xx / response sai schema. `details.ondoErrorCode` nếu Ondo trả. */
+  ondoUnavailable: "ONDO_UNAVAILABLE",
+  ondoTimeout: "ONDO_TIMEOUT",
+  /** Ondo trả `success: false` (4xx): giữ nguyên `error_code` của Ondo ở `details.ondoErrorCode`. */
+  ondoRejected: "ONDO_REJECTED",
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
@@ -77,6 +82,9 @@ export const ERROR_HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
   REWARDS_WALLET_MISMATCH: 422,
   REWARDS_TOKEN_INVALID: 422,
   REWARDS_WATCH_UNAVAILABLE: 503,
+  ONDO_UNAVAILABLE: 502,
+  ONDO_TIMEOUT: 504,
+  ONDO_REJECTED: 422,
 };
 
 export type ErrorDetails = Record<string, unknown>;
