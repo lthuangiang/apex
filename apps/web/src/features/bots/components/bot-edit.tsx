@@ -87,7 +87,7 @@ export function BotEdit({
   const basis = pendingV ?? active;
   const waiting = waitingFor ?? pendingV?.version ?? null;
   const strategy = bot !== undefined && isLaunched(bot.strategy) ? bot.strategy : undefined;
-  // `venue` là giá trị form (không phải field): ô trần tuần của Volume Builder Ondo hiện theo nó (#678). Sàn không đổi được.
+  // `venue` là giá trị form (không phải field), để draft Ondo mở lại ở Create giữ đúng sàn (#678). Sàn không đổi được.
   const base =
     strategy !== undefined && basis !== undefined
       ? {

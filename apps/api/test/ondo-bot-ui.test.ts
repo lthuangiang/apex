@@ -222,7 +222,7 @@ describe("POST /api/v1/bots/checks with venue ondo (#678)", () => {
     expect(missing.checks.find((c) => c.key === "api_key")?.ok).toBe(false);
   });
 
-  it("asks for weeklyCostCap on an Ondo Volume Builder and is 404 for non-team users", async () => {
+  it("checks an Ondo Volume Builder and is 404 for non-team users", async () => {
     const team = await user();
     const farm = {
       market: NVDA,
@@ -237,15 +237,19 @@ describe("POST /api/v1/bots/checks with venue ondo (#678)", () => {
       earlyProfitUsd: "0.15",
       maxLoss: "20",
     };
-    expect(
-      errorOf(
-        (
-          await team.client.request("POST", "/api/v1/bots/checks", {
-            body: { strategy: "volume_farm", venue: "ondo", config: farm },
-          })
-        ).body,
-      ),
-    ).toMatchObject({ details: { fieldErrors: { weeklyCostCap: ["Required."] } } });
+    // `weeklyCostCap` tuỳ chọn hay bắt buộc là việc của api (DEC-426); có giá trị thì luôn hợp lệ.
+    const checks = startChecksSchema.parse(
+      (
+        await team.client.request("POST", "/api/v1/bots/checks", {
+          body: {
+            strategy: "volume_farm",
+            venue: "ondo",
+            config: { ...farm, weeklyCostCap: "25" },
+          },
+        })
+      ).json(),
+    );
+    expect(checks.checks.find((c) => c.key === "api_key")?.ok).toBe(true);
     const plain = await user({ role: "user", ondoKey: false });
     expect(
       errorOf(

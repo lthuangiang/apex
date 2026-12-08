@@ -1146,10 +1146,6 @@
       },
       "markets": {
         "label": "Markets"
-      },
-      "vfWeeklyCostCap": {
-        "label": "Weekly cost cap",
-        "hint": "Total fees per Ondo Perps reward week (Tuesday to Tuesday, UTC); the bot pauses when it reaches this"
       }
     },
     "fieldsByStrategy": {
@@ -3127,7 +3123,6 @@
     "createBot.beforeStart.ondo",
     "createBot.errors.ondoNotConnected",
     "createBot.errors.ondoMarketTaken",
-    "createBot.fields.vfWeeklyCostCap",
     "bots.venue",
     "agent.rewards",
     "settings.ondo.bots",

@@ -11,10 +11,10 @@ import { ApiError } from "../../../lib/api";
 import { useBotErrorText } from "../components/bot-errors";
 import { CheckList } from "../components/start-checks";
 import { VenueChip } from "../components/venue-chip";
-import { emptyValues, toConfig, visible, FIELDS } from "../fields";
+import { emptyValues, toConfig, FIELDS } from "../fields";
 import { showsVenueChip, showsVenuePicker } from "../ondo";
 
-// #678: phần thuần / nhỏ của giao diện bot Ondo: ai thấy ô chọn sàn và nhãn sàn, ô trần tuần chỉ cho bot Ondo, câu chữ
+// #678: phần thuần / nhỏ của giao diện bot Ondo: ai thấy ô chọn sàn và nhãn sàn, `venue` không vào config, câu chữ
 // Before it starts và lỗi API của Ondo.
 
 afterEach(cleanup);
@@ -47,24 +47,12 @@ describe("who sees the exchange picker and badge", () => {
   });
 });
 
-describe("weeklyCostCap field (#678, DEC-423)", () => {
-  const spec = FIELDS.volume_farm.find((f) => f.key === "weeklyCostCap");
-  it("is shown and sent only for an Ondo Volume Builder", () => {
-    if (spec === undefined) throw new Error("no weeklyCostCap field");
-    const values = { ...emptyValues("volume_farm"), weeklyCostCap: "25" };
-    expect(visible(spec, values)).toBe(false);
-    expect(toConfig("volume_farm", values)).not.toHaveProperty("weeklyCostCap");
-    expect(visible(spec, { ...values, venue: "ondo" })).toBe(true);
-    expect(toConfig("volume_farm", { ...values, venue: "ondo" })).toMatchObject({
-      weeklyCostCap: "25",
-    });
-    // `venue` là giá trị form, không bao giờ vào config.
-    expect(toConfig("volume_farm", { ...values, venue: "ondo" })).not.toHaveProperty("venue");
-  });
-
-  it("is required when shown (empty value is sent, so the schema asks for it)", () => {
+describe("venue form value (#678)", () => {
+  it("never goes into the config, and no weeklyCostCap is sent (DEC-426)", () => {
     const config = toConfig("volume_farm", { ...emptyValues("volume_farm"), venue: "ondo" });
-    expect(config.weeklyCostCap).toBe("");
+    expect(config).not.toHaveProperty("venue");
+    expect(config).not.toHaveProperty("weeklyCostCap");
+    expect(FIELDS.volume_farm.some((f) => f.key === "weeklyCostCap")).toBe(false);
   });
 });
 

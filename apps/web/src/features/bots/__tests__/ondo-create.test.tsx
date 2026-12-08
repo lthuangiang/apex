@@ -12,7 +12,7 @@ import { CreateBot } from "../components/create-bot";
 import { FIELDS } from "../fields";
 
 // #678 (bản phác docs/mockups/ondo-team 03): ô chọn Exchange chỉ cho team có `ondoTeam`, bảng market Ondo với market đã
-// có bot team bị khoá, ô trần tuần của Volume Builder Ondo, Before it starts không builder fee. Người dùng thường: không
+// có bot team bị khoá, Before it starts không builder fee (không ô trần tuần, DEC-426). Người dùng thường: không
 // có gì mới. API giả; không key thật.
 
 const page = vi.hoisted(() => ({
@@ -190,13 +190,13 @@ describe("Create bot on Ondo Perps for team (#678)", () => {
     expect(taken).toBeDisabled();
   });
 
-  it("asks for a weekly cost cap on an Ondo Volume Builder only", async () => {
+  it("adds no extra field on an Ondo Volume Builder (DEC-426: no weekly cost cap input)", async () => {
     page.ondoTeam = true;
     page.keys = [KEY];
     show("volume_farm");
-    expect(screen.queryByLabelText(/Weekly cost cap/)).toBeNull();
     await pickOndo();
-    expect(await screen.findByLabelText(/Weekly cost cap/)).toBeInTheDocument();
+    await screen.findByTestId("ondo-markets");
+    expect(screen.queryByLabelText(/Weekly cost cap/)).toBeNull();
   });
 
   it("links to Settings › Ondo Perps when no mainnet key is connected", async () => {
