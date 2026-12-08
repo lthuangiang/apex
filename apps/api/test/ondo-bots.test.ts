@@ -209,16 +209,11 @@ describe("Ondo bots (#677)", () => {
     });
   });
 
-  it("requires a weekly cost cap for Volume Builder on Ondo and rejects it on SoDEX", async () => {
+  it("accepts Volume Builder on Ondo with or without a weekly cost cap and rejects it on SoDEX (DEC-426)", async () => {
     const { client } = await user();
     const noCap: Partial<typeof farmConfig> = { ...farmConfig };
     delete noCap.weeklyCostCap;
-    expect(
-      errorOf((await create(client, { strategy: "volume_farm", config: noCap })).body),
-    ).toMatchObject({
-      code: "VALIDATION_FAILED",
-      details: { fieldErrors: { weeklyCostCap: ["Required."] } },
-    });
+    expect((await create(client, { strategy: "volume_farm", config: noCap })).statusCode).toBe(201);
     expect((await create(client, { strategy: "volume_farm", config: farmConfig })).statusCode).toBe(
       201,
     );

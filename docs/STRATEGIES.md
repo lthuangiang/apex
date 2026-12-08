@@ -301,7 +301,7 @@ Quy tắc của Market Making (VOLUME_MAKER.md mục 17.3) không áp dụng cho
 | 4 | Stop loss (`slMarginPct`) | 25% of margin | 1–90% margin như SoDEX TP/SL (% giá = % margin ÷ đòn bẩy); market; hint ≈ % giá và USDC | Allowed 1–90%. |
 | 4 | Max loss for this bot | 10 USDC cho bot mới, như Stop when costs reach của Market Making (DEC-295; giá trị khởi đầu của form, schema vẫn bắt buộc; bot / draft đã có giá trị giữ nguyên) | Net loss (realized + fees + funding); stops and closes | Must be above 0. |
 | 4 | Stop at volume | empty | Optional | Must be above 0. |
-| 4 | Weekly cost cap (`weeklyCostCap`) | empty | **Chỉ bot Ondo Perps, bắt buộc ở đó; bot SoDEX không nhận** (DEC-423). Tổng phí gộp trong tuần thưởng Ondo (thứ Ba 00:00 UTC tới thứ Ba sau); đạt trần thì pause `WEEKLY_COST_CAP` trước lượt mới, lượt đang mở vẫn thoát. Ô trên form thuộc P7 (chưa có thiết kế) | Required. / Only for Ondo Perps. |
+| 4 | Weekly cost cap (`weeklyCostCap`) | empty | **Chỉ bot Ondo Perps, tuỳ chọn (DEC-426); bot SoDEX không nhận** (DEC-423). Bỏ trống thì bot chỉ dừng theo `maxLoss`. Tổng phí gộp trong tuần thưởng Ondo (thứ Ba 00:00 UTC tới thứ Ba sau); đạt trần thì pause `WEEKLY_COST_CAP` trước lượt mới, lượt đang mở vẫn thoát. Chưa có ô trên form (DEC-426), chỉ đặt qua API | Only for Ondo Perps. |
 | Adv | Wait between trades | 30 s | 0–3600 s | — |
 | Adv | Max spread | 10 bp | Skips entries above | Allowed 0.1–500 bp. |
 | Adv | Use taker orders / Market orders after (misses) | Off / 3 | 0–10 (0 = mọi lệnh vào / thoát là market ngay khi bật taker, DEC-259) | Allowed 0–10. |
