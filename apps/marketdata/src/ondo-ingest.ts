@@ -16,11 +16,14 @@ import {
   marketDataKey,
   Venue,
   type MdBookValue,
+  type MdCandlesValue,
   type MdDepthValue,
   type MdFeedState,
   type MdInstrumentValue,
   type MdPriceValue,
 } from "@drift/shared";
+
+import { MinuteCandles } from "./ondo-candles";
 
 // Dữ liệu thị trường public của Ondo Perps vào Redis (DEC-421, #676). Chỉ đọc: không key, không lệnh, không endpoint có
 // xác thực. Khoá luôn có namespace `ondo` (`marketDataKey(kind, market, Venue.ondo)`), không bao giờ đụng khoá SoDEX.
@@ -47,6 +50,11 @@ export const ONDO_INSTRUMENTS_EVERY_MS = 5 * 60_000;
 export const ONDO_INSTRUMENTS_TTL_MS = 3 * ONDO_INSTRUMENTS_EVERY_MS;
 export const ONDO_FEED_EVERY_MS = 60_000;
 export const ONDO_FEED_TTL_MS = 3 * ONDO_FEED_EVERY_MS;
+/**
+ * `md:candles` (DEC-423): ghi lại mỗi lần có nến mới đóng; hết hạn sau ngần này nếu không ghi lại (marketdata dừng), để
+ * engine không dùng nến cũ.
+ */
+export const ONDO_CANDLES_TTL_MS = 5 * 60_000;
 /** Số mức mỗi phía của `md:depth`. */
 export const ONDO_DEPTH_LEVELS = 20;
 
@@ -98,6 +106,8 @@ export class OndoIngest {
   readonly #lastSeen = new Map<string, number>();
   readonly #stale = new Set<string>();
   readonly #unlisted = new Set<string>();
+  /** Nến 1 phút dựng từ trade (DEC-423). */
+  readonly #candles = new Map<string, MinuteCandles>();
   #ws: OndoPublicWs | null = null;
   /** Lúc bắt đầu: market chưa có tin nào chỉ bị coi là cũ sau `ONDO_STALE_MS` kể từ đây. */
   #startedAt: number;
@@ -186,6 +196,8 @@ export class OndoIngest {
       if (!this.#markets.has(trade.market)) continue;
       this.#seen(trade.market, at);
       const tradeAt = msOf(trade.time, at);
+      if (this.#candlesOf(trade.market).trade(trade.id, tradeAt, trade.price, trade.size))
+        this.#putCandles(trade.market, at);
       const last = this.#lastTrade.get(trade.market);
       // Batch có thể không theo thứ tự thời gian, và trade gửi lại khi subscribe có thể cũ hơn trade đã thấy.
       if (last !== undefined && tradeAt < last.at) continue;
@@ -209,6 +221,8 @@ export class OndoIngest {
   heartbeat(): void {
     const now = this.#d.now();
     for (const market of this.#markets) {
+      // Đóng nến của phút đã qua (kể cả phút không có trade) rồi ghi lại.
+      if (this.#candlesOf(market).roll(now)) this.#putCandles(market, now);
       const seen = this.#lastSeen.get(market);
       if (this.#isStale(market, now)) {
         if (!this.#stale.has(market)) {
@@ -300,6 +314,22 @@ export class OndoIngest {
       const state = contracts === null ? "unknown" : feedStateOf(byMarket.get(market));
       this.#putRaw(marketDataKey(MarketDataKind.feed, market, Venue.ondo), state, ONDO_FEED_TTL_MS);
     }
+  }
+
+  #candlesOf(market: string): MinuteCandles {
+    let c = this.#candles.get(market);
+    if (c === undefined) {
+      c = new MinuteCandles();
+      this.#candles.set(market, c);
+    }
+    return c;
+  }
+
+  #putCandles(market: string, at: number): void {
+    const candles = this.#candlesOf(market).closed();
+    if (candles.length === 0) return;
+    const value: MdCandlesValue = { s: market, candles: [...candles], at };
+    this.#put(MarketDataKind.candles, market, value, ONDO_CANDLES_TTL_MS);
   }
 
   #seen(market: string, at: number): void {
