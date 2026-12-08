@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DeskLabs · Ondo Perps for team (mockup)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap">
+<style>
+:root{--bg:#eef1fa;--card:#fff;--ink:#141a33;--ink2:#5b6690;--line:#e4e8f5;--accent:#2e62e8;--tint:#eef2ff;--pos:#16a05a;--posbg:#e6f8ee;--neg:#c0392b;--negbg:#fdecec;--warn:#9a6a12;--warnbg:#fff3dc;--f:"Plus Jakarta Sans",system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:#cfd6ea;font-family:var(--f);color:var(--ink);font-size:14px;-webkit-font-smoothing:antialiased}
+.board{width:1440px;display:flex;background:var(--bg);margin:0 0 40px}
+nav{width:232px;flex:none;background:#fff;border-right:1px solid var(--line);padding:22px 14px;display:flex;flex-direction:column;gap:3px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px;padding:0 8px 18px}
+.mark{width:32px;height:32px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800}
+nav a{display:flex;justify-content:space-between;align-items:center;padding:9px 12px;border-radius:10px;color:#3b4458;font-weight:600;text-decoration:none}
+nav a.on{background:var(--tint);color:#1d47b8}
+.new{font-size:10px;font-weight:800;padding:2px 7px;border-radius:99px;background:var(--posbg);color:var(--pos)}
+main{flex:1;min-width:0;padding:26px 30px 36px;display:flex;flex-direction:column;gap:18px}
+h1{margin:0;font-size:28px;font-weight:800;letter-spacing:-.02em}
+h2{margin:0;font-size:17px;font-weight:800}
+.sub{color:var(--ink2);font-size:14px;font-weight:500;margin-top:4px}
+.crumb{font-size:12.5px;color:var(--ink2);font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px 22px}
+.row{display:flex;align-items:center;gap:12px}
+.sp{justify-content:space-between}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:99px;padding:4px 11px;font-size:12px;font-weight:800;white-space:nowrap}
+.p-pos{background:var(--posbg);color:var(--pos)} .p-warn{background:var(--warnbg);color:var(--warn)} .p-tint{background:var(--tint);color:#1d47b8} .p-neg{background:var(--negbg);color:var(--neg)} .p-mute{background:#f1f3f9;color:var(--ink2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:38px;padding:0 15px;border-radius:11px;font-weight:800;font-size:13.5px;border:1px solid #d5dbe7;background:#fff;color:var(--ink);white-space:nowrap}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.lg{height:46px;padding:0 22px;font-size:15px}
+table{width:100%;border-collapse:collapse}
+th{font-size:11.5px;font-weight:800;color:var(--ink2);text-align:right;padding:8px 10px;letter-spacing:.03em;text-transform:uppercase}
+td{padding:13px 10px;border-top:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+th:first-child,td:first-child{text-align:left;padding-left:0} td:last-child,th:last-child{padding-right:0}
+.tk{display:flex;align-items:center;gap:11px}
+.ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-size:11px;font-weight:800;color:#fff;flex:none}
+.nm{font-weight:800;font-size:14.5px} .sm{font-size:12px;color:var(--ink2);font-weight:600}
+.kpi{flex:1;padding:16px 18px;border-radius:16px;background:#fff;border:1px solid var(--line)}
+.kpi .l{font-size:11.5px;font-weight:800;color:var(--ink2);letter-spacing:.03em;text-transform:uppercase} .kpi .v{font-size:25px;font-weight:800;margin-top:4px}
+.note{font-size:12.5px;color:var(--ink2);line-height:1.5;font-weight:500}
+.bar{height:10px;border-radius:99px;background:#eef1f8;overflow:hidden;display:flex}
+.bar i{display:block;height:100%}
+.field{display:flex;flex-direction:column;gap:6px}
+.field label{font-size:12.5px;font-weight:800;color:#3b4458}
+.inp{height:44px;border:1px solid #d5dbe7;border-radius:11px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;font-weight:700;background:#fff}
+.seg{display:flex;gap:4px;padding:4px;background:#f1f3f9;border-radius:11px}
+.seg span{height:36px;padding:0 14px;border-radius:8px;display:grid;place-items:center;font-weight:700;font-size:13px;color:#3b4458}
+.seg span.on{background:var(--accent);color:#fff}
+.tabs{display:flex;gap:6px}
+.tabs span{padding:9px 16px;border-radius:11px;font-weight:800;font-size:13.5px;color:#3b4458;background:#fff;border:1px solid var(--line)}
+.tabs span.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.dash{border:1px dashed #aeb6c8;border-radius:12px;padding:12px 14px}
+.label{position:relative}
+.tag{display:block;background:#141a33;color:#fff;font:800 13px var(--f);padding:8px 14px;width:1440px}
+
+/* Bản phác 2026-12-08 (DEC-421): Ondo Perps chỉ cho role team. Mọi con số là DỮ LIỆU MẪU. Câu chữ là bản nháp chờ duyệt. */
+.team{background:#141a33;color:#fff}
+.venue{display:inline-flex;align-items:center;gap:6px;border-radius:8px;padding:3px 9px;font-size:11.5px;font-weight:800;border:1px solid var(--line);background:#fff;color:#3b4458;white-space:nowrap}
+.venue i{width:8px;height:8px;border-radius:99px;display:block}
+.v-sodex i{background:var(--accent)} .v-ondo i{background:#0b0f1f}
+.perm{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.perm b{font-size:14px} .perm .sm{margin-top:2px}
+.ok{color:var(--pos);font-weight:800} .no{color:var(--neg);font-weight:800}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700}
+.alert{border-radius:14px;padding:14px 16px;font-size:13px;line-height:1.5;font-weight:600}
+.a-neg{background:var(--negbg);color:#8d2a1f} .a-warn{background:var(--warnbg);color:#6f4c0d} .a-tint{background:var(--tint);color:#1d47b8}
+.side{display:flex;flex-direction:column;gap:4px;width:220px;flex:none}
+.side span{padding:10px 12px;border-radius:10px;font-weight:700;color:#3b4458;display:flex;justify-content:space-between;align-items:center}
+.side span.on{background:#fff;border:1px solid var(--line);color:var(--ink)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.callout{position:absolute;right:-14px;top:-12px;background:#ffd84d;color:#141a33;font-size:11px;font-weight:800;border-radius:99px;padding:3px 9px}
+.rel{position:relative}
+.step{display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.45;font-weight:600;color:#3b4458}
+.step em{font-style:normal;width:22px;height:22px;border-radius:99px;background:var(--tint);color:#1d47b8;display:grid;place-items:center;font-size:11.5px;font-weight:800;flex:none}
+</style>
+</head>
+<body>
+<div class="tag">A · Settings › Ondo Perps (team only): add a trade-only key. Shown only to role team while ONDO_ENABLED is on.</div><div class="board">
+<nav><div class="brand"><div class="mark">D</div>DeskLabs</div>
+<a>Overview</a><a>Portfolio</a><a>Trading Agent</a><a>Strategy Lab</a><a>Execution &amp; Orders</a><a>Risk Center</a>
+<div style="height:14px"></div><div class="sm" style="padding:0 12px 4px">TEAM</div><a>Bot Monitor</a><a>Users</a>
+<div style="flex:1"></div><a class="on">Settings</a></nav>
+<main><div><h1>Settings</h1><div class="sub">Your accounts, keys and alerts.</div></div>
+<div class="row" style="align-items:flex-start;gap:22px">
+<div class="side"><span>SoDEX access</span><span class="on">Ondo Perps <b class="pill team" style="padding:2px 8px;font-size:10.5px">Team</b></span><span>Security</span><span>Notifications</span><span>Connected apps</span><span>Trading defaults</span><span>Profile</span></div>
+<div style="flex:1;display:flex;flex-direction:column;gap:18px">
+<div class="alert a-tint rel"><b>Team test.</b> Ondo Perps is open to the DeskLabs team only. Bots here trade real money on Ondo Perps mainnet; sandbox keys are marked “Sandbox”.</div>
+<div class="grid2">
+<div class="card" style="display:flex;flex-direction:column;gap:16px">
+<div><h2>Add your Ondo Perps API key</h2><div class="sub">DeskLabs checks the key, then keeps the secret in its vault. You only see the last 4 characters after this.</div></div>
+<div class="field"><label>Environment</label><div class="seg" style="width:max-content"><span class="on">Mainnet</span><span>Sandbox</span></div></div>
+<div class="field"><label>Key ID</label><div class="inp"><span class="mono">k_8f31c0a2…</span></div></div>
+<div class="field"><label>Secret</label><div class="inp"><span class="mono">••••••••••••••••••••••••</span><span class="sm">Show</span></div></div>
+<div class="note">Only keys with <b>Trade</b> permission are accepted. A key that can transfer funds is refused and deleted from DeskLabs right away.</div>
+<div class="row"><span class="btn pri lg">Check and save key</span><span class="note">Takes a few seconds.</span></div>
+</div>
+<div class="card" style="display:flex;flex-direction:column;gap:12px">
+<h2>How to make the key on Ondo Perps</h2>
+<div class="step"><em>1</em><div>On Ondo Perps, open <b>Account › API keys</b> and create a new key.</div></div>
+<div class="step"><em>2</em><div>Tick <b>Trade</b> only. Leave <b>Transfer</b> off.</div></div>
+<div class="step"><em>3</em><div>Add the DeskLabs server IP to the key’s IP whitelist: <span class="mono">203.0.113.24</span> <span class="sm">(copy)</span>. The key then works only from DeskLabs.</div></div>
+<div class="step"><em>4</em><div>Copy the Key ID and Secret here. Ondo shows the secret once.</div></div>
+<div class="dash note">DeskLabs never asks for your wallet’s seed phrase or private key, and never moves your funds on Ondo Perps.</div>
+</div></div>
+<div class="tag" style="width:auto;border-radius:10px;background:#5b6690">State: key refused</div>
+<div class="card" style="display:flex;flex-direction:column;gap:12px">
+<div class="alert a-neg"><b>This key can transfer funds, so DeskLabs refused it.</b><br>We didn’t keep it. Delete it on Ondo Perps too, then make a new key with Trade only.</div>
+<div class="alert a-warn"><b>No IP whitelist on this key.</b> It works, but anyone who gets the secret could trade with it. Add <span class="mono">203.0.113.24</span> on Ondo Perps to lock it to DeskLabs.</div>
+</div>
+</div></div></main></div>
+<div class="tag">B · Settings › Ondo Perps: key saved. Same layout as SoDEX access; no builder fee card (DEC-421 item 5).</div><div class="board">
+<nav><div class="brand"><div class="mark">D</div>DeskLabs</div>
+<a>Overview</a><a>Portfolio</a><a>Trading Agent</a><a>Strategy Lab</a><a>Execution &amp; Orders</a><a>Risk Center</a>
+<div style="height:14px"></div><div class="sm" style="padding:0 12px 4px">TEAM</div><a>Bot Monitor</a><a>Users</a>
+<div style="flex:1"></div><a class="on">Settings</a></nav>
+<main><div><h1>Settings</h1><div class="sub">Your accounts, keys and alerts.</div></div><div class="row" style="align-items:flex-start;gap:22px">
+<div class="side"><span>SoDEX access</span><span class="on">Ondo Perps <b class="pill team" style="padding:2px 8px;font-size:10.5px">Team</b></span><span>Security</span><span>Notifications</span><span>Connected apps</span><span>Trading defaults</span><span>Profile</span></div>
+<div style="flex:1;display:flex;flex-direction:column;gap:18px">
+<div class="card">
+<div class="row sp"><div class="row"><div class="ico" style="background:#0b0f1f">OP</div><div><div class="nm">Ondo Perps account #10458932</div><div class="sm">Mainnet · added by you · Dec 8, 2026</div></div></div><span class="pill p-pos">● Connected</span></div>
+<div class="row" style="gap:40px;margin-top:18px">
+<div><div class="sm">API key</div><div class="nm mono">desklabs-team · ••4f2a</div></div>
+<div><div class="sm">Permissions on Ondo</div><div class="nm">Trade</div></div>
+<div><div class="sm">IP whitelist</div><div class="nm ok">Locked to DeskLabs</div></div>
+<div><div class="sm">Last used</div><div class="nm">12 s ago</div></div>
+</div>
+<div style="margin-top:16px">
+<div class="perm"><span class="ok">✓</span><div><b>Read account data</b><div class="sm">Balances, positions, orders, fills.</div></div></div>
+<div class="perm"><span class="ok">✓</span><div><b>Place and cancel orders</b><div class="sm">Only for bots you confirmed.</div></div></div>
+<div class="perm"><span class="no">✕</span><div><b>Withdraw or transfer</b><div class="sm">Never. DeskLabs only trades; it has no withdrawal or transfer feature.</div></div></div>
+</div>
+<div class="row sp" style="margin-top:14px;border-top:1px solid var(--line);padding-top:16px">
+<div class="note">Removing the key pauses your 2 Ondo Perps bots. Their open orders are cancelled by Ondo’s safety timer within 10 s.</div>
+<span class="btn" style="color:var(--neg)">Remove key…</span></div>
+</div>
+<div class="grid2">
+<div class="card"><h2>Fees on Ondo Perps</h2>
+<table style="margin-top:8px"><tr><th>Type</th><th>Rate</th></tr>
+<tr><td>Maker</td><td>0.019%</td></tr><tr><td>Taker</td><td>0.0475%</td></tr><tr><td>DeskLabs builder fee</td><td>None</td></tr></table>
+<div class="note" style="margin-top:10px">Read from your Ondo account. Includes your referral discount, which Ondo pays back after each fill.</div></div>
+<div class="card"><h2>Ondo Perps bots</h2>
+<table style="margin-top:8px"><tr><th>Bot</th><th>Market</th><th>Status</th></tr>
+<tr><td>Market Making</td><td>DRAM-USD.P</td><td><span class="pill p-pos">Running</span></td></tr>
+<tr><td>Volume Builder</td><td>MSTR-USD.P</td><td><span class="pill p-mute">Paused</span></td></tr></table>
+<div class="note" style="margin-top:10px">One team bot per Ondo market, so team accounts never trade with each other.</div></div>
+</div></div></div></main></div>
+<div class="tag">C · Strategy Lab › New bot (Market Making or Volume Builder): exchange picker for team. Other strategies and other users see no picker.</div><div class="board">
+<nav><div class="brand"><div class="mark">D</div>DeskLabs</div>
+<a>Overview</a><a>Portfolio</a><a>Trading Agent</a><a class="on">Strategy Lab</a><a>Execution &amp; Orders</a><a>Risk Center</a>
+<div style="height:14px"></div><div class="sm" style="padding:0 12px 4px">TEAM</div><a>Bot Monitor</a><a>Users</a>
+<div style="flex:1"></div><a>Settings</a></nav>
+<main><div class="crumb">Strategy Lab › New bot</div><div class="row sp"><div><h1>Market Making</h1><div class="sub">Two-sided post-only quotes that earn rewards for keeping the book tight.</div></div></div>
+<div class="row" style="align-items:flex-start;gap:18px">
+<div style="flex:1;display:flex;flex-direction:column;gap:18px">
+<div class="card rel" style="display:flex;flex-direction:column;gap:14px"><span class="callout">New · team only</span>
+<div class="field"><label>Exchange</label><div class="seg" style="width:max-content"><span>SoDEX</span><span class="on">Ondo Perps · Team</span></div></div>
+<div class="note">Uses your Ondo Perps key <span class="mono">••4f2a</span>. Markets, fees and limits below come from Ondo Perps.</div>
+</div>
+<div class="card" style="display:flex;flex-direction:column;gap:14px">
+<div class="field"><label>Market</label><div class="inp"><span>DRAM-USD.P</span><span class="sm">▾</span></div></div>
+<table><tr><th>Market</th><th>Spread</th><th>Depth (10 levels)</th><th>Team bot</th></tr>
+<tr><td><b>DRAM-USD.P</b></td><td>3.1 bps</td><td>$84K / $79K</td><td>—</td></tr>
+<tr><td><b>MSTR-USD.P</b></td><td>2.4 bps</td><td>$212K / $198K</td><td><span class="pill p-warn">Taken by a teammate</span></td></tr>
+<tr><td><b>SOXL-USD.P</b></td><td>4.8 bps</td><td>$61K / $58K</td><td>—</td></tr>
+<tr><td><b>NVDA-USD.P</b></td><td>1.2 bps</td><td>$1.4M / $1.3M</td><td>—</td></tr></table>
+<div class="note">A market with a running team bot can’t be picked: two team accounts quoting the same market could trade with each other, which Ondo Perps doesn’t allow.</div>
+</div>
+<div class="card" style="display:flex;flex-direction:column;gap:14px">
+<div class="grid2"><div class="field"><label>Budget</label><div class="inp">500 <span class="sm">USDC</span></div></div><div class="field"><label>Max loss</label><div class="inp">50 <span class="sm">USDC</span></div></div></div>
+<div class="alert a-warn"><b>Quotes pause around the stock market reopening.</b> When markets are closed, Ondo Perps prices come from its own average and can jump when trading resumes. The bot pulls its quotes from 10 min before to 5 min after the reopen.</div>
+</div></div>
+<div class="card" style="width:380px;flex:none;display:flex;flex-direction:column;gap:12px">
+<div class="row sp"><h2>Before you start</h2><span class="venue v-ondo"><i></i>Ondo Perps</span></div>
+<table><tr><td>Market</td><td>DRAM-USD.P</td></tr><tr><td>Budget</td><td>500 USDC</td></tr><tr><td>Maker fee</td><td>0.019%</td></tr><tr><td>Taker fee</td><td>0.0475%</td></tr><tr><td>DeskLabs builder fee</td><td>None</td></tr><tr><td>Rewards</td><td>Not available</td></tr></table>
+<div class="note">Ondo Perps rewards aren’t readable through its API, so DeskLabs doesn’t show them. Check them on Ondo Perps.</div>
+<div class="note">Withdraw or transfer: never.</div>
+<span class="btn pri lg">Start bot</span>
+</div></div></main></div>
+<div class="tag">D · Exchange badge in Strategy Lab and on the Trading Agent page, plus the paused-around-reopen state.</div><div class="board">
+<nav><div class="brand"><div class="mark">D</div>DeskLabs</div>
+<a>Overview</a><a>Portfolio</a><a class="on">Trading Agent</a><a>Strategy Lab</a><a>Execution &amp; Orders</a><a>Risk Center</a>
+<div style="height:14px"></div><div class="sm" style="padding:0 12px 4px">TEAM</div><a>Bot Monitor</a><a>Users</a>
+<div style="flex:1"></div><a>Settings</a></nav>
+<main>
+<div class="card"><div class="row sp"><h2>Your bots</h2><div class="tabs"><span class="on">All</span><span>SoDEX</span><span>Ondo Perps</span></div></div>
+<table style="margin-top:8px"><tr><th>Bot</th><th>Exchange</th><th>Market</th><th>Volume 7D</th><th>Net result</th><th>Status</th></tr>
+<tr><td><b>Market Making</b></td><td><span class="venue v-sodex"><i></i>SoDEX</span></td><td>ETH-USD</td><td>$2.41M</td><td>−$38.20</td><td><span class="pill p-pos">Running</span></td></tr>
+<tr><td><b>Market Making</b></td><td><span class="venue v-ondo"><i></i>Ondo Perps</span></td><td>DRAM-USD.P</td><td>$186K</td><td>−$4.10</td><td><span class="pill p-warn">Quotes paused · market reopening</span></td></tr>
+<tr><td><b>Volume Builder</b></td><td><span class="venue v-ondo"><i></i>Ondo Perps</span></td><td>MSTR-USD.P</td><td>$412K</td><td>−$61.75</td><td><span class="pill p-mute">Paused</span></td></tr></table></div>
+<div class="card">
+<div class="crumb">Trading Agent</div>
+<div class="row sp" style="margin-top:6px"><div class="row"><h1 style="font-size:24px">Market Making · DRAM-USD.P</h1><span class="venue v-ondo"><i></i>Ondo Perps</span></div><div class="row"><span class="btn">Pause</span><span class="btn">Stop</span></div></div>
+<div class="alert a-warn" style="margin-top:14px"><b>Quotes paused until 9:35 AM ET.</b> The stock market reopens at 9:30 AM ET and Ondo Perps prices can jump. No orders are open; the bot quotes again on its own.</div>
+<div class="row" style="gap:14px;margin-top:16px">
+<div class="kpi"><div class="l">Volume 7D</div><div class="v">$186K</div></div>
+<div class="kpi"><div class="l">Fees paid</div><div class="v">$35.30</div><div class="sm">after referral payback</div></div>
+<div class="kpi"><div class="l">Net result</div><div class="v">−$4.10</div><div class="sm">trading P&amp;L after fees</div></div>
+<div class="kpi"><div class="l">Rewards</div><div class="v" style="font-size:18px;color:var(--ink2)">Not available</div><div class="sm">check on Ondo Perps</div></div>
+</div></div>
+</main></div>
+</body></html>
