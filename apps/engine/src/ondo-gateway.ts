@@ -529,7 +529,11 @@ export class OndoGateway implements OndoGatewayApi {
 
   /** Không có builder code Ondo ở giai đoạn này (DEC-421 mục 5): quy tắc 4–5 chỉ áp cho SoDEX. */
   builderApproved(account: OndoAccountRef): Promise<boolean> {
-    refuse(account);
+    try {
+      refuse(account);
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
     return Promise.resolve(true);
   }
 }
