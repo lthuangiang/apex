@@ -321,6 +321,8 @@ export interface PageUpdated {
 export const FullClusterContext = createContext(false);
 /** Trang của bài thử tiền giả: không hiện chip LIVE · MAINNET (DEC-105). */
 export const PaperPageContext = createContext(false);
+/** Trang của bot chạy trên sàn khác SoDEX (Ondo Perps, #678): không hiện chip "SoDEX not connected". */
+export const SodexOptionalContext = createContext(false);
 
 /**
  * Cụm bên phải hàng tiêu đề: account, LIVE · MAINNET, trạng thái SoDEX, thời điểm cập nhật,
@@ -333,6 +335,7 @@ function StatusCluster() {
   const pageUpdated = useContext(PageUpdatedContext);
   const full = useContext(FullClusterContext);
   const paper = useContext(PaperPageContext);
+  const sodexOptional = useContext(SodexOptionalContext);
   // Key hết hạn hoặc không ký được (UI_REVIEW H1): không ghi "SoDEX connected".
   const keyStatus = conn.data?.connection?.apiKey?.status;
   const keyBad = keyStatus === "unusable" || keyStatus === "expired";
@@ -345,35 +348,34 @@ function StatusCluster() {
     <>
       {c === null || !full ? null : <AccountSwitch address={c.address} />}
       {paper ? null : <LiveBadge label={tb("live")} className="h-8 px-3" />}
-      {conn.isSuccess ? (
-        keyBad ? (
-          <Link
-            href="/settings"
-            className="inline-flex h-8 items-center gap-2 rounded-full border border-warn-bar bg-warn-bg px-3 text-[13px] font-semibold text-warn no-underline"
-          >
-            <span aria-hidden="true" className="size-2 rounded-full bg-warn-bar" />
-            {t("sodexKeyRenew")}
-          </Link>
-        ) : (
-          <span className="inline-flex h-8 items-center gap-2 rounded-full border border-border bg-surface px-3 text-[13px] font-semibold text-ink-2">
-            <span
-              aria-hidden="true"
-              className={`size-2 rounded-full ${
-                c?.status === "connected"
-                  ? "bg-pos-dot ring-[3px] ring-pos-bg"
-                  : c?.status === "connecting"
-                    ? "bg-warn-bar"
-                    : "bg-neg"
-              }`}
-            />
-            {c?.status === "connected"
-              ? t("sodexConnected")
-              : c?.status === "connecting"
-                ? t("sodexConnecting")
-                : t("sodexNotConnected")}
-          </span>
-        )
-      ) : null}
+      {!conn.isSuccess ||
+      (sodexOptional && c?.status !== "connected" && !keyBad) ? null : keyBad ? (
+        <Link
+          href="/settings"
+          className="inline-flex h-8 items-center gap-2 rounded-full border border-warn-bar bg-warn-bg px-3 text-[13px] font-semibold text-warn no-underline"
+        >
+          <span aria-hidden="true" className="size-2 rounded-full bg-warn-bar" />
+          {t("sodexKeyRenew")}
+        </Link>
+      ) : (
+        <span className="inline-flex h-8 items-center gap-2 rounded-full border border-border bg-surface px-3 text-[13px] font-semibold text-ink-2">
+          <span
+            aria-hidden="true"
+            className={`size-2 rounded-full ${
+              c?.status === "connected"
+                ? "bg-pos-dot ring-[3px] ring-pos-bg"
+                : c?.status === "connecting"
+                  ? "bg-warn-bar"
+                  : "bg-neg"
+            }`}
+          />
+          {c?.status === "connected"
+            ? t("sodexConnected")
+            : c?.status === "connecting"
+              ? t("sodexConnecting")
+              : t("sodexNotConnected")}
+        </span>
+      )}
       {pageUpdated !== null ? (
         <PageUpdatedChip {...pageUpdated} />
       ) : c === null || !full ? null : (
@@ -421,10 +423,12 @@ export function MobileSodexStatus() {
   const t = useTranslations("common.shell");
   const conn = useSodexConnection();
   const s = useAgeSeconds(conn.dataUpdatedAt);
+  const sodexOptional = useContext(SodexOptionalContext);
   if (!conn.isSuccess) return null;
   const keyStatus = conn.data.connection?.apiKey?.status;
   const keyBad = keyStatus === "unusable" || keyStatus === "expired";
   const status = conn.data.connection?.status;
+  if (sodexOptional && status !== "connected" && !keyBad) return null;
   const label = keyBad
     ? t("sodexKeyRenew")
     : status === "connected"

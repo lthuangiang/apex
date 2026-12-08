@@ -1,6 +1,6 @@
 "use client";
 
-import { botFillListSchema, dec, type BotFillView } from "@drift/shared";
+import { botFillListSchema, dec, type BotFillView, type Venue } from "@drift/shared";
 import { Button, DataTable } from "@drift/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
@@ -15,7 +15,7 @@ import { fmt, fmtPrice } from "../preview";
 // không suy ra từ trạng thái lệnh. Value = price × size do backend tính. 20 dòng mỗi trang (server phân trang);
 // chỉ trang đầu tự làm mới, để trang cũ không bị đẩy dòng khi có lần khớp mới.
 
-export function BotFills({ botId }: { botId: string }) {
+export function BotFills({ botId, venue = "sodex" }: { botId: string; venue?: Venue }) {
   const t = useTranslations("agent.fills");
   const tm = useTranslations("common.missing");
   const [page, setPage] = useState(1);
@@ -38,7 +38,9 @@ export function BotFills({ botId }: { botId: string }) {
         <h2 id="fills-title" className="m-0 text-lg font-extrabold">
           {t("title")}
         </h2>
-        <p className="m-0 text-xs text-muted">{t("subtitle")}</p>
+        <p className="m-0 text-xs text-muted">
+          {t(venue === "ondo" ? "subtitleOndo" : "subtitle")}
+        </p>
       </div>
       <DataTable<BotFillView>
         caption={t("title")}

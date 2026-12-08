@@ -209,3 +209,68 @@ describe("Create bot on Ondo Perps for team (#678)", () => {
     expect(link).toHaveAttribute("href", "/settings?tab=ondo");
   });
 });
+
+// Follow-up #678: hint Contract / Leverage nói về Ondo Perps khi chọn Ondo; câu chữ SoDEX giữ nguyên từng byte.
+const SODEX_COPY = {
+  vmContract: "Any SoDEX perp. Thin markets fill less often and can move against your quotes.",
+  vmLeverage:
+    "1–40×. Lower leverage needs more balance but is safer. Your account cap and the SoDEX market max also apply.",
+  contract: "Any SoDEX perp",
+  vfLeverage: "Up to the SoDEX maximum for this market",
+  fills: "Every fill of this bot as recorded from SoDEX, newest first.",
+  stop: "Cancels its open orders on SoDEX. Your assets stay in your account; nothing is sold.",
+};
+
+describe("Contract and Leverage hints on Ondo Perps (#678 follow-up)", () => {
+  it("SoDEX copy is unchanged byte for byte", () => {
+    const f = messages.createBot.fields;
+    expect(f.vmContract.hint).toBe(SODEX_COPY.vmContract);
+    expect(f.vmLeverage.hint).toBe(SODEX_COPY.vmLeverage);
+    expect(f.contract.hint).toBe(SODEX_COPY.contract);
+    expect(f.vfLeverage.hint).toBe(SODEX_COPY.vfLeverage);
+    expect(messages.agent.fills.subtitle).toBe(SODEX_COPY.fills);
+    expect(messages.agent.stopBody).toBe(SODEX_COPY.stop);
+  });
+
+  it("every new Ondo key waits for PM review", () => {
+    const pending: readonly string[] = messages._pendingReview;
+    for (const k of [
+      "createBot.venue.hints.vmMarket",
+      "createBot.venue.hints.vfMarket",
+      "createBot.venue.hints.vmLeverage",
+      "createBot.venue.hints.vfLeverage",
+      "agent.stopBodyOndo",
+      "agent.fills.subtitleOndo",
+    ])
+      expect(pending).toContain(k);
+  });
+
+  it("Market Making: SoDEX hints for regular users, Ondo hints once Ondo is picked", async () => {
+    show("volume_maker");
+    expect(screen.getByText(SODEX_COPY.vmContract)).toBeInTheDocument();
+    expect(screen.getByText(SODEX_COPY.vmLeverage)).toBeInTheDocument();
+    cleanup();
+    page.ondoTeam = true;
+    page.keys = [KEY];
+    show("volume_maker");
+    await pickOndo();
+    await screen.findByTestId("ondo-markets");
+    const h = messages.createBot.venue.hints;
+    expect(screen.getByText(h.vmMarket)).toBeInTheDocument();
+    expect(screen.getByText(h.vmLeverage)).toBeInTheDocument();
+    expect(screen.queryByText(/SoDEX perp|SoDEX market max/)).toBeNull();
+  });
+
+  it("Volume Builder: Ondo hints once Ondo is picked", async () => {
+    page.ondoTeam = true;
+    page.keys = [KEY];
+    show("volume_farm");
+    expect(screen.getByText(SODEX_COPY.contract)).toBeInTheDocument();
+    await pickOndo();
+    await screen.findByTestId("ondo-markets");
+    const h = messages.createBot.venue.hints;
+    expect(screen.getByText(h.vfMarket)).toBeInTheDocument();
+    expect(screen.getByText(h.vfLeverage)).toBeInTheDocument();
+    expect(screen.queryByText(/SoDEX perp|SoDEX maximum/)).toBeNull();
+  });
+});

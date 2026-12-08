@@ -237,12 +237,16 @@ export function CreateBot({
   const last = useMarketLast(priceMarket);
   const lastPrice = priceMarket === null ? null : (last.data ?? null);
   const tp = useTranslations("createBot.preview.hints");
-  const hints = Object.fromEntries(
-    Object.entries(liveHints(strategy, values, lastPrice?.price ?? null)).map(([k, h]) => [
-      k,
-      tp(h.key, h.params),
-    ]),
-  );
+  const hints = {
+    ...Object.fromEntries(
+      Object.entries(liveHints(strategy, values, lastPrice?.price ?? null)).map(([k, h]) => [
+        k,
+        tp(h.key, h.params),
+      ]),
+    ),
+    // Ondo Perps (#678): hint Contract / Leverage nói về Ondo, không phải SoDEX.
+    ...(ondo ? ondoHints(strategy, t) : {}),
+  };
   // TWAP Start at theo múi giờ trong Settings (IMP-03, DEC-91).
   const tz = me.data?.timezone;
   useEffect(() => {
@@ -873,4 +877,22 @@ export function CreateBot({
       </div>
     </WorkspaceShell>
   );
+}
+
+/** Hint Contract / Leverage khi tạo bot trên Ondo Perps (#678). Chỉ Market Making và Volume Builder chạy trên Ondo. */
+function ondoHints(
+  strategy: string,
+  t: (
+    key:
+      | "venue.hints.vmMarket"
+      | "venue.hints.vfMarket"
+      | "venue.hints.vmLeverage"
+      | "venue.hints.vfLeverage",
+  ) => string,
+): Record<string, string> {
+  if (strategy === "volume_maker")
+    return { market: t("venue.hints.vmMarket"), leverage: t("venue.hints.vmLeverage") };
+  if (strategy === "volume_farm")
+    return { market: t("venue.hints.vfMarket"), leverage: t("venue.hints.vfLeverage") };
+  return {};
 }
