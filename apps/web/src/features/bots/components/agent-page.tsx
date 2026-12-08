@@ -61,10 +61,10 @@ import { MmMarkoutCard } from "./mm-markout";
 import { ReviewCard } from "./review-card";
 import { StartAgainButton } from "./start-again";
 import { StrategyAnalytics } from "./strategy-analytics";
+import { VenueChip } from "./venue-chip";
 import { VmCostBreakdown } from "./vm-cost-breakdown";
 import { VolumeDashboard } from "./volume-dashboard";
 import { PnlShare, VolumeShare } from "./volume-share";
-import { VenueChip } from "./venue-chip";
 
 // Trading Agent (SCREENS.md mục 8.3, artboard "Agent" / "Mobile-Agent"): trạng thái lấy từ backend; mỗi thao tác
 // chỉ gửi lệnh rồi giữ trạng thái chuyển tiếp ("Pausing…") cho tới khi engine xác nhận (quy tắc 1.6). Bot `draft`

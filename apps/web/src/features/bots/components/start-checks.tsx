@@ -80,11 +80,8 @@ export function CheckList({
   venue?: Venue;
 }) {
   const tb = useTranslations("createBot.beforeStart");
-  const t = Object.assign(
-    (key: string, values?: Record<string, string | number>) =>
-      tb(venue === "ondo" && tb.has(`ondo.${key}`) ? `ondo.${key}` : key, values),
-    { has: tb.has },
-  );
+  const t = (key: string, values?: Record<string, string | number>) =>
+    tb(venue === "ondo" && tb.has(`ondo.${key}`) ? `ondo.${key}` : key, values);
   const detail = (c: Check) => {
     if (c.ok)
       return c.detail === "exempt" ? t("okDetail.builder_fee_exempt") : t(`okDetail.${c.key}`);

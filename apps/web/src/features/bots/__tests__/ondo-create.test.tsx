@@ -183,7 +183,9 @@ describe("Create bot on Ondo Perps for team (#678)", () => {
     expect(screen.getByText(messages.createBot.beforeStart.ondo.rewards)).toBeInTheDocument();
     expect(screen.queryByText(/DeskLabs builder fee 0\./)).toBeNull();
 
-    await userEvent.click(within(table).getAllByRole("button", { name: "Use DRAM-USD.P" })[0]!);
+    const [dram] = within(table).getAllByRole("button", { name: "Use DRAM-USD.P" });
+    if (dram === undefined) throw new Error("no DRAM-USD.P row");
+    await userEvent.click(dram);
     const select = screen.getByRole("combobox", { name: /Contract|Market/ });
     expect(select).toHaveValue("DRAM-USD.P");
     const taken = within(select).getByRole("option", { name: /MSTR-USD\.P/ });
