@@ -1,6 +1,6 @@
 -- #675 (DEC-421, DEC-422): bot và lệnh Ondo Perps. Chỉ thêm / nới: mọi dòng cũ là SoDEX nên CHECK đúng với mọi dòng cũ.
 -- `bots`: bảng nhỏ, CHECK kiểm luôn. `orders`: bảng nóng, FK và CHECK thêm bằng NOT VALID để không quét cả bảng lúc deploy
--- (chỉ kiểm dòng mới). VALIDATE sau, ngoài giờ cao điểm, theo docs/DEPLOY.md 2.30. Index duy nhất
+-- (chỉ kiểm dòng mới). VALIDATE sau, ngoài giờ cao điểm, theo docs/DEPLOY.md 2.31. Index duy nhất
 -- `(ondo_account_id, cl_ord_id)` của lệnh Ondo do scheduler tạo bằng CREATE INDEX CONCURRENTLY (hot-indexes.ts, DEC-420).
 -- `ondo_fills` là bảng riêng (builder revenue / phí SoDEX không bao giờ thấy số Ondo); view chỉ đọc `venue_fills` gộp hai bảng
 -- cho trang bot (P8). Bản api / engine trước PR này không đọc cột / bảng mới; rollback ứng dụng không cần làm gì.

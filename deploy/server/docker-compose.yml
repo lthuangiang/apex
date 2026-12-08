@@ -175,7 +175,7 @@ services:
       # #590 / DEC-402: market áp giới hạn theo sổ lệnh; cùng giá trị cho api và engine. `default` = ANT + 8 cặp token quỹ,
       # trống = tắt hẳn, `*` = mọi market (chưa dùng). Dùng `-` (không phải `:-`) để giá trị trống vẫn là tắt (DEPLOY 2.25).
       DEPTH_CAP_MARKETS: ${DEPTH_CAP_MARKETS-default}
-      # #675 / DEC-422: cùng công tắc với api; tắt = engine không nạp account / bot Ondo, không gửi gì tới Ondo (DEPLOY 2.30).
+      # #675 / DEC-422: cùng công tắc với api; tắt = engine không nạp account / bot Ondo, không gửi gì tới Ondo (DEPLOY 2.31).
       ONDO_ENABLED: ${ONDO_ENABLED:-false}
       SIGNER_URL: https://signer:8090
       SIGNER_CLIENT_CERT: /certs/engine.crt
@@ -219,6 +219,12 @@ services:
       <<: *env
       # Lưu thô bookTicker + trade theo giờ, giữ 48 giờ (DEC-228); ~85 MB / ngày.
       MM_RAW_DIR: /home/node/mm-raw
+      # #676 / DEC-421: dữ liệu public Ondo Perps vào Redis md:*:ondo:*. Mặc định tắt; trống ONDO_MARKETS = không ghi
+      # (DEPLOY 2.31). URL trống = production.
+      ONDO_ENABLED: ${ONDO_ENABLED:-false}
+      ONDO_MARKETS: ${ONDO_MARKETS:-}
+      ONDO_REST_URL: ${ONDO_REST_URL:-}
+      ONDO_WS_URL: ${ONDO_WS_URL:-}
     volumes: [mmraw:/home/node/mm-raw]
 
   scheduler:

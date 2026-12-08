@@ -30,6 +30,7 @@ import {
   ondoBatchPlaceResultSchema,
   ondoBatchPlaceSchema,
   ondoBookSnapshotSchema,
+  ondoContractSchema,
   ondoEnvelopeSchema,
   ondoFillSchema,
   ondoLeverageSchema,
@@ -56,6 +57,7 @@ import {
   type OndoBatchCancelResult,
   type OndoBatchPlaceResult,
   type OndoBookSnapshot,
+  type OndoContract,
   type OndoFill,
   type OndoLeverage,
   type OndoMarkPrice,
@@ -114,6 +116,12 @@ export interface OndoPage<T> {
 export interface OndoMarkets {
   pairs: OndoPerpsTradingPair[];
   /** Số pair sai schema bị bỏ qua (mỗi pair parse riêng, một pair lỗi không làm mất cả danh sách). */
+  invalidCount: number;
+}
+
+export interface OndoContracts {
+  contracts: OndoContract[];
+  /** Số contract sai schema bị bỏ qua (mỗi phần tử parse riêng). */
   invalidCount: number;
 }
 
@@ -304,6 +312,28 @@ export class OndoRestClient {
       false,
     );
     return Object.values(map);
+  }
+
+  /**
+   * Contract Perps kèm dữ liệu thị trường (public). Mỗi phần tử parse riêng. Không cache: `isClosed` đổi theo giờ thị
+   * trường, người gọi tự chọn nhịp đọc.
+   */
+  async getContracts(): Promise<OndoContracts> {
+    const list = await this.#read(
+      "GET",
+      "/v1/perps/contracts",
+      z.array(z.unknown()),
+      [{ bucket: "other", cost: 1 }],
+      false,
+    );
+    const contracts: OndoContract[] = [];
+    let invalidCount = 0;
+    for (const raw of list) {
+      const parsed = ondoContractSchema.safeParse(raw);
+      if (parsed.success) contracts.push(parsed.data);
+      else invalidCount += 1;
+    }
+    return { contracts, invalidCount };
   }
 
   // --- Private: đọc ----------------------------------------------------------------------------------------------

@@ -16,6 +16,7 @@ import { registerBotRoutes } from "./modules/bots/routes";
 import {
   adaptiveDcaOn,
   aiDeskOn,
+  isTeamUser,
   listBots,
   signalResearchOn,
   volumeBotsOn,
@@ -249,6 +250,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       ),
       // #590: market đang áp giới hạn theo sổ lệnh (`DEPTH_CAP_MARKETS`); `["*"]` = mọi market, `[]` = tắt.
       depthCapMarkets: depthCapMarkets.all ? ["*"] : [...depthCapMarkets.markets],
+      // #678 (DEC-421): thẻ Settings › Ondo Perps. Chỉ khi `ONDO_ENABLED` bật và user là team (cùng điều kiện với route
+      // `/team/venues/ondo/key`); cờ tắt thì không truy vấn role.
+      ondoTeam:
+        request.auth !== null &&
+        deps.ondo?.enabled() === true &&
+        (await isTeamUser(deps.db, request.auth.userId)),
       builderFees,
       mmFee,
     };

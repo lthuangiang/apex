@@ -39,7 +39,7 @@ Mục tiêu: chạy được cả hệ thống bằng `docker compose` (dev, sta
 | `realtime` | Đẩy sự kiện tới trình duyệt qua WebSocket (nghe NATS `user.<accountId>.*`) | stateless | tăng replica |
 | `engine` | Chạy logic bot (kể cả lịch Recurring Buy / TWAP qua `timer` mỗi vòng, DEC-61), giữ WS user stream của SoDEX cho các account mình sở hữu, gửi lệnh | sở hữu shard qua lease | tăng replica; shard tự chia lại |
 | `signer` | Giải mã API key của DRIFT (Vault transit / KMS), ký payload, ghi audit | stateless (key chỉ nằm trong RAM, có TTL) | 2+ replica |
-| `marketdata` | Kết nối WS thị trường SoDEX, publish `md.<market>.*`, lưu `candles_1m` | leader lease | 1 active; khi nhiều market thì chia nhóm market |
+| `marketdata` | Kết nối WS thị trường SoDEX, publish `md.<market>.*`, lưu `candles_1m`; dữ liệu public Ondo Perps sau `ONDO_ENABLED` vào Redis `md:<kind>:ondo:<market>` (DEC-421, khoá dựng bằng `marketDataKey` trong `packages/shared`) | leader lease | 1 active; khi nhiều market thì chia nhóm market |
 | `scheduler` | Cron: reset daily loss, nhắc key sắp hết hạn, tính market stats mỗi ngày | leader lease | 1 active |
 | `jobs` | Import lịch sử, account analysis, đối soát lệnh `unknown`, builder revenue, thông báo | consumer group | tăng replica |
 | `reco` | Engine đề xuất + AI parameters (mục 10) | stateless + cache | tăng replica |
