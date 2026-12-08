@@ -1,0 +1,31 @@
+{
+  "success": true,
+  "result": [
+    {
+      "market": "AAPL-USD.P",
+      "productType": "perpetual",
+      "contractType": "linear",
+      "baseCurrency": "AAPL",
+      "quoteCurrency": "USDC",
+      "disabled": false,
+      "lastPrice": "227.50",
+      "baseVolume": "12500.00",
+      "quoteVolume": "2843750.00",
+      "usdVolume": "2843750.00",
+      "bid": "227.40",
+      "ask": "227.60",
+      "high": "230.00",
+      "low": "225.00",
+      "openInterest": "2394.23",
+      "openInterestUsd": "544683.50",
+      "indexPrice": "227.55",
+      "indexCurrency": "USD",
+      "fundingRate": "0.0000125",
+      "nextFundingRate": "0.0000130",
+      "nextFundingRateTimestamp": "2025-03-05T16:00:00Z",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "priceChangePercent": "1.12"
+    }
+  ]
+}

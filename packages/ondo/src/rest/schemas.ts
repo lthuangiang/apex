@@ -103,6 +103,18 @@ export const ondoMarkPriceSchema = z.object({
 });
 export type OndoMarkPrice = z.infer<typeof ondoMarkPriceSchema>;
 
+/**
+ * `GET /v1/perps/contracts` → Contract[] (public). Chỉ giữ field marketdata dùng. `isClosed` (spec: "If true, the
+ * underlying market is currently closed (e.g. outside trading hours for equities)") không bắt buộc trong spec: vắng =
+ * không biết, không suy ra.
+ */
+export const ondoContractSchema = z.object({
+  market: z.string(),
+  disabled: z.boolean(),
+  isClosed: z.boolean().optional(),
+});
+export type OndoContract = z.infer<typeof ondoContractSchema>;
+
 // --- Private --------------------------------------------------------------------------------------------------
 
 /** `GET /v1/account` → AccountInfo (chỉ phần engine cần; field còn lại bị bỏ qua). */

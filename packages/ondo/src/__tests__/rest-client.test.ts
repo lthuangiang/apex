@@ -82,6 +82,23 @@ describe("OndoRestClient: public market data (sandbox fixtures)", () => {
     expect(signer.restCalls).toHaveLength(0);
   });
 
+  it("reads contracts and keeps isClosed only when Ondo sends it", async () => {
+    const body = fixture("contracts.spec.json") as { result: Record<string, unknown>[] };
+    body.result.push(
+      { market: "NVDA-USD.P", disabled: false, isClosed: true },
+      { market: "BAD", isClosed: "yes" },
+    );
+    const { client, signer, apiCalls } = makeClient(() => ({ json: body }));
+    const { contracts, invalidCount } = await client.getContracts();
+    expect(contracts).toEqual([
+      { market: "AAPL-USD.P", disabled: false },
+      { market: "NVDA-USD.P", disabled: false, isClosed: true },
+    ]);
+    expect(invalidCount).toBe(1);
+    expect(apiCalls().map((c) => c.path)).toEqual(["/v1/perps/contracts"]);
+    expect(signer.restCalls).toHaveLength(0);
+  });
+
   it("reads server time from /status, falling back to the Date header", async () => {
     const { client } = makeClient(() => ok("status.sandbox.json"));
     const sample = await client.getServerTimeSample();
