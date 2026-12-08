@@ -970,8 +970,7 @@ function quote(
       if (old.role === "open")
         for (let j = places.length - 1; j >= 0; j -= 1) {
           const q = places[j];
-          if (q !== undefined && q.side === old.side && !closeIds.has(q.clOrdID))
-            places.splice(j, 1);
+          if (q?.side === old.side && !closeIds.has(q.clOrdID)) places.splice(j, 1);
         }
       continue;
     }

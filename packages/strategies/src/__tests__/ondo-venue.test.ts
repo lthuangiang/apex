@@ -112,7 +112,8 @@ const ondoCtx: StepContext = {
   venueOpts: { amendMaxBp: ONDO_AMEND_MAX_BP, feedGate: true },
 };
 /** Cùng ctx, không có phần riêng của Ondo (bot SoDEX). */
-const sodexCtx: StepContext = (({ venueOpts: _ondoOnly, ...rest }) => rest)(ondoCtx);
+const sodexCtx: StepContext = { ...ondoCtx };
+delete sodexCtx.venueOpts;
 const vmCfg = (over: Partial<VolumeMakerConfig> = {}): VolumeMakerConfig =>
   volumeMakerSchema.parse({
     market: M,
@@ -393,7 +394,8 @@ describe("Volume Builder weekly cost cap on Ondo", () => {
     };
     const r = volumeFarm.step(c, withOrder, fill, vfCtx);
     expect(r.state.week).toEqual({ start: ondoWeekStart(tue), fees: "0.0038" });
-    const { weeklyCostCap: _cap, ...noCap } = c;
+    const noCap = { ...c };
+    delete noCap.weeklyCostCap;
     const r2 = volumeFarm.step(noCap, withOrder, fill, vfCtx);
     expect(r2.state.week).toBeUndefined();
   });

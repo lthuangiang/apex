@@ -21,7 +21,6 @@ import type {
   StrategyModule,
   VbCounterTrendMode,
 } from "../core/types";
-
 import { ondoNextWeekStart, ondoWeekStart } from "../core/venue";
 
 import { signalVariantGate } from "./research";
@@ -229,7 +228,7 @@ function addWeekFee(
   fee: string,
 ): NonNullable<VolumeFarmState["week"]> {
   const start = ondoWeekStart(at);
-  const base = week != null && week.start === start ? week.fees : "0";
+  const base = week?.start === start ? week.fees : "0";
   return { start, fees: dec(base).add(fee).toString() };
 }
 

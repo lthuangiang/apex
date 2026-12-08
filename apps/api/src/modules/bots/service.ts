@@ -2237,14 +2237,13 @@ export async function checkVersionConfig(
           fieldErrors: { [field]: ["locked"] },
         });
   }
-  // Bot Ondo (#677): trần đòn bẩy của market Ondo, Volume Builder bắt buộc trần chi phí tuần; không có trần đòn bẩy theo
-  // account hay giới hạn sổ lệnh của SoDEX.
+  // Bot Ondo (#677): dùng chung cho Edit, MCP `draft_bot_change`, AI Desk Apply / Switch back. Công tắc + role team, key Ondo
+  // mainnet `active`, chỉ Market Making / Volume Builder, trần đòn bẩy của market Ondo, Volume Builder bắt buộc trần chi phí
+  // tuần; không có trần đòn bẩy theo account hay giới hạn sổ lệnh của SoDEX (không bao giờ đọc account SoDEX).
   if (b.venue === Venue.ondo) {
-    await assertOndoConfig(
-      await assertOndoAvailable(deps.db, deps.ondo, userId),
-      b.strategy,
-      config,
-    );
+    const ondo = await assertOndoAvailable(deps.db, deps.ondo, userId);
+    await activeOndoAccount(deps.db, userId);
+    await assertOndoConfig(ondo, b.strategy, config);
     return config;
   }
   assertNoWeeklyCap(b.strategy, config);

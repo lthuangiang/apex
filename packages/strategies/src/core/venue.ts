@@ -66,7 +66,7 @@ export function nextFeedWatch(
 
 /** Có phải rút báo giá lúc `at` không: nguồn giá đóng / không rõ, hoặc mới mở lại chưa đủ `afterMs`. */
 export function feedPaused(w: FeedWatch | null | undefined, at: number): boolean {
-  if (w == null || w.state !== "open") return true;
+  if (w?.state !== "open") return true;
   return w.openSince !== null && at - w.openSince < ONDO_FEED_WINDOW.afterMs;
 }
 

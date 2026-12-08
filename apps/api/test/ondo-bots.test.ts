@@ -211,7 +211,8 @@ describe("Ondo bots (#677)", () => {
 
   it("requires a weekly cost cap for Volume Builder on Ondo and rejects it on SoDEX", async () => {
     const { client } = await user();
-    const { weeklyCostCap: _cap, ...noCap } = farmConfig;
+    const noCap: Partial<typeof farmConfig> = { ...farmConfig };
+    delete noCap.weeklyCostCap;
     expect(
       errorOf((await create(client, { strategy: "volume_farm", config: noCap })).body),
     ).toMatchObject({
@@ -360,7 +361,7 @@ describe("Ondo bots (#677)", () => {
   });
 
   it("edits an Ondo bot with Ondo rules, not SoDEX ones", async () => {
-    const { client } = await user();
+    const { client, ondoAccountId } = await user();
     const market = "META-USD.P";
     state.instruments.set(market, {
       market,
@@ -385,6 +386,20 @@ describe("Ondo bots (#677)", () => {
       body: { config: { ...vmConfig, market, orderSize: "300" }, paramSource: "manual" },
     });
     expect(fine.statusCode).toBe(202);
+    const saved = await env.pool.query<{ version: number; config: { orderSize: string } }>(
+      "select version, config from bot_versions where bot_id = $1 order by version desc limit 1",
+      [id],
+    );
+    expect(saved.rows[0]).toMatchObject({ version: 2, config: { orderSize: "300" } });
+    // Key Ondo đã xoá: không sửa được (cùng đường với MCP draft_bot_change và AI Desk Apply).
+    await env.pool.query(
+      "update ondo_accounts set status = 'deleted', secret_ciphertext = null where id = $1",
+      [ondoAccountId],
+    );
+    const noKey = await client.request("POST", `/api/v1/bots/${id}/versions`, {
+      body: { config: { ...vmConfig, market, orderSize: "250" }, paramSource: "manual" },
+    });
+    expect(errorOf(noKey.body).code).toBe("ONDO_NOT_CONNECTED");
   });
 });
 
