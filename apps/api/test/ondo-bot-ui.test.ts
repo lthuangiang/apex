@@ -10,13 +10,12 @@ import {
 } from "@drift/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { quotesPausedOf } from "../src/modules/bots/ondo";
 import { bookStats } from "../src/modules/ondo/markets";
 
 import { signIn, startTestEnv, TestClient, type TestEnv } from "./helpers";
 
-// #678 (P7b): phần api cho giao diện bot Ondo của team: danh sách market Ondo (`/team/venues/ondo/markets`), `venue` /
-// `quotesPaused` trong bot summary, Before it starts chạy thử cho Ondo. Dữ liệu market Ondo giả; dòng `ondo_accounts`
+// #678 (P7b): phần api cho giao diện bot Ondo của team: danh sách market Ondo (`/team/venues/ondo/markets`), `venue` trong bot
+// summary, Before it starts chạy thử cho Ondo. Dữ liệu market Ondo giả; dòng `ondo_accounts`
 // chèn thẳng (key giả). Không gọi Ondo hay SoDEX thật.
 
 const NVDA = "NVDA-USD.P";
@@ -134,16 +133,6 @@ async function createVm(client: TestClient, market: string, name = "Ondo MM") {
   return res.json<{ id: string }>().id;
 }
 
-async function setRunning(id: string, runtimeState: unknown) {
-  await env.pool.query("update bots set state = 'running' where id = $1", [id]);
-  await env.pool.query(
-    `insert into bot_runtime (bot_id, version_id, state, epoch)
-     select id, (select bv.id from bot_versions bv where bv.bot_id = bots.id limit 1), $2, 1 from bots where id = $1
-     on conflict (bot_id) do update set state = excluded.state`,
-    [id, JSON.stringify(runtimeState)],
-  );
-}
-
 describe("GET /api/v1/team/venues/ondo/markets (#678)", () => {
   it("is 404 when ONDO_ENABLED is off and 403 for non-team users", async () => {
     const plain = await user({ role: "user", ondoKey: false });
@@ -199,20 +188,13 @@ describe("GET /api/v1/team/venues/ondo/markets (#678)", () => {
 });
 
 describe("Ondo bot summary (#678)", () => {
-  it("returns venue and quotesPaused for a running Ondo Market Making bot", async () => {
+  it("returns venue on the bot list", async () => {
     const { client } = await user();
     const market = `Q${randomUUID().slice(0, 6).toUpperCase()}-USD.P`;
     state.instruments.set(market, instr(market));
     const id = await createVm(client, market);
-    let list = botListSchema.parse((await client.request("GET", "/api/v1/bots")).json());
-    expect(list.items.find((b) => b.id === id)).toMatchObject({
-      venue: "ondo",
-      quotesPaused: false,
-    });
-    await setRunning(id, { quotesPaused: { since: env.clock.now.getTime() } });
-    list = botListSchema.parse((await client.request("GET", "/api/v1/bots")).json());
-    expect(list.items.find((b) => b.id === id)?.quotesPaused).toBe(true);
-    await env.pool.query("update bots set state = 'stopped' where id = $1", [id]);
+    const list = botListSchema.parse((await client.request("GET", "/api/v1/bots")).json());
+    expect(list.items.find((b) => b.id === id)?.venue).toBe("ondo");
   });
 });
 
@@ -277,7 +259,7 @@ describe("POST /api/v1/bots/checks with venue ondo (#678)", () => {
   });
 });
 
-describe("bookStats / quotesPausedOf (#678)", () => {
+describe("bookStats (#678)", () => {
   it("is null for a stale or one-sided book", () => {
     const now = 1_000_000;
     const book = (at: number, asks: [string, string][]): MdDepthValue => ({
@@ -290,15 +272,5 @@ describe("bookStats / quotesPausedOf (#678)", () => {
     expect(bookStats(book(now - 120_000, [["10.1", "1"]]), now).spreadBps).toBeNull();
     expect(bookStats(book(now, []), now).bidDepth).toBeNull();
     expect(bookStats(null, now).askDepth).toBeNull();
-  });
-
-  it("is true only for a running Ondo Market Making bot with quotes paused", () => {
-    const paused = { quotesPaused: { since: 1 } };
-    const b = { venue: "ondo", strategy: "volume_maker", state: "running" } as const;
-    expect(quotesPausedOf(b, paused)).toBe(true);
-    expect(quotesPausedOf({ ...b, venue: "sodex" }, paused)).toBe(false);
-    expect(quotesPausedOf({ ...b, state: "paused" }, paused)).toBe(false);
-    expect(quotesPausedOf({ ...b, strategy: "volume_farm" }, paused)).toBe(false);
-    expect(quotesPausedOf(b, {})).toBe(false);
   });
 });

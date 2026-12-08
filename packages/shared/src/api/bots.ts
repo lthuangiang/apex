@@ -202,12 +202,6 @@ export const botSummarySchema = z.object({
   summary: z.string().nullable().default(null),
   /** Sàn của bot (`bots.venue`, DEC-421). Thiếu = `sodex` (bản api cũ). UI gắn nhãn "Ondo Perps" cho bot Ondo (#678). */
   venue: z.enum(Venue).default(Venue.sodex),
-  /**
-   * Market Making Ondo đang rút báo giá vì nguồn giá ngoài đóng / chưa rõ hoặc trong 5 phút sau khi mở lại
-   * (`vmQuotesPaused` của state engine, DEC-423 mục 4). Chỉ true khi bot Running; bot SoDEX luôn false. Không có giờ
-   * (chưa có nguồn lịch tin cậy), UI chỉ hiện "Quotes paused".
-   */
-  quotesPaused: z.boolean().default(false),
   createdAt: isoDateTimeSchema,
   updatedAt: isoDateTimeSchema,
 });

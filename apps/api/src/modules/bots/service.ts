@@ -121,7 +121,6 @@ import {
   assertOndoStrategy,
   lockOndoMarket,
   ondoStartChecks,
-  quotesPausedOf,
   weeklyCapStillApplies,
   type OndoBotDeps,
 } from "./ondo";
@@ -825,7 +824,6 @@ export function summary(
       !sellDone(state),
     summary: botSummaryLine(b.strategy, config),
     venue: b.venue,
-    quotesPaused: quotesPausedOf(b, state),
     createdAt: iso(b.createdAt),
     updatedAt: iso(b.updatedAt),
   };

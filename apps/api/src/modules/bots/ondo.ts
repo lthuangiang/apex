@@ -21,7 +21,6 @@ import {
   ondoMarketRules,
   requirementOf,
   volumeFarmSchema,
-  vmQuotesPaused,
   type VolumeFarmState,
 } from "@drift/strategies";
 import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
@@ -275,20 +274,4 @@ export async function ondoStartChecks(
     },
   ];
   return { checks, allOk: checks.every((c) => c.ok) };
-}
-
-/**
- * Market Making Ondo đang rút báo giá quanh giờ mở cửa (`vmQuotesPaused` của state engine, DEC-423 mục 4), cho nhãn
- * "Quotes paused" của web (#678). Chỉ bot đang Running; bot SoDEX / chiến lược khác luôn false.
- */
-export function quotesPausedOf(
-  b: Pick<typeof bots.$inferSelect, "venue" | "strategy" | "state">,
-  state: unknown,
-): boolean {
-  return (
-    b.venue === Venue.ondo &&
-    b.strategy === Strategy.volumeMaker &&
-    b.state === BotState.running &&
-    vmQuotesPaused(state) !== null
-  );
 }
