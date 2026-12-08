@@ -1,0 +1,23 @@
+{
+  "success": true,
+  "result": {
+    "successfulCancels": [
+      {
+        "orderId": "197ec08e001658690721be129e7fa595",
+        "side": "buy",
+        "price": "227.50",
+        "size": "10.00",
+        "market": "AAPL-USD.P",
+        "filledSize": "0.00",
+        "lastFillSize": "0.00",
+        "filledCost": "0.00",
+        "fee": "0.00",
+        "status": "canceled",
+        "createdAt": "2025-03-05T14:30:00Z",
+        "canceledAt": "2025-03-05T14:35:00Z",
+        "type": "limit"
+      }
+    ],
+    "failedCancels": []
+  }
+}

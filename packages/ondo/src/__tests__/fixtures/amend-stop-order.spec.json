@@ -1,0 +1,20 @@
+{
+  "success": true,
+  "result": {
+    "orderId": "3f1c2b9a7d4e4f6a8b0c1d2e3f4a5b6c",
+    "side": "sell",
+    "price": "0",
+    "market": "AAPL-USD.P",
+    "filledSize": "0",
+    "lastFillSize": "0",
+    "filledCost": "0",
+    "fee": "0",
+    "status": "untriggered",
+    "createdAt": "2025-03-05T14:30:00Z",
+    "type": "stopMarket",
+    "closePosition": true,
+    "stopOrderType": "stopLoss",
+    "triggerPrice": "195.00",
+    "version": 1
+  }
+}

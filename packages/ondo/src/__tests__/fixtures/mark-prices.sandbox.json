@@ -1,0 +1,39 @@
+{
+  "success": true,
+  "result": {
+    "NVDA-USD.P": {
+      "market": "NVDA-USD.P",
+      "markPrice": "133.537334",
+      "oraclePrice": "133.537334768878198775",
+      "lastExternalPrice": "133.537334768878198775",
+      "lastUpdatedTime": "2026-12-08T08:18:06.051967171Z",
+      "discoveryLower": "0",
+      "discoveryUpper": "0",
+      "discoveryLowerTrigger": "0",
+      "discoveryUpperTrigger": "0",
+      "inPriceDiscovery": false,
+      "price": "133.537334",
+      "pair": {
+        "base": "NVDA",
+        "quote": "USD"
+      }
+    },
+    "XAU-USD.P": {
+      "market": "XAU-USD.P",
+      "markPrice": "3780.86814",
+      "oraclePrice": "3780.86814000000003945",
+      "lastExternalPrice": "3780.86814000000003945",
+      "lastUpdatedTime": "2026-12-08T08:18:06.051967171Z",
+      "discoveryLower": "0",
+      "discoveryUpper": "0",
+      "discoveryLowerTrigger": "0",
+      "discoveryUpperTrigger": "0",
+      "inPriceDiscovery": false,
+      "price": "3780.86814",
+      "pair": {
+        "base": "XAU",
+        "quote": "USD"
+      }
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "success": true,
+  "result": [
+    {
+      "market": "AAPL-USD.P",
+      "direction": "long",
+      "netQuantity": "10.00",
+      "averageEntryPrice": "225.00",
+      "usedMargin": "1125.00",
+      "unrealizedPnl": "25.00",
+      "markPrice": "227.50",
+      "liquidationPrice": "180.00",
+      "bankruptcyPrice": "170.00",
+      "maintenanceMargin": "112.50",
+      "notionalValue": "2275.00",
+      "leverage": "2.0",
+      "netFundingSinceNeutral": "-1.23",
+      "returnOnEquity": "0.022"
+    }
+  ]
+}

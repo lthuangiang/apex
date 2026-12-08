@@ -1,0 +1,34 @@
+{
+  "success": true,
+  "result": {
+    "accountID": "10458932786832481",
+    "identifier": "0x742d35Cc6634C0532925a3b844Bc9e7595f2bD18",
+    "authType": "web3",
+    "accountState": "open",
+    "withdrawalFeeUSD": "1",
+    "disabledFunctionality": {
+      "disableTransfers": false,
+      "disableWallet": false,
+      "disableBalance": false,
+      "disablePerps": false,
+      "disableAPIKeys": false,
+      "disableSubaccounts": true,
+      "disableNetworkLink": true,
+      "disableReferrals": true,
+      "disableAlphaStrategies": true,
+      "disableAlphaStrategiesCreation": true,
+      "disableWalletLogins": true,
+      "disableChat": true,
+      "disableMAC": true,
+      "disableBasisTradeAccounts": true
+    },
+    "termsVersion": 2,
+    "termsUnixSecs": 1704067200,
+    "privacyVersion": 1,
+    "privacyUnixSecs": 1704067200,
+    "marketingConsent": "accepted",
+    "subaccountsLimit": 256,
+    "cooldownPeriodSecs": 0,
+    "pointsState": 0
+  }
+}

@@ -24,6 +24,7 @@ COPY --chown=node:node apps/signer/package.json apps/signer/
 COPY --chown=node:node apps/web/package.json apps/web/
 COPY --chown=node:node packages/db/package.json packages/db/
 COPY --chown=node:node packages/hyperliquid/package.json packages/hyperliquid/
+COPY --chown=node:node packages/ondo/package.json packages/ondo/
 COPY --chown=node:node packages/runtime/package.json packages/runtime/
 COPY --chown=node:node packages/shared/package.json packages/shared/
 COPY --chown=node:node packages/sodex/package.json packages/sodex/

@@ -1,0 +1,21 @@
+{
+  "success": true,
+  "result": [
+    {
+      "id": "70a37d8f972f2494837f9dba8364cbb4",
+      "orderId": "197ec08e001658690721be129e7fa595",
+      "market": "AAPL-USD.P",
+      "price": "227.50",
+      "size": "5.00",
+      "side": "buy",
+      "direction": "open long",
+      "filledCost": "1137.50",
+      "fee": "0.57",
+      "time": "2025-03-05T14:30:00Z",
+      "isMaker": false
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "NQ5WWO3THN3Q===="
+  }
+}

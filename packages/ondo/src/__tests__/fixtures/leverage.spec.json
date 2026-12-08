@@ -1,0 +1,13 @@
+{
+  "success": true,
+  "result": [
+    {
+      "market": "AAPL-USD.P",
+      "leverage": "10"
+    },
+    {
+      "market": "TSLA-USD.P",
+      "leverage": "5"
+    }
+  ]
+}

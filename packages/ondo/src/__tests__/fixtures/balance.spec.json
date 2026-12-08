@@ -1,0 +1,21 @@
+{
+  "success": true,
+  "result": {
+    "walletBalance": "5000.00",
+    "realizedPnl": "250.00",
+    "unrealizedPnl": "-50.00",
+    "marginBalance": "4950.00",
+    "usedMargin": "1125.00",
+    "availableMargin": "3825.00",
+    "withdrawableMargin": "3825.00",
+    "maintenanceMarginRequirement": "112.50",
+    "totalMaintenanceMargin": "200.00",
+    "marginRatio": "0.04",
+    "leverage": "0.46",
+    "underLiquidation": false,
+    "totalFundingPayments": "-5.67",
+    "totalTradingFees": "12.34",
+    "totalPnL": "232.00",
+    "netInvested": "4750.00"
+  }
+}

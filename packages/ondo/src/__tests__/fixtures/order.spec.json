@@ -1,0 +1,20 @@
+{
+  "success": true,
+  "result": {
+    "orderId": "197ec08e001658690721be129e7fa595",
+    "side": "buy",
+    "price": "227.50",
+    "size": "10.00",
+    "market": "AAPL-USD.P",
+    "filledSize": "10.00",
+    "lastFillSize": "5.00",
+    "filledCost": "2275.00",
+    "fee": "1.14",
+    "status": "fullyfilled",
+    "createdAt": "2025-03-05T14:30:00Z",
+    "filledAt": "2025-03-05T14:30:05Z",
+    "type": "limit",
+    "timeInForce": "GTC",
+    "reduceOnly": false
+  }
+}
