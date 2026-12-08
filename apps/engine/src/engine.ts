@@ -2412,7 +2412,7 @@ export class Engine {
 
   /**
    * Nhịp đồng hồ của bot Ondo mang kèm nguồn giá ngoài lần đọc gần nhất. Market chưa đọc lần nào (bot vừa nạp trong vòng
-   * này) thì không gắn: chiến lược vẫn giữ không báo giá tới lần đọc đầu tiên (`feedGate`). Bot SoDEX: giữ nguyên.
+   * này) thì không gắn. Từ DEC-425 engine không bật `feedGate`, nên trạng thái nguồn giá chỉ để ghi nhận. Bot SoDEX: giữ nguyên.
    */
   #withFeed(r: Runner, e: Extract<StrategyEvent, { type: "timer" }>): StrategyEvent {
     if (r.account.venue !== Venue.ondo) return e;
@@ -4051,9 +4051,10 @@ export class Engine {
         ...(this.#d.feeRate === undefined
           ? { takerFeeRate: this.#feeRateOf(bot, config, rules, route, builderRate, true) }
           : {}),
-        // Ondo (DEC-423): sửa giá lệnh đang nằm sổ khi giá chỉ đổi nhỏ, rút báo giá quanh lúc nguồn giá ngoài mở lại.
+        // Ondo (DEC-423): sửa giá lệnh đang nằm sổ khi giá chỉ đổi nhỏ. DEC-425: không bật `feedGate`, bot báo giá cả lúc
+        // nguồn giá ngoài đóng; rủi ro gap do trần chi phí của bot (`costBudget`, BUDGET_DONE) chặn.
         ...(route.account.venue === Venue.ondo
-          ? { venueOpts: { amendMaxBp: ONDO_AMEND_MAX_BP, feedGate: true } }
+          ? { venueOpts: { amendMaxBp: ONDO_AMEND_MAX_BP } }
           : {}),
       },
       awaitingFirstAck: bot.state === BotState.starting,
