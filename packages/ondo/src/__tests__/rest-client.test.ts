@@ -475,9 +475,9 @@ describe("OndoRestClient: rate limiting", () => {
     expect(apiCalls()).toHaveLength(2);
   });
 
-  it("honours Retry-After on 429: write is rejected, later calls wait without sending", async () => {
+  it("honours Retry-After on 429: write rejected, same bucket waits, cancels still go out", async () => {
     let first = true;
-    const { client, apiCalls, advance } = makeClient(() => {
+    const { client, apiCalls, advance } = makeClient((call) => {
       if (first) {
         first = false;
         return {
@@ -486,7 +486,7 @@ describe("OndoRestClient: rate limiting", () => {
           json: { success: false, error: "slow down", error_code: "too_many_requests" },
         };
       }
-      return ok("positions.spec.json");
+      return call.method === "DELETE" ? ok("cancel-order.spec.json") : ok("place-order.spec.json");
     });
     await expect(client.placeOrder(LIMIT_BUY)).resolves.toMatchObject({
       outcome: "rejected",
@@ -494,12 +494,15 @@ describe("OndoRestClient: rate limiting", () => {
       errorCode: "too_many_requests",
       retryAfterMs: 2000,
     });
-    const err = await rejection(client.getPositions());
+    const err = await rejection(client.placeOrder(LIMIT_BUY));
     expect(err.code).toBe(ErrorCode.rateLimited);
     expect(err.details).toMatchObject({ source: "ondo_429", retryAfterMs: 2000 });
     expect(apiCalls()).toHaveLength(1);
+    // Huỷ lệnh dùng bucket khác: không bị chặn bởi 429 của lệnh đặt.
+    expect((await client.cancelOrder({ clientOrderId: "drift-bot1-0001" })).outcome).toBe("ok");
     advance(2_000);
-    await expect(client.getPositions()).resolves.toHaveLength(1);
+    expect((await client.placeOrder(LIMIT_BUY)).outcome).toBe("ok");
+    expect(apiCalls()).toHaveLength(3);
   });
 
   it("backs off without Retry-After and surfaces the 429 on reads", async () => {

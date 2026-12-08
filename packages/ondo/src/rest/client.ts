@@ -8,6 +8,7 @@ import {
   backoffAfter429,
   ONDO_REST_BUCKETS,
   parseRetryAfter,
+  type OndoRestBucket,
   type OndoRestCost,
 } from "../rate-limit/limits";
 import { scrubOndoText } from "../redact";
@@ -193,8 +194,11 @@ export class OndoRestClient {
   readonly #timeoutMs: number;
   readonly #now: () => number;
   readonly #markets = new TtlCache<OndoMarkets>(ONDO_MARKETS_TTL_MS);
-  /** Sau 429: không gửi gì tới lúc này (ms). */
-  #cooldownUntil = 0;
+  /**
+   * Sau 429: không gửi request nào dùng bucket này tới lúc này (ms). Theo bucket, để một 429 khi đặt lệnh không chặn
+   * lệnh huỷ.
+   */
+  readonly #cooldownUntil = new Map<OndoRestBucket, number>();
   #consecutive429 = 0;
 
   constructor(options: OndoRestOptions) {
@@ -597,10 +601,10 @@ export class OndoRestClient {
   }
 
   async #take(costs: readonly OndoRestCost[]): Promise<void> {
-    const now = this.#now();
-    if (now < this.#cooldownUntil) {
+    const wait = this.#retryAfterMs(costs);
+    if (wait > 0) {
       throw new AppError(ErrorCode.rateLimited, "Ondo rate limit reached", {
-        retryAfterMs: this.#cooldownUntil - now,
+        retryAfterMs: wait,
         source: "ondo_429",
       });
     }
@@ -675,7 +679,9 @@ export class OndoRestClient {
       const wait =
         parseRetryAfter(response.headers.get("retry-after"), now) ??
         backoffAfter429(this.#consecutive429);
-      this.#cooldownUntil = Math.max(this.#cooldownUntil, now + wait);
+      for (const { bucket } of costs) {
+        this.#cooldownUntil.set(bucket, Math.max(this.#cooldownUntil.get(bucket) ?? 0, now + wait));
+      }
     } else {
       this.#consecutive429 = 0;
     }
@@ -698,8 +704,13 @@ export class OndoRestClient {
     };
   }
 
-  #retryAfterMs(): number {
-    return Math.max(0, this.#cooldownUntil - this.#now());
+  #retryAfterMs(costs: readonly OndoRestCost[]): number {
+    const now = this.#now();
+    let wait = 0;
+    for (const { bucket } of costs) {
+      wait = Math.max(wait, (this.#cooldownUntil.get(bucket) ?? 0) - now);
+    }
+    return wait;
   }
 
   /**
@@ -726,7 +737,7 @@ export class OndoRestClient {
         throw new AppError(ErrorCode.rateLimited, "Ondo rate limit reached", {
           path,
           status: 429,
-          retryAfterMs: this.#retryAfterMs(),
+          retryAfterMs: this.#retryAfterMs(costs),
           ondoErrorCode: env?.error_code ?? "too_many_requests",
           source: "ondo_429",
         });
@@ -798,7 +809,7 @@ export class OndoRestClient {
         status: 429,
         errorCode: env?.error_code ?? "too_many_requests",
         error: scrubOndoText(env?.error ?? ""),
-        retryAfterMs: this.#retryAfterMs(),
+        retryAfterMs: this.#retryAfterMs(costs),
       };
     }
     if (res.status >= 500) return { outcome: "unknown", reason: "http_5xx", status: res.status };
