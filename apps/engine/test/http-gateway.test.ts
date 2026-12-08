@@ -7,12 +7,13 @@ import {
 import type { OrderIntent } from "@drift/strategies";
 import { describe, expect, it } from "vitest";
 
-import type { AccountRef } from "../src/gateway";
+import type { AccountRef, OndoAccountRef } from "../src/gateway";
 import {
   cancelItemResult,
   HttpGateway,
   PaperRefusedError,
   rejectMessage,
+  VenueRefusedError,
 } from "../src/http-gateway";
 
 // Builder fee trên lệnh (DEC-46 / DEC-47): người dùng trả 10 (0.01%); account của chính builder không gắn builder.
@@ -60,6 +61,7 @@ const order: OrderIntent = {
   tag: "t",
 };
 const account = (id: bigint): AccountRef => ({
+  venue: "sodex",
   id: "a",
   address: "0x4E1e4796c10C637EDAB56461450BD8D02EFb29Db",
   sodexAccountId: id,
@@ -161,6 +163,71 @@ describe("paper bots (DEC-105)", () => {
     for (const call of calls) await expect(call()).rejects.toBeInstanceOf(PaperRefusedError);
     expect(signed).toBe(0);
     expect(reads).toBe(0);
+  });
+});
+
+describe("venues (DEC-421)", () => {
+  it("refuses every call for an Ondo account before signing or touching SoDEX", async () => {
+    let signed = 0;
+    let reads = 0;
+    let writes = 0;
+    const rest = new Proxy(
+      {},
+      {
+        get: () => () => {
+          reads += 1;
+          return Promise.resolve([]);
+        },
+      },
+    ) as unknown as SodexRestClient;
+    const writer = {
+      write: () => {
+        writes += 1;
+        return Promise.reject(new Error("must not write"));
+      },
+    } as unknown as SignedWriteClient;
+    const signer = {
+      sign: () => {
+        signed += 1;
+        return Promise.resolve(`0x01${"ab".repeat(65)}` as `0x${string}`);
+      },
+    };
+    const gw = new HttpGateway(rest, writer, signer, BUILDER);
+    const ondoRef: OndoAccountRef = {
+      venue: "ondo",
+      id: "a",
+      ondoAccountId: "ondo-1",
+      apiKeyId: "k",
+      apiKeyName: "DeskLabs",
+      last4: "4f2a",
+    };
+    // Kiểu đã chặn Ondo ở mức biên dịch; ép kiểu ở đây để thử chốt lúc chạy (định tuyến nhầm).
+    const ondo = ondoRef as unknown as AccountRef;
+    const fence = { shard: 0, epoch: 1 };
+    const ref = { clOrdID: "c1", market: "vBTC_vUSDC", engine: "spot" as const };
+    const calls: (() => Promise<unknown>)[] = [
+      () => gw.submit(ondo, [order], fence),
+      () => gw.cancel(ondo, [ref], fence),
+      () => gw.modifyStop(ondo, { clOrdID: "c1", market: "BTC-USD", stopPrice: "90" }, fence),
+      () => gw.lookup(ondo, ref),
+      () => gw.tradesOf(ondo, ref),
+      () => gw.recentTrades(ondo, { market: "vBTC_vUSDC", engine: "spot" }),
+      () => gw.readPositions(ondo),
+      () => gw.setLeverage(ondo, { market: "BTC-USD", leverage: 2, marginMode: "cross" }, fence),
+      () => gw.readLeverage(ondo, "BTC-USD"),
+      () => gw.builderApproved(ondo),
+    ];
+    for (const call of calls) await expect(call()).rejects.toBeInstanceOf(VenueRefusedError);
+    expect(signed).toBe(0);
+    expect(reads).toBe(0);
+    expect(writes).toBe(0);
+  });
+
+  it("still signs and sends for a SoDEX account exactly as before", async () => {
+    const { gw, bodies } = gateway();
+    const res = await gw.submit(account(7n), [order], { shard: 0, epoch: 1 });
+    expect(bodies).toHaveLength(1);
+    expect(res.map((r) => r.outcome)).not.toContain("not_sent");
   });
 });
 

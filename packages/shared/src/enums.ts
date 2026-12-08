@@ -150,6 +150,13 @@ export type UserRole = (typeof UserRole)[keyof typeof UserRole];
 export const SodexNetwork = { mainnet: "mainnet", testnet: "testnet" } as const;
 export type SodexNetwork = (typeof SodexNetwork)[keyof typeof SodexNetwork];
 
+/**
+ * Sàn giao dịch của một account / bot (DEC-421). `sodex` là mặc định của mọi dòng cũ; `ondo` (Ondo Perps) chỉ cho role
+ * `team` và chưa có cổng đặt lệnh: engine từ chối, không bao giờ đi qua HttpGateway hay signer của SoDEX.
+ */
+export const Venue = { sodex: "sodex", ondo: "ondo" } as const;
+export type Venue = (typeof Venue)[keyof typeof Venue];
+
 export const SuggestionContext = {
   onboarding: "onboarding",
   create: "create",

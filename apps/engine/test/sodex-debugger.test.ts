@@ -42,6 +42,7 @@ const order: OrderIntent = {
   tag: "t",
 };
 const account: AccountRef = {
+  venue: "sodex",
   id: "0193a0c4-0000-7000-8000-000000000001",
   address: "0x4E1e4796c10C637EDAB56461450BD8D02EFb29Db",
   sodexAccountId: 7n,

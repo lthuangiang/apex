@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { Venue } from "./enums";
 import { DECIMAL_STRING_PATTERN } from "./money";
 
 // Schema dùng chung cho API (CODING_STANDARDS C7).
@@ -14,6 +15,9 @@ export const decimalStringSchema = z
 export const isoDateTimeSchema = z.iso.datetime({ offset: false });
 
 export const uuidSchema = z.uuid();
+
+/** Sàn của account / bot (DEC-421). */
+export const venueSchema = z.enum(Venue);
 
 /** Header `Idempotency-Key` bắt buộc với mọi POST/PATCH/DELETE thay đổi trạng thái. */
 export const idempotencyKeySchema = z.uuid();
