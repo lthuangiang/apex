@@ -705,6 +705,16 @@ export const FIELDS: Record<Exclude<Strategy, "news_signal">, readonly FieldSpec
       rowBreak: "md",
       type: dec("quote"),
     },
+    // Trần phí mỗi tuần thưởng Ondo (DEC-423 mục 5): chỉ bot Ondo, bắt buộc khi hiện. `venue` là giá trị form do ô chọn
+    // Exchange đặt (không phải field), nên bot SoDEX không bao giờ hiện / gửi field này (#678, chờ duyệt bố cục).
+    {
+      key: "weeklyCostCap",
+      label: "vfWeeklyCostCap",
+      group: 4,
+      noHow: true,
+      when: { key: "venue", is: ["ondo"] },
+      type: dec("quote"),
+    },
     // Từ Hold at least tới Stop loss on SoDEX (trước là section Strategy) nằm trong Advanced settings, trên cùng
     // (DEC-295; trước đó Stop loss on SoDEX để ngoài vì là lớp bảo vệ, DEC-118).
     {

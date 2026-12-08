@@ -50,6 +50,7 @@ const st = vi.hoisted(() => ({
   write: null as null | ((call: Call) => unknown),
   ondoTeam: false,
   tab: null as string | null,
+  bots: [] as unknown[],
 }));
 
 vi.mock("@/lib/api", async () => {
@@ -64,6 +65,7 @@ vi.mock("@/lib/api", async () => {
     ) => {
       const call = { method, path, body: options.body, idempotencyKey: options.idempotencyKey };
       st.calls.push(call);
+      if (method === "GET" && path === "/api/v1/bots") return Promise.resolve({ items: st.bots });
       if (method === "GET") return Promise.resolve({ keys: st.keys });
       try {
         return Promise.resolve(st.write?.(call) ?? null);
@@ -135,6 +137,7 @@ beforeEach(() => {
   st.write = null;
   st.ondoTeam = false;
   st.tab = null;
+  st.bots = [];
 });
 afterEach(() => {
   cleanup();
@@ -300,5 +303,57 @@ describe("Settings › Ondo Perps", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Add a Sandbox key" }));
     expect(screen.getByRole("radio", { name: "Sandbox" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "Mainnet" })).toBeDisabled();
+  });
+});
+
+describe("Ondo Perps bots card (#678, mockup ondo-team 02)", () => {
+  const bot = (id: string, name: string, venue: string, state: string, market: string) => ({
+    id,
+    name,
+    strategy: "volume_maker",
+    market,
+    engine: "perps",
+    state,
+    reasonCode: null,
+    needsAttention: false,
+    activeVersion: 1,
+    netPnl: null,
+    venue,
+    createdAt: "2026-12-08T03:00:00.000Z",
+    updatedAt: "2026-12-08T03:00:00.000Z",
+  });
+
+  it("lists only the user's Ondo bots, with market and status", async () => {
+    st.keys = [view()];
+    st.bots = [
+      bot("11111111-1111-4111-8111-111111111111", "Market Making", "ondo", "running", "DRAM-USD.P"),
+      bot("21111111-1111-4111-8111-111111111111", "SoDEX MM", "sodex", "running", "ETH-USD"),
+      bot("31111111-1111-4111-8111-111111111111", "Old", "ondo", "archived", "NVDA-USD.P"),
+    ];
+    showTab();
+    const card = await screen.findByRole("region", { name: "Ondo Perps bots" });
+    expect(await within(card).findByText("DRAM-USD.P")).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "Market Making" })).toHaveAttribute(
+      "href",
+      "/agent/11111111-1111-4111-8111-111111111111",
+    );
+    expect(within(card).queryByText("SoDEX MM")).toBeNull();
+    expect(within(card).queryByText("Old")).toBeNull();
+    expect(
+      within(card).getByText(
+        "One team bot per Ondo market, so team accounts never trade with each other.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says so when there are no Ondo bots, and is absent before a key is saved", async () => {
+    st.keys = [view()];
+    showTab();
+    expect(await screen.findByText("No Ondo Perps bots yet.")).toBeInTheDocument();
+    cleanup();
+    st.keys = [];
+    showTab();
+    await screen.findByLabelText("Key ID");
+    expect(screen.queryByRole("region", { name: "Ondo Perps bots" })).toBeNull();
   });
 });

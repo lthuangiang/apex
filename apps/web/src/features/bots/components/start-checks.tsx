@@ -1,6 +1,6 @@
 "use client";
 
-import { startChecksSchema, type StartChecks } from "@drift/shared";
+import { startChecksSchema, type StartChecks, type Venue } from "@drift/shared";
 import { STRATEGY_SCHEMAS } from "@drift/strategies/client";
 import { ChecklistRow } from "@drift/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -33,7 +33,7 @@ function useDebounced<T>(value: T, ms: number): T {
   return v;
 }
 
-export function useDryRunChecks(strategy: Strategy, values: FormValues) {
+export function useDryRunChecks(strategy: Strategy, values: FormValues, venue: Venue = "sodex") {
   const config = toConfig(strategy, values);
   const parsed = STRATEGY_SCHEMAS[strategy].safeParse(config);
   const valid = parsed.success;
@@ -43,10 +43,15 @@ export function useDryRunChecks(strategy: Strategy, values: FormValues) {
     : [...new Set(parsed.error.issues.map((i) => String(i.path[0] ?? "")).filter((k) => k !== ""))];
   const key = useDebounced(valid ? JSON.stringify(config) : null, 500);
   const q = useQuery({
-    queryKey: ["checks-dry", strategy, key],
+    queryKey: ["checks-dry", strategy, venue, key],
     queryFn: () =>
       api("POST", "/api/v1/bots/checks", startChecksSchema, {
-        body: { strategy, config: JSON.parse(key ?? "{}") as Record<string, unknown> },
+        body: {
+          strategy,
+          config: JSON.parse(key ?? "{}") as Record<string, unknown>,
+          // Bot Ondo (#678): checks theo quy tắc Ondo (DEC-423); bot SoDEX gửi như cũ, không có `venue`.
+          ...(venue === "ondo" ? { venue } : {}),
+        },
       }),
     enabled: key !== null,
     refetchInterval: 10_000,
@@ -64,8 +69,22 @@ export function leverageWarning(checks: StartChecks | undefined) {
   return c?.ok === true && c.detail === "changes" && c.data !== undefined ? c.data : null;
 }
 
-export function CheckList({ checks, engine }: { checks: StartChecks; engine: string }) {
-  const t = useTranslations("createBot.beforeStart");
+export function CheckList({
+  checks,
+  engine,
+  venue = "sodex",
+}: {
+  checks: StartChecks;
+  engine: string;
+  /** Bot Ondo (#678): câu chữ nói "Ondo Perps" thay cho SoDEX khi có bản riêng (`beforeStart.ondo.*`). */
+  venue?: Venue;
+}) {
+  const tb = useTranslations("createBot.beforeStart");
+  const t = Object.assign(
+    (key: string, values?: Record<string, string | number>) =>
+      tb(venue === "ondo" && tb.has(`ondo.${key}`) ? `ondo.${key}` : key, values),
+    { has: tb.has },
+  );
   const detail = (c: Check) => {
     if (c.ok)
       return c.detail === "exempt" ? t("okDetail.builder_fee_exempt") : t(`okDetail.${c.key}`);
@@ -131,7 +150,13 @@ export function CheckList({ checks, engine }: { checks: StartChecks; engine: str
           />
           {!c.ok && (c.key === "api_key" || c.key === "builder_fee" || c.key === "two_factor") ? (
             <Link
-              href={c.key === "two_factor" ? "/settings?tab=security" : "/settings"}
+              href={
+                c.key === "two_factor"
+                  ? "/settings?tab=security"
+                  : venue === "ondo" && c.key === "api_key"
+                    ? "/settings?tab=ondo"
+                    : "/settings"
+              }
               className="self-start text-[13px] font-bold text-accent-ink"
             >
               {c.key === "api_key" ? t("renewKey") : t(`failDetail.${c.key}`)} →

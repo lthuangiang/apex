@@ -15,7 +15,7 @@ import { signalResearchBotHref } from "@/features/signal-analysis/research/mode-
 import { api } from "@/lib/api";
 import { useFinancialMutation } from "@/lib/financial-action";
 import { formatDateTime } from "@/lib/format";
-import { useMe } from "@/lib/queries";
+import { useFeatures, useMe } from "@/lib/queries";
 
 import { labelKeyOf } from "../field-copy";
 import {
@@ -38,6 +38,7 @@ import { fieldErrorsOf, useBotErrorText } from "./bot-errors";
 import { BotForm } from "./bot-form";
 import { ClaudeDraftBanner, ClaudeDraftGone, fromClaudeOf, useClaudeDraft } from "./claude-draft";
 import { CreateBot } from "./create-bot";
+import { VenueChip } from "./venue-chip";
 
 // Edit bot (SCREENS.md mục 8.4, artboard "Bot-Edit"): thay đổi lưu thành version mới; version cũ chạy
 // tiếp cho tới khi engine xác nhận version mới (DOMAIN.md mục 7.4). Strategy/market bị khoá.
@@ -60,6 +61,7 @@ export function BotEdit({
   const tc = useTranslations("common.errors");
   const qc = useQueryClient();
   const me = useMe();
+  const ondoTeam = useFeatures().data?.ondoTeam === true;
   const [waitingFor, setWaitingFor] = useState<number | null>(null);
   const detail = useQuery({
     queryKey: ["bot", botId],
@@ -85,8 +87,14 @@ export function BotEdit({
   const basis = pendingV ?? active;
   const waiting = waitingFor ?? pendingV?.version ?? null;
   const strategy = bot !== undefined && isLaunched(bot.strategy) ? bot.strategy : undefined;
+  // `venue` là giá trị form (không phải field): ô trần tuần của Volume Builder Ondo hiện theo nó (#678). Sàn không đổi được.
   const base =
-    strategy !== undefined && basis !== undefined ? fromConfig(strategy, basis.config) : null;
+    strategy !== undefined && basis !== undefined
+      ? {
+          ...fromConfig(strategy, basis.config),
+          ...(bot?.venue === "ondo" ? { venue: "ondo" } : {}),
+        }
+      : null;
   // Bản nháp từ Claude (`?draft=`, DEC-223): chỉ điền sẵn form; Apply vẫn qua hộp xác nhận như thường.
   const claude = useClaudeDraft(draftId);
   const from =
@@ -225,6 +233,15 @@ export function BotEdit({
                 <dt className="text-sm text-ink-2">{tf("paramsTitle")}</dt>
                 <dd className="m-0 text-sm font-bold">{tf(`strategies.${strategy}.name`)}</dd>
               </div>
+              {/* Sàn chỉ đọc (#678). Bot SoDEX của người dùng thường: không thêm dòng nào. */}
+              {bot.venue === "ondo" || ondoTeam ? (
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-sm text-ink-2">{t("exchange")}</dt>
+                  <dd className="m-0">
+                    <VenueChip venue={bot.venue} />
+                  </dd>
+                </div>
+              ) : null}
               {FIELDS[strategy].filter(lockedOnEdit).map((f) => (
                 <div key={f.key} className="flex justify-between gap-2">
                   <dt className="text-sm text-ink-2">{label(f.key)}</dt>
@@ -241,12 +258,15 @@ export function BotEdit({
             aria-labelledby="diff-title"
             className="flex flex-col gap-3 self-start rounded-card bg-surface p-5"
           >
-            <RetuneBox
-              strategy={strategy}
-              values={values}
-              setValues={setValues}
-              onInfo={setAiInfo}
-            />
+            {/* AI parameters đọc dữ liệu SoDEX: không dùng cho bot Ondo. */}
+            {bot.venue === "ondo" ? null : (
+              <RetuneBox
+                strategy={strategy}
+                values={values}
+                setValues={setValues}
+                onInfo={setAiInfo}
+              />
+            )}
             <h2 id="diff-title" className="m-0 text-lg font-extrabold">
               {t("changes", { version: active.version, next })}
             </h2>

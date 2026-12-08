@@ -53,6 +53,7 @@ import { useReasonLabel } from "../stop-reason";
 
 import { BotProfit } from "./bot-profit";
 import { useWaitingText } from "./bots-page";
+import { VenueChip } from "./venue-chip";
 
 // Bộ chọn bot của Trading Agent, phương án A (docs/mockups/agent-selector; DEC-294). Thay dải thẻ
 // cuộn ngang: thanh tóm tắt bot đang xem + nút Switch bot mở panel combobox (tìm kiếm, lọc State / Strategy /
@@ -1085,6 +1086,12 @@ function Row({
       {full?.mode === "paper" ? (
         <span className="flex-none self-center">
           <PaperChip short />
+        </span>
+      ) : null}
+      {/* Nhãn sàn chỉ cho bot Ondo (#678); bot SoDEX giữ như cũ. */}
+      {full?.venue === "ondo" ? (
+        <span className="flex-none self-center">
+          <VenueChip venue="ondo" />
         </span>
       ) : null}
     </span>

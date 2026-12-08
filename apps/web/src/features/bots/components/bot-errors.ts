@@ -63,7 +63,13 @@ export function useBotErrorText() {
         ? t("depthTooLarge", { market, limit: formatMoney(d.maxPosition) ?? d.maxPosition })
         : t("depthEmpty", { market });
     }
+    // Bot Ondo Perps của team (#678, DEC-423).
+    if (e.code === "ONDO_MARKET_TAKEN") {
+      const market = (e.details as { market?: unknown }).market;
+      return t("ondoMarketTaken", { market: typeof market === "string" ? market : "" });
+    }
     const messages: Partial<Record<ApiError["code"], string>> = {
+      ONDO_NOT_CONNECTED: t("ondoNotConnected"),
       TWO_FACTOR_INVALID: t("twoFactor"),
       TWO_FACTOR_REQUIRED: t("twoFactor"),
       BUILDER_FEE_NOT_APPROVED: t("builderFee"),

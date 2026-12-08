@@ -35,11 +35,13 @@ import { useMediaQuery } from "@/lib/use-media";
 import { botCapital, botMarket } from "../bot-label";
 import { catalogFor } from "../catalog";
 import { FIELDS, presetMarket } from "../fields";
+import { showsVenueChip } from "../ondo";
 import { useReasonLabel, type StopReasonInput } from "../stop-reason";
 
 import { BetaChip, isBeta } from "./beta-chip";
 import { BotActions } from "./bot-actions";
 import { BotProfit } from "./bot-profit";
+import { VenueChip } from "./venue-chip";
 
 // Strategy Lab (SCREENS.md mục 8.2, artboard "Bots"): tab My bots và Strategy catalog.
 
@@ -89,6 +91,8 @@ const ENGINE_CHIP: Record<keyof typeof FIELDS, string> = {
 };
 const STATUS_FILTERS = ["all", "running", "paused", "stopped", "draft", "archived"] as const;
 const ENGINE_FILTERS = ["all", "spot", "perps"] as const;
+/** Bộ lọc sàn (bản phác ondo-team 04): chỉ team có `ondoTeam`. */
+const VENUE_FILTERS = ["all", "sodex", "ondo"] as const;
 
 /** Trạng thái chuyển tiếp chờ backend / SoDEX quá 60 s (UI_REVIEW H1): báo cho người dùng, không im lặng. */
 const TRANSITIONAL: readonly string[] = [
@@ -175,6 +179,7 @@ export function BotsPage() {
   const te = useTranslations("common.errors");
   const tm = useTranslations("common.missing");
   const tsh = useTranslations("common.shell");
+  const tv = useTranslations("common.venue");
   const me = useMe();
   // < 768 px: danh sách thẻ thay cho bảng (UI_REVIEW J4, artboard Mobile-Bots).
   const isMobile = useMediaQuery("(max-width: 767px)");
@@ -197,6 +202,7 @@ export function BotsPage() {
   })();
   const [status, setStatus] = useState<(typeof STATUS_FILTERS)[number]>("all");
   const [engine, setEngine] = useState<(typeof ENGINE_FILTERS)[number]>("all");
+  const [venue, setVenue] = useState<(typeof VENUE_FILTERS)[number]>("all");
   const stateLabel = useStateLabel();
 
   const everyBot = bots.data?.items ?? [];
@@ -208,13 +214,16 @@ export function BotsPage() {
   const rows = (status === "archived" ? everyBot : items).filter(
     (b) =>
       (status === "all" || b.state === status) &&
-      (engine === "all" || b.engine === engine || b.engine === "spot+perps"),
+      (engine === "all" || b.engine === engine || b.engine === "spot+perps") &&
+      (venue === "all" || b.venue === venue),
   );
   const features = useQuery({
     queryKey: ["features"],
     queryFn: () => api("GET", "/api/v1/features", featuresSchema),
     staleTime: 60_000,
   });
+  // Ondo Perps cho team (DEC-421, #678): nhãn sàn + bộ lọc sàn. Người dùng thường không thấy gì mới.
+  const ondoTeam = features.data?.ondoTeam === true;
   const catalog = catalogFor(
     {
       volumeMaker: features.data?.volumeMaker === true,
@@ -387,6 +396,17 @@ export function BotsPage() {
                   options={ENGINE_FILTERS.map((f) => ({ value: f, label: t(`filters.${f}`) }))}
                   onChange={setEngine}
                 />
+                {ondoTeam ? (
+                  <FilterSelect
+                    label={t("venue.filter")}
+                    value={venue}
+                    options={VENUE_FILTERS.map((f) => ({
+                      value: f,
+                      label: f === "all" ? t("venue.all") : tv(f),
+                    }))}
+                    onChange={setVenue}
+                  />
+                ) : null}
               </div>
               {isMobile && bots.isSuccess && rows.length > 0 ? (
                 <ul aria-label={t("tabs.mine")} className="m-0 flex list-none flex-col gap-2.5 p-0">
@@ -407,6 +427,7 @@ export function BotsPage() {
                                 subtitle={b.name}
                               />
                             )}
+                            {showsVenueChip(b, ondoTeam) ? <VenueChip venue={b.venue} /> : null}
                           </strong>
                           <span className="text-xs text-muted">
                             {botMarket(b, names, tc("multiMarket"))} ·{" "}
@@ -486,6 +507,15 @@ export function BotsPage() {
                         </span>
                       ),
                     },
+                    ...(ondoTeam
+                      ? [
+                          {
+                            key: "venue",
+                            header: t("venue.col"),
+                            cell: (b: BotSummary) => <VenueChip venue={b.venue} />,
+                          },
+                        ]
+                      : []),
                     {
                       key: "strategy",
                       header: t("cols.strategy"),
