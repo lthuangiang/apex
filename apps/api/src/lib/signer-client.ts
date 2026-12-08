@@ -1,6 +1,8 @@
 import { postJson, type ClientTls } from "@drift/runtime";
+import { AppError, ErrorCode } from "@drift/shared";
 import { z } from "zod";
 
+import type { OndoKeySigner } from "../modules/ondo/service";
 import type { RewardsSignerFailure, RewardsTokenSigner } from "../modules/rewards-watch/service";
 import type { SignerClient } from "../modules/sodex/service";
 
@@ -69,6 +71,52 @@ export function httpRewardsSigner(baseUrl: string, tls?: ClientTls): RewardsToke
           error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
         return fail(timeout ? "timeout" : "network");
       }
+    },
+  };
+}
+
+const ondoStoredSchema = z.object({ id: z.uuid(), last4: z.string().length(4) });
+const ondoSignatureSchema = z.object({ signature: z.string().regex(/^[0-9a-fA-F]{64}$/) });
+
+/**
+ * #674 (DEC-421): phía api của signer cho key Ondo (CN `api`: lưu, ký đọc scope, xoá). Secret chỉ đi trong body tới
+ * signer, không bao giờ vào lỗi hay log. Signer lỗi / không tới được → `ONDO_UNAVAILABLE` (502), không retry.
+ */
+export function httpOndoKeySigner(baseUrl: string, tls?: ClientTls): OndoKeySigner {
+  const base = baseUrl.replace(/\/+$/, "");
+  const fail = (cause: string) =>
+    new AppError(ErrorCode.ondoUnavailable, "Key service is not available.", { cause });
+  const call = async (path: string, body: unknown) => {
+    try {
+      return await postJson(`${base}${path}`, body, { tls, timeoutMs: 5000 });
+    } catch {
+      throw fail("signer_unreachable");
+    }
+  };
+  return {
+    async store(input) {
+      const res = await call("/v1/ondo/keys", input);
+      if (res.status === 409)
+        throw new AppError(
+          ErrorCode.stateConflict,
+          "An Ondo key is already connected for this environment. Delete it first.",
+          { reason: "key_exists" },
+        );
+      if (res.status !== 201) throw fail(`signer_http_${String(res.status)}`);
+      const parsed = ondoStoredSchema.safeParse(res.json);
+      if (!parsed.success) throw fail("signer_bad_response");
+      return parsed.data;
+    },
+    async signVerify(id, timestamp) {
+      const res = await call(`/v1/ondo/keys/${id}/verify-sign`, { timestamp });
+      if (res.status !== 200) throw fail(`signer_http_${String(res.status)}`);
+      const parsed = ondoSignatureSchema.safeParse(res.json);
+      if (!parsed.success) throw fail("signer_bad_response");
+      return parsed.data.signature;
+    },
+    async remove(id) {
+      const res = await call(`/v1/ondo/keys/${id}/delete`, {});
+      if (res.status !== 204 && res.status !== 404) throw fail(`signer_http_${String(res.status)}`);
     },
   };
 }

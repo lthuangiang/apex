@@ -41,6 +41,9 @@ export const AuditAction = {
   /** #594 (DEC-404): bật / tắt cảnh báo SoDEX Wealth. metadata không chứa địa chỉ ví. */
   wealthWatchEnabled: "wealth.watch_enabled",
   wealthWatchDisabled: "wealth.watch_disabled",
+  /** #674 (DEC-421): team kết nối / xoá key Ondo Perps. metadata chỉ có môi trường, last4, scope; không bao giờ secret. */
+  ondoKeyConnected: "ondo.key_connected",
+  ondoKeyDeleted: "ondo.key_deleted",
 } as const;
 export type AuditAction = (typeof AuditAction)[keyof typeof AuditAction];
 
