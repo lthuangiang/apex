@@ -26,7 +26,7 @@ export class MinuteCandles {
     if (this.#cur === null && last !== undefined && t <= last.t) return false;
     const changed = this.roll(t);
     const cur = this.#cur;
-    if (cur === null || cur.t !== t) {
+    if (cur?.t !== t) {
       this.#cur = { t, o: price, h: price, l: price, c: price, v: size };
       return changed;
     }
