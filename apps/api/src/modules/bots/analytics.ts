@@ -1,4 +1,4 @@
-import { botEvents, botVersions, candles1m, fills, orders } from "@drift/db";
+import { botEvents, botVersions, candles1m, orders, venueFills } from "@drift/db";
 import {
   AppError,
   ErrorCode,
@@ -63,15 +63,15 @@ async function load(deps: BotDeps, botId: string, market: string): Promise<Loade
     .select({
       tag: orders.tag,
       side: orders.side,
-      price: fills.price,
-      size: fills.size,
-      fee: fills.fee,
-      builderFee: fills.builderFee,
-      isMaker: fills.isMaker,
-      at: fills.filledAt,
+      price: venueFills.price,
+      size: venueFills.size,
+      fee: venueFills.fee,
+      builderFee: venueFills.builderFee,
+      isMaker: venueFills.isMaker,
+      at: venueFills.filledAt,
     })
-    .from(fills)
-    .innerJoin(orders, eq(orders.id, fills.orderId))
+    .from(venueFills)
+    .innerJoin(orders, eq(orders.id, venueFills.orderId))
     .where(and(eq(orders.botId, botId), like(orders.tag, "vf:%")));
   const fs: ReviewFill[] = rows.map((r) => ({
     tag: r.tag,
@@ -421,25 +421,25 @@ export async function tradeDetail(
     .orderBy(asc(orders.createdAt));
   const fl = await deps.db
     .select({
-      at: fills.filledAt,
+      at: venueFills.filledAt,
       tag: orders.tag,
       side: orders.side,
-      price: fills.price,
-      size: fills.size,
-      fee: fills.fee,
-      isMaker: fills.isMaker,
+      price: venueFills.price,
+      size: venueFills.size,
+      fee: venueFills.fee,
+      isMaker: venueFills.isMaker,
     })
-    .from(fills)
-    .innerJoin(orders, eq(orders.id, fills.orderId))
+    .from(venueFills)
+    .innerJoin(orders, eq(orders.id, venueFills.orderId))
     .where(
       and(
         eq(orders.botId, botId),
         like(orders.tag, `${prefix}%`),
-        gte(fills.filledAt, new Date(raw.t0 - 1_000)),
-        lte(fills.filledAt, new Date(raw.t1 + 1_000)),
+        gte(venueFills.filledAt, new Date(raw.t0 - 1_000)),
+        lte(venueFills.filledAt, new Date(raw.t1 + 1_000)),
       ),
     )
-    .orderBy(asc(fills.filledAt));
+    .orderBy(asc(venueFills.filledAt));
   const ks = await deps.db
     .select()
     .from(candles1m)

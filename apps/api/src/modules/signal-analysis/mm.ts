@@ -417,7 +417,7 @@ async function loadMmRange(q: Exec, w: Window, range: SignalMmQuery["range"]): P
       join orders o on o.id = f.order_id
       join bots b on b.id = o.bot_id
       where f.filled_at >= ${w.from} and f.filled_at < ${w.to}
-        and b.mode = 'live' and b.strategy = 'volume_maker'
+        and b.mode = 'live' and b.venue = 'sodex' and b.strategy = 'volume_maker'
         and o.created_at >= ${new Date(w.from.getTime() - 86_400_000)} and o.filled_size > 0
       order by o.bot_id, f.filled_at, f.id`);
   const start = new Map<string, Ledger>(
@@ -1021,7 +1021,7 @@ export async function signalMmFills(
             join orders o on o.id = f.order_id
             join bots b on b.id = o.bot_id
             where f.filled_at >= ${w.from} and f.filled_at < ${w.to}
-              and b.mode = 'live' and b.strategy = 'volume_maker'
+              and b.mode = 'live' and b.venue = 'sodex' and b.strategy = 'volume_maker'
               and o.created_at >= ${new Date(w.from.getTime() - 86_400_000)}
               ${p.length === 0 ? sql`` : sql`and ${sql.join(p, sql` and `)}`}
             order by f.filled_at desc, f.id

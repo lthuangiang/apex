@@ -303,7 +303,7 @@ export function baseCte(o: BaseOpts): SQL {
   return sql`marks as (
       select distinct on (market) market, close
         from candles_1m
-        where market in (select market from bots where mode = 'live' and strategy in (${inList(o.strategies)}))
+        where market in (select market from bots where mode = 'live' and venue = 'sodex' and strategy in (${inList(o.strategies)}))
           and ts <= ${o.w.to} and ts > ${new Date(o.w.to.getTime() - 3_600_000)}
         order by market, ts desc),
     base as ${o.materialized === true ? sql`materialized` : sql``} (
@@ -331,10 +331,10 @@ export function baseCte(o: BaseOpts): SQL {
             ${candle("c2", 120)}
             ${candle("c5", 300)}
             where f.filled_at >= ${o.w.from} and f.filled_at < ${o.w.to}
-              and b.mode = 'live' and b.strategy in (${inList(o.strategies)})
+              and b.mode = 'live' and b.venue = 'sodex' and b.strategy in (${inList(o.strategies)})
               -- Theo orders_bot_idx (bot_id, created_at): lệnh tạo quá 1 ngày trước kỳ không tính (như Market hours,
               -- DEC-283; lệnh MM / VB nằm vài giây).
-              and o.bot_id in (select id from bots where mode = 'live' and strategy in (${inList(o.strategies)}))
+              and o.bot_id in (select id from bots where mode = 'live' and venue = 'sodex' and strategy in (${inList(o.strategies)}))
               and o.created_at >= ${new Date(o.w.from.getTime() - 86_400_000)}
               and o.filled_size > 0
               ${o.ids === undefined ? sql`` : sql`and f.id in (${o.ids})`}
@@ -476,7 +476,7 @@ export async function previousByBot(
       join orders o on o.id = f.order_id
       join bots b on b.id = o.bot_id
       where f.filled_at >= ${w.from} and f.filled_at < ${w.to}
-        and b.mode = 'live' and b.strategy in (${inList(strategies)})
+        and b.mode = 'live' and b.venue = 'sodex' and b.strategy in (${inList(strategies)})
         and o.created_at >= ${new Date(w.from.getTime() - 86_400_000)} and o.filled_size > 0
       group by o.bot_id, o.market`);
   const rows = rowsOf<{

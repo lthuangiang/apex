@@ -62,7 +62,7 @@ interface Cell {
 export async function activeBots(q: Exec, w: Window, strategies: readonly BotInfo["strategy"][]) {
   const r = await q.execute(sql`
     select b.id::text as id from bots b
-      where b.mode = 'live' and b.strategy in (${inList(strategies)})
+      where b.mode = 'live' and b.venue = 'sodex' and b.strategy in (${inList(strategies)})
         and exists (select 1 from orders o
           where o.bot_id = b.id and o.filled_size > 0 and o.created_at >= ${w.from} and o.created_at < ${w.to})`);
   return new Set(rowsOf<{ id: string }>(r).map((x) => x.id));

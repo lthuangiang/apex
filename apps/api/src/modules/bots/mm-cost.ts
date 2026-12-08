@@ -2,11 +2,11 @@ import {
   bots,
   botVersions,
   candles1m,
-  fills,
   mid1s,
   mmMarketHourly,
   mmModelCoefs,
   orders,
+  venueFills,
 } from "@drift/db";
 import {
   AppError,
@@ -33,6 +33,7 @@ import {
   stepBpsOf,
   Strategy,
   swingBps,
+  Venue,
   windowPnl,
   type MarkoutFill,
   type MidPoint,
@@ -133,22 +134,22 @@ async function botFills(
     .select({
       market: orders.market,
       side: orders.side,
-      price: fills.price,
-      size: fills.size,
-      at: fills.filledAt,
+      price: venueFills.price,
+      size: venueFills.size,
+      at: venueFills.filledAt,
     })
-    .from(fills)
-    .innerJoin(orders, eq(orders.id, fills.orderId))
+    .from(venueFills)
+    .innerJoin(orders, eq(orders.id, venueFills.orderId))
     .innerJoin(bots, eq(bots.id, orders.botId))
     .leftJoin(botVersions, eq(botVersions.id, bots.activeVersionId))
     .where(
       and(
         where,
-        gte(fills.filledAt, since),
+        gte(venueFills.filledAt, since),
         modelOnly ? mmModelBotSql(botVersions.config) : undefined,
       ),
     )
-    .orderBy(asc(fills.filledAt))
+    .orderBy(asc(venueFills.filledAt))
     .limit(20_000);
   const byMarket = new Map<string, MarkoutFill[]>();
   for (const r of rows) {
@@ -253,6 +254,8 @@ export async function mmMarketCosts(deps: BotDeps, userId: string): Promise<MmMa
     .where(
       and(
         eq(bots.userId, userId),
+        // Bảng xếp hạng market SoDEX: bot Ondo (team, DEC-421) không tính (DEC-423).
+        eq(bots.venue, Venue.sodex),
         sql`${bots.strategy} = ${Strategy.volumeMaker}`,
         inArray(bots.state, ["starting", "running", "resuming"]),
       ),
@@ -264,6 +267,7 @@ export async function mmMarketCosts(deps: BotDeps, userId: string): Promise<MmMa
     deps,
     and(
       eq(bots.userId, userId),
+      eq(bots.venue, Venue.sodex),
       sql`${bots.strategy} = ${Strategy.volumeMaker}`,
       eq(bots.mode, "live"),
     ),

@@ -3,6 +3,7 @@ import {
   createDb,
   notifications,
   notificationSettings,
+  ondoAccounts,
   runMigrations,
   sodexAccounts,
   users,
@@ -59,6 +60,51 @@ async function seed() {
 }
 
 describe("jobs.notify", () => {
+  it("finds the owner of an Ondo bot from ondoAccountId (#679)", async () => {
+    const [u] = await db
+      .insert(users)
+      .values({ email: `${String(Math.random())}@x.test` })
+      .returning();
+    const userId = u?.id ?? "";
+    const [acc] = await db
+      .insert(ondoAccounts)
+      .values({
+        userId,
+        environment: "sandbox",
+        keyId: `ondoKeyId_TESTONLY${String(Math.random()).slice(2, 8)}`,
+        kmsKeyRef: "vault-transit:drift-ondo",
+        last4: "ONLY",
+        scopes: ["trade"],
+        status: "active",
+      })
+      .returning();
+    const [b] = await db
+      .insert(bots)
+      .values({
+        userId,
+        venue: "ondo",
+        ondoAccountId: acc?.id ?? "",
+        strategy: "volume_maker",
+        market: "NVDA-USD.P",
+        engine: "perps",
+        name: "MM · NVDA",
+        state: "paused",
+      })
+      .returning();
+    const sent: string[] = [];
+    await handleNotify(
+      { db, sendEmail: (to) => Promise.resolve(void sent.push(to)) },
+      {
+        ondoAccountId: acc?.id ?? "",
+        type: "bot_paused",
+        data: { botId: b?.id ?? "", reasonCode: "API_KEY_DELETED" },
+      },
+    );
+    const rows = await db.select().from(notifications).where(eq(notifications.userId, userId));
+    expect(rows.map((r) => r.channel).sort()).toEqual(["email", "in_app"]);
+    expect(sent).toEqual([u?.email]);
+  });
+
   it("always delivers bot errors in-app and by email, even if the user tried to turn them off", async () => {
     const { userId, email, accountId, botId } = await seed();
     await db

@@ -2,6 +2,7 @@ import {
   bots,
   notifications,
   notificationSettings,
+  ondoAccounts,
   outbox,
   sodexAccounts,
   telegramLinks,
@@ -30,6 +31,8 @@ import { feeTierMessage } from "./telegram-render";
 export const notifyPayloadSchema = z.object({
   userId: z.uuid().optional(),
   sodexAccountId: z.uuid().optional(),
+  /** Bot Ondo (team, DEC-421): engine gửi account Ondo của bot; chủ tìm qua `ondo_accounts` (#679). */
+  ondoAccountId: z.uuid().optional(),
   type: z.enum(NOTIFICATION_TYPES),
   data: z.record(z.string(), z.unknown()).default({}),
   /** Khoá chống trùng (DEC-212): đã có bản cùng user × kênh × khoá thì bỏ. */
@@ -194,6 +197,14 @@ export async function handleNotify(deps: NotifyDeps, raw: unknown): Promise<void
       .select({ userId: sodexAccounts.userId })
       .from(sodexAccounts)
       .where(eq(sodexAccounts.id, p.sodexAccountId))
+      .limit(1);
+    userId = a?.userId;
+  }
+  if (userId === undefined && p.ondoAccountId !== undefined) {
+    const [a] = await deps.db
+      .select({ userId: ondoAccounts.userId })
+      .from(ondoAccounts)
+      .where(eq(ondoAccounts.id, p.ondoAccountId))
       .limit(1);
     userId = a?.userId;
   }

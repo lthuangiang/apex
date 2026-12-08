@@ -7,10 +7,10 @@ import {
   bots,
   botVersions,
   copiedLeaders,
-  fills,
   latestTypicalHold,
   newsSignalTrades,
   orders,
+  venueFills,
   outbox,
   riskAlerts,
   riskLimits,
@@ -946,10 +946,10 @@ async function vmStats(
   const st = state as VolumeMakerState;
   // Cơ cấu chi phí (DEC-136): builder fee của phiên lấy từ fill thật của bot.
   const [bf] = await deps.db
-    .select({ builder: sql<string>`coalesce(sum(${fills.builderFee}), 0)::text` })
-    .from(fills)
-    .innerJoin(orders, eq(orders.id, fills.orderId))
-    .where(and(eq(orders.botId, botId), gte(fills.filledAt, sessionFrom)));
+    .select({ builder: sql<string>`coalesce(sum(${venueFills.builderFee}), 0)::text` })
+    .from(venueFills)
+    .innerJoin(orders, eq(orders.id, venueFills.orderId))
+    .where(and(eq(orders.botId, botId), gte(venueFills.filledAt, sessionFrom)));
   const l = st.ledger;
   const builder = Decimal.min(dec(l.fees), dec(bf?.builder ?? "0"));
   const openPnl = st.mid === null ? dec("0") : dec(l.position).mul(dec(st.mid).sub(l.avgCost));
@@ -989,20 +989,20 @@ async function vfStats(
   if (config === null) return null;
   const now = deps.now();
   const since = (ms: number) => new Date(now.getTime() - ms);
-  const notional = sql`${fills.price} * ${fills.size}`;
+  const notional = sql`${venueFills.price} * ${venueFills.size}`;
   const sumSince = (from: Date) =>
-    sql<string>`coalesce(sum(${notional}) filter (where ${fills.filledAt} >= ${from.toISOString()}::timestamptz), 0)::text`;
+    sql<string>`coalesce(sum(${notional}) filter (where ${venueFills.filledAt} >= ${from.toISOString()}::timestamptz), 0)::text`;
   const [v] = await deps.db
     .select({
       h1: sumSince(since(3_600_000)),
       h24: sumSince(since(86_400_000)),
       d7: sumSince(since(7 * 86_400_000)),
       total: sql<string>`coalesce(sum(${notional}), 0)::text`,
-      maker: sql<string>`coalesce(sum(${notional}) filter (where ${fills.isMaker}), 0)::text`,
-      builder: sql<string>`coalesce(sum(${fills.builderFee}) filter (where ${fills.filledAt} >= ${sessionFrom.toISOString()}::timestamptz), 0)::text`,
+      maker: sql<string>`coalesce(sum(${notional}) filter (where ${venueFills.isMaker}), 0)::text`,
+      builder: sql<string>`coalesce(sum(${venueFills.builderFee}) filter (where ${venueFills.filledAt} >= ${sessionFrom.toISOString()}::timestamptz), 0)::text`,
     })
-    .from(fills)
-    .innerJoin(orders, eq(orders.id, fills.orderId))
+    .from(venueFills)
+    .innerJoin(orders, eq(orders.id, venueFills.orderId))
     .where(eq(orders.botId, botId));
   const st = (state ?? volumeFarm.initialState(config as never)) as VolumeFarmState;
   const net = farmNet(st);
@@ -2359,7 +2359,7 @@ export async function orderCounts(deps: BotDeps, userId: string, botId?: string)
   };
 }
 
-/** Một trang lần khớp của bot, từ `fills` (dữ liệu SoDEX đã ghi), mới nhất trước. */
+/** Một trang lần khớp của bot, từ `venue_fills` (fill SoDEX + Ondo đã ghi, DEC-422), mới nhất trước. */
 export async function listBotFills(
   deps: BotDeps,
   userId: string,
@@ -2369,15 +2369,15 @@ export async function listBotFills(
   await ownBot(deps.db, userId, botId);
   const [count] = await deps.db
     .select({ n: sql<number>`count(*)::int` })
-    .from(fills)
-    .innerJoin(orders, eq(orders.id, fills.orderId))
+    .from(venueFills)
+    .innerJoin(orders, eq(orders.id, venueFills.orderId))
     .where(eq(orders.botId, botId));
   const rows = await deps.db
-    .select({ f: fills, side: orders.side, reduceOnly: orders.reduceOnly })
-    .from(fills)
-    .innerJoin(orders, eq(orders.id, fills.orderId))
+    .select({ f: venueFills, side: orders.side, reduceOnly: orders.reduceOnly })
+    .from(venueFills)
+    .innerJoin(orders, eq(orders.id, venueFills.orderId))
     .where(eq(orders.botId, botId))
-    .orderBy(desc(fills.filledAt), desc(fills.sodexTradeId))
+    .orderBy(desc(venueFills.filledAt), desc(venueFills.tradeId))
     .limit(BOT_FILLS_PAGE_SIZE)
     .offset((page - 1) * BOT_FILLS_PAGE_SIZE);
   const items = rows.map(({ f, side, reduceOnly }) => ({

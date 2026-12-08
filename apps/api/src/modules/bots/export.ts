@@ -1,4 +1,4 @@
-import { botEvents, botVersions, candles1m, fills, orders } from "@drift/db";
+import { botEvents, botVersions, candles1m, orders, venueFills } from "@drift/db";
 import { and, asc, eq, gte, lte, max, min } from "drizzle-orm";
 
 import { zipFiles } from "../../lib/zip";
@@ -143,21 +143,21 @@ export async function exportBot(
 
   const fl = await db
     .select({
-      orderId: fills.orderId,
+      orderId: venueFills.orderId,
       tag: orders.tag,
       side: orders.side,
       type: orders.type,
-      price: fills.price,
-      size: fills.size,
-      fee: fills.fee,
-      builderFee: fills.builderFee,
-      isMaker: fills.isMaker,
-      filledAt: fills.filledAt,
+      price: venueFills.price,
+      size: venueFills.size,
+      fee: venueFills.fee,
+      builderFee: venueFills.builderFee,
+      isMaker: venueFills.isMaker,
+      filledAt: venueFills.filledAt,
     })
-    .from(fills)
-    .innerJoin(orders, eq(orders.id, fills.orderId))
+    .from(venueFills)
+    .innerJoin(orders, eq(orders.id, venueFills.orderId))
     .where(eq(orders.botId, botId))
-    .orderBy(asc(fills.filledAt));
+    .orderBy(asc(venueFills.filledAt));
   const fillsCsv = csv(
     [
       "bot_id",

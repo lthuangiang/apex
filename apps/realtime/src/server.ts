@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 
-import { sessions, sodexAccounts, type Db } from "@drift/db";
+import { ondoAccounts, sessions, sodexAccounts, type Db } from "@drift/db";
 import { SESSION_COOKIE } from "@drift/shared";
 import type { NatsConnection, Subscription } from "@nats-io/transport-node";
 import { and, eq, gt, isNull } from "drizzle-orm";
@@ -43,7 +43,13 @@ export async function accountsForSession(
     .select({ id: sodexAccounts.id })
     .from(sodexAccounts)
     .where(eq(sodexAccounts.userId, s.userId));
-  return rows.map((r) => r.id);
+  // Account Ondo (team, DEC-421) của chính người dùng: engine / api ghi `user.<ondoAccountId>.bot` cho bot Ondo (#679). Mọi
+  // trạng thái, kể cả `deleted`: xoá key pause bot ngay trước khi đánh dấu xoá.
+  const ondo = await db
+    .select({ id: ondoAccounts.id })
+    .from(ondoAccounts)
+    .where(eq(ondoAccounts.userId, s.userId));
+  return [...rows, ...ondo].map((r) => r.id);
 }
 
 export function startRealtime(deps: {

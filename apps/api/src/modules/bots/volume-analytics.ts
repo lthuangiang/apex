@@ -1,4 +1,4 @@
-import { botEvents, botVersions, fills, orders } from "@drift/db";
+import { botEvents, botVersions, orders, venueFills } from "@drift/db";
 import {
   dec,
   NORMAL_REJECT_CODES,
@@ -14,7 +14,7 @@ import { iso } from "../security/service";
 import { ownBot, type BotDeps } from "./service";
 
 // Bảng Volume của bot khối lượng (DEC-128): volume, phí, lãi / lỗ ròng theo kỳ, chia thành các khoảng đều nhau để vẽ
-// biểu đồ. Nguồn: `fills` (volume, maker, chiều, phí, builder fee), `orders` (đã gửi / khớp / bị từ chối) và các dòng
+// biểu đồ. Nguồn: `venue_fills` (volume, maker, chiều, phí, builder fee), `orders` (đã gửi / khớp / bị từ chối) và các dòng
 // Decisions "Closed … net X USDC" (lãi ròng sau phí của từng lượt, kể cả funding đã ghi vào sổ cái).
 
 const BUCKETS = 24;
@@ -57,19 +57,19 @@ export async function volumeAnalytics(
   const bucketOf = (col: unknown) =>
     sql<number>`floor((extract(epoch from ${col}) * 1000 - ${from.getTime()}) / ${bucketMs})::int`;
 
-  const notional = sql`${fills.price} * ${fills.size}`;
+  const notional = sql`${venueFills.price} * ${venueFills.size}`;
   const fillRows = await deps.db
     .select({
-      bucket: bucketOf(fills.filledAt),
+      bucket: bucketOf(venueFills.filledAt),
       volume: sql<string>`coalesce(sum(${notional}), 0)::text`,
-      maker: sql<string>`coalesce(sum(${notional}) filter (where ${fills.isMaker}), 0)::text`,
+      maker: sql<string>`coalesce(sum(${notional}) filter (where ${venueFills.isMaker}), 0)::text`,
       buy: sql<string>`coalesce(sum(${notional}) filter (where ${orders.side} = 'buy'), 0)::text`,
-      fees: sql<string>`coalesce(sum(${fills.fee}), 0)::text`,
-      builder: sql<string>`coalesce(sum(${fills.builderFee}), 0)::text`,
+      fees: sql<string>`coalesce(sum(${venueFills.fee}), 0)::text`,
+      builder: sql<string>`coalesce(sum(${venueFills.builderFee}), 0)::text`,
     })
-    .from(fills)
-    .innerJoin(orders, eq(orders.id, fills.orderId))
-    .where(and(eq(orders.botId, botId), gte(fills.filledAt, from)))
+    .from(venueFills)
+    .innerJoin(orders, eq(orders.id, venueFills.orderId))
+    .where(and(eq(orders.botId, botId), gte(venueFills.filledAt, from)))
     .groupBy(sql`1`);
 
   const closeRows = await deps.db

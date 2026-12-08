@@ -1189,6 +1189,16 @@ function keyOf(a: VenueAccountRef): string {
   return a.venue === Venue.ondo ? a.keyId : a.apiKeyId;
 }
 
+/**
+ * Người nhận của `jobs.notify` theo sàn (#679): bot SoDEX gửi `sodexAccountId` như cũ; bot Ondo gửi `ondoAccountId`, jobs
+ * tìm chủ qua `ondo_accounts` (trước đây gửi id account Ondo trong `sodexAccountId` nên thông báo bị bỏ).
+ */
+export function notifyOwner(
+  a: VenueAccountRef,
+): { sodexAccountId: string } | { ondoAccountId: string } {
+  return a.venue === Venue.ondo ? { ondoAccountId: a.id } : { sodexAccountId: a.id };
+}
+
 /** Cột order ID tương ứng khi ghi kết quả sàn trả về (DEC-422). */
 function orderIdColumns(id: VenueId): { sodexOrderId: bigint } | { venueOrderId: string } {
   return typeof id === "bigint" ? { sodexOrderId: id } : { venueOrderId: id };
@@ -4532,7 +4542,7 @@ export class Engine {
         await tx.insert(outbox).values({
           topic: "jobs.notify",
           payload: {
-            sodexAccountId: r.account.id,
+            ...notifyOwner(r.account),
             type: "copy_bot_opened",
             data,
             dedupeKey: `copy_bot_opened:${data.botId}:${data.clOrdID}`,
@@ -4955,7 +4965,7 @@ export class Engine {
               await tx.insert(outbox).values({
                 topic: "jobs.notify",
                 payload: {
-                  sodexAccountId: r.account.id,
+                  ...notifyOwner(r.account),
                   type: "copy_bot_skipped",
                   data,
                   dedupeKey: `copy_bot_skipped:${data.botId}:${data.market ?? "*"}:${String(data.at)}`,
@@ -5312,7 +5322,7 @@ export class Engine {
               tx.insert(outbox).values({
                 topic: "jobs.notify",
                 payload: {
-                  sodexAccountId: r.account.id,
+                  ...notifyOwner(r.account),
                   type: "unknown_order",
                   data: { botId: r.botId, clOrdID: res.clOrdID },
                 },
@@ -5954,7 +5964,7 @@ export class Engine {
         await tx.insert(outbox).values({
           topic: "jobs.notify",
           payload: {
-            sodexAccountId: r.account.id,
+            ...notifyOwner(r.account),
             type: next === "stopped" ? "bot_stopped" : "bot_paused",
             data: { botId: r.botId, reasonCode: reason, ...(r.paper ? { paper: true } : {}) },
           },
@@ -6016,7 +6026,7 @@ export class Engine {
       await tx.insert(outbox).values({
         topic: "jobs.notify",
         payload: {
-          sodexAccountId: r.account.id,
+          ...notifyOwner(r.account),
           type: next === "stopped" ? "bot_stopped" : "bot_paused",
           data: { botId: r.botId, reasonCode: reason, ...(r.paper ? { paper: true } : {}) },
         },
@@ -6285,7 +6295,7 @@ export class Engine {
         await tx.insert(outbox).values({
           topic: "jobs.notify",
           payload: {
-            sodexAccountId: r.account.id,
+            ...notifyOwner(r.account),
             type: next === "stopped" ? "bot_stopped" : "bot_paused",
             data: { botId: r.botId, reasonCode: notify, ...(r.paper ? { paper: true } : {}) },
           },
