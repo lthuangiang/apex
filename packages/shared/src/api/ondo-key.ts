@@ -56,3 +56,26 @@ export const ONDO_KEY_SCOPE_REJECT_REASONS = [
   "key_not_listed",
 ] as const;
 export type OndoKeyScopeRejectReason = (typeof ONDO_KEY_SCOPE_REJECT_REASONS)[number];
+
+/**
+ * Một market Ondo Perps cho ô chọn market khi tạo bot (#678, bản phác docs/mockups/ondo-team 03). Chỉ market marketdata
+ * đang ghi (`md:instr:ondo:<SYM>`). `spreadBps` / `bidDepth` / `askDepth` tính từ `md:depth:ondo:<SYM>` (10 mức đầu, USD =
+ * giá × khối lượng); null khi chưa có sổ lệnh (không hiện 0, quy tắc 1.8). `takenBy`: bot team đang giữ market (DEC-421 mục
+ * 4); `name` chỉ có khi là bot của chính user, bot của người khác không lộ tên.
+ */
+export const ondoMarketSchema = z.object({
+  market: z.string(),
+  disabled: z.boolean(),
+  maxLeverage: z.string().nullable(),
+  spreadBps: z.string().nullable(),
+  bidDepth: z.string().nullable(),
+  askDepth: z.string().nullable(),
+  takenBy: z
+    .object({ botId: z.string(), mine: z.boolean(), name: z.string().nullable() })
+    .nullable(),
+});
+export type OndoMarket = z.infer<typeof ondoMarketSchema>;
+
+/** `GET /api/v1/team/venues/ondo/markets`. */
+export const ondoMarketListSchema = z.object({ items: z.array(ondoMarketSchema) });
+export type OndoMarketList = z.infer<typeof ondoMarketListSchema>;

@@ -121,6 +121,7 @@ import {
   assertOndoStrategy,
   lockOndoMarket,
   ondoStartChecks,
+  quotesPausedOf,
   weeklyCapStillApplies,
   type OndoBotDeps,
 } from "./ondo";
@@ -823,6 +824,8 @@ export function summary(
       b.strategy === Strategy.rebalancing &&
       !sellDone(state),
     summary: botSummaryLine(b.strategy, config),
+    venue: b.venue,
+    quotesPaused: quotesPausedOf(b, state),
     createdAt: iso(b.createdAt),
     updatedAt: iso(b.updatedAt),
   };
@@ -1420,9 +1423,20 @@ export async function startChecks(
 export async function dryRunChecks(
   deps: BotDeps,
   userId: string,
-  body: { strategy: string; config: unknown },
+  body: { strategy: string; config: unknown; venue?: Venue | undefined },
 ): Promise<StartChecks> {
   await assertStrategyAvailable(deps.db, userId, body.strategy);
+  if (body.venue === Venue.ondo) {
+    // Bot Ondo (#678): cùng kiểm tra với lúc tạo (DEC-423), rồi "Before it starts" của Ondo. Chưa có key thì mục key ✕.
+    const ondo = await assertOndoAvailable(deps.db, deps.ondo, userId);
+    assertOndoStrategy(body.strategy);
+    const config = parseConfig(body.strategy, newBotDefaults(body.strategy, body.config));
+    await assertOndoConfig(ondo, body.strategy, config);
+    await assertOndoMarketFree(deps.db, requirementOf(body.strategy, config).market, null);
+    const oa = await activeOndoAccount(deps.db, userId).catch(() => null);
+    const b = { strategy: body.strategy, ondoAccountId: oa?.id ?? null };
+    return ondoStartChecks(deps.db, ondo, b, config, deps.now().getTime());
+  }
   const a = await account(deps.db, userId);
   const config = parseConfig(body.strategy, newBotDefaults(body.strategy, body.config));
   assertNoWeeklyCap(body.strategy, config);

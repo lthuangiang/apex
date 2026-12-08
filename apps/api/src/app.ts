@@ -35,6 +35,7 @@ import { registerMcpRoutes } from "./modules/mcp/routes";
 import { registerNewsBotRoutes } from "./modules/news-signal-bots/routes";
 import type { CimdDeps } from "./modules/oauth/cimd";
 import { registerOauthRoutes } from "./modules/oauth/routes";
+import { registerOndoMarketRoutes, type OndoMarketsDeps } from "./modules/ondo/markets";
 import { registerOndoKeyRoutes } from "./modules/ondo/routes";
 import type { OndoKeyDeps } from "./modules/ondo/service";
 import { registerProfileRoutes } from "./modules/profile/routes";
@@ -158,7 +159,8 @@ export interface AppDeps {
        * #677 (DEC-423): quy tắc market và giá Ondo do marketdata ghi Redis (`md:instr|last:ondo:<SYM>`), cho tạo / Start bot
        * Ondo. Thiếu = không tạo được bot Ondo (market coi như không có).
        */
-      market?: Pick<OndoBotDeps, "instrument" | "lastPrice">;
+      market?: Pick<OndoBotDeps, "instrument" | "lastPrice"> &
+        Partial<Pick<OndoMarketsDeps, "markets" | "depth">>;
     };
   /**
    * #590 (DEC-402 bổ sung 2026-11-28): market áp giới hạn theo sổ lệnh lúc tạo / sửa bot (`DEPTH_CAP_MARKETS`). Thiếu =
@@ -441,6 +443,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
           getApiKeys: () => Promise.reject(new AppError(ErrorCode.notFound, "Not found.")),
         })),
     },
+  });
+  // #678: danh sách market Ondo cho ô chọn market khi tạo bot (chỉ đọc Redis + DB). Thiếu nguồn = danh sách rỗng.
+  const om = ondo?.market;
+  registerOndoMarketRoutes(app, {
+    db: deps.db,
+    enabled: ondo?.enabled ?? (() => false),
+    now,
+    markets: om?.markets ?? (() => Promise.resolve([])),
+    instrument: om?.instrument ?? (() => Promise.resolve(null)),
+    depth: om?.depth ?? (() => Promise.resolve(null)),
   });
   const tg = deps.telegram;
   registerTelegramRoutes(app, {

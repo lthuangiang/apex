@@ -4,6 +4,7 @@ import { loadClientTls, createBotApi } from "@drift/runtime";
 import {
   MarketDataKind,
   marketDataKey,
+  mdDepthValueSchema,
   mdInstrumentValueSchema,
   mdPriceValueSchema,
   parseDepthCapMarkets,
@@ -73,6 +74,19 @@ async function readOndoMd<T>(kind: MarketDataKind, market: string, schema: z.Zod
   }
 }
 
+/** #678: symbol có khoá `md:instr:ondo:<SYM>` (SCAN, không KEYS: không chặn Redis). */
+async function scanOndoMarkets(): Promise<string[]> {
+  const prefix = marketDataKey(MarketDataKind.instr, "", Venue.ondo);
+  const out: string[] = [];
+  let cursor = "0";
+  do {
+    const [next, keys] = await redis.scan(cursor, "MATCH", `${prefix}*`, "COUNT", 200);
+    cursor = next;
+    for (const k of keys) out.push(k.slice(prefix.length));
+  } while (cursor !== "0");
+  return out;
+}
+
 const prices = async (markets: readonly string[]) => {
   const keys = [...new Set(markets)];
   const out: Record<string, string> = {};
@@ -137,6 +151,9 @@ const app = await buildApp({
     market: {
       instrument: (market) => readOndoMd(MarketDataKind.instr, market, mdInstrumentValueSchema),
       lastPrice: (market) => readOndoMd(MarketDataKind.last, market, mdPriceValueSchema),
+      depth: (market) => readOndoMd(MarketDataKind.depth, market, mdDepthValueSchema),
+      // #678: market Ondo marketdata đang ghi (`md:instr:ondo:<SYM>`), cho ô chọn market khi tạo bot.
+      markets: () => scanOndoMarkets(),
     },
     signer: httpOndoKeySigner(config.SIGNER_URL, loadClientTls(process.env, "SIGNER_CLIENT")),
     reader: (environment, signer, accountRowId) =>
