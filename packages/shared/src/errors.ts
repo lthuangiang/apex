@@ -48,7 +48,8 @@ export const ErrorCode = {
   ondoRejected: "ONDO_REJECTED",
   /**
    * #674 (DEC-421): key Ondo team dán vào có scope `transfer`, thiếu `trade`, hoặc Ondo không liệt kê key đó. Secret đã bị
-   * xoá trước khi trả lỗi. `details.reason`: `transfer_scope` | `missing_trade` | `key_not_listed`.
+   * xoá trước khi trả lỗi. `details.reason`: `transfer_scope` | `missing_trade` | `key_not_listed` (cũ, trước DEC-427) |
+   * `account_disabled` (DEC-427: account không mở / tắt perps / tắt API key).
    */
   ondoKeyScopeInvalid: "ONDO_KEY_SCOPE_INVALID",
   /** #677 (DEC-423): tạo / chạy bot Ondo khi user chưa có key Ondo mainnet `active` (Settings › Ondo Perps). */

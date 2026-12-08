@@ -21,13 +21,13 @@ import { signIn, startTestEnv, TestClient, type TestEnv } from "./helpers";
 
 const PATH = "/api/v1/team/venues/ondo/key";
 
+const ACCOUNT = { accountID: "acc-1", identifier: "0xabc", authType: "web3", accountState: "open" };
+
 const state = {
   enabled: true,
-  /** Danh sách key Ondo trả cho `GET /v1/api_keys` (theo key ID đang kiểm). */
-  keys: (keyId: string): unknown[] => [
-    { keyId, name: "bot", createdAt: "2026-12-01T00:00:00Z", scopes: ["trade"] },
-  ],
-  /** Header của các lần gọi `GET /v1/api_keys`. */
+  /** Account Ondo trả cho `GET /v1/account` (DEC-427). */
+  account: ACCOUNT as Record<string, unknown>,
+  /** Header của các lần gọi `GET /v1/account`. */
   ondoCalls: [] as Record<string, string>[],
 };
 
@@ -51,7 +51,7 @@ const signer: OndoKeySigner = {
     const secret = held.get(id);
     if (secret === undefined) return Promise.reject(new Error("no key"));
     return Promise.resolve(
-      createHmac("sha256", secret).update(`${timestamp}GET/v1/api_keys`).digest("hex"),
+      createHmac("sha256", secret).update(`${timestamp}GET/v1/account`).digest("hex"),
     );
   },
   async remove(id) {
@@ -70,7 +70,7 @@ function ondoFetch(): FetchLike {
       Promise.resolve(new Response(JSON.stringify(json), { status: 200 }));
     if (url.pathname === "/status")
       return reply({ success: true, result: { marketStatus: "open", serverTime: Date.now() } });
-    if (url.pathname === "/v1/api_keys") {
+    if (url.pathname === "/v1/account") {
       const headers = Object.fromEntries(
         Object.entries((init.headers ?? {}) as Record<string, string>).map(([k, v]) => [
           k.toUpperCase(),
@@ -78,7 +78,7 @@ function ondoFetch(): FetchLike {
         ]),
       );
       state.ondoCalls.push(headers);
-      return reply({ success: true, result: state.keys(headers["ONDO-KEY-ID"] ?? "") });
+      return reply({ success: true, result: state.account });
     }
     return Promise.resolve(new Response("{}", { status: 404 }));
   };
@@ -105,9 +105,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   state.enabled = true;
-  state.keys = (keyId) => [
-    { keyId, name: "bot", createdAt: "2026-12-01T00:00:00Z", scopes: ["trade"] },
-  ];
+  state.account = ACCOUNT;
   state.ondoCalls = [];
 });
 
@@ -207,84 +205,49 @@ describe("Ondo key routes (#674)", () => {
     await expectNoLeak(k.secret, [post.body]);
   });
 
-  it("rejects a transfer-scoped key and deletes its secret immediately", async () => {
+  it("rejects a disabled Ondo account and deletes its secret immediately (DEC-427)", async () => {
     const { client, userId } = await user();
     const k = fakeKey();
-    state.keys = (keyId) => [
-      { keyId, name: "bot", createdAt: "2026-12-01T00:00:00Z", scopes: ["trade", "transfer"] },
-    ];
+    state.account = { ...ACCOUNT, disabledFunctionality: { disableAPIKeys: true } };
     const res = await client.request("POST", PATH, {
       body: { environment: "sandbox", keyId: k.keyId, secret: k.secret },
     });
     expect(res.statusCode).toBe(422);
     expect(code(res.body)).toMatchObject({
       code: "ONDO_KEY_SCOPE_INVALID",
-      details: { reason: "transfer_scope" },
+      details: { reason: "account_disabled" },
     });
     expect(await rows(userId)).toEqual([
       expect.objectContaining({ status: "deleted", secret_ciphertext: null }),
     ]);
     expect([...held.values()]).not.toContain(k.secret);
-    // Signer ký đúng `GET /v1/api_keys` bằng chính key vừa dán (HMAC tính lại độc lập ở đây).
+    // Signer ký đúng `GET /v1/account` bằng chính key vừa dán (HMAC tính lại độc lập ở đây).
     const call = state.ondoCalls[0];
     expect(call?.["ONDO-KEY-ID"]).toBe(k.keyId);
     expect(call?.["ONDO-SIGN"]).toBe(
       createHmac("sha256", k.secret)
-        .update(`${call?.["ONDO-TIMESTAMP"] ?? ""}GET/v1/api_keys`)
+        .update(`${call?.["ONDO-TIMESTAMP"] ?? ""}GET/v1/account`)
         .digest("hex"),
     );
     await expectNoLeak(k.secret, [res.body]);
+    // Account không mở: cũng từ chối.
+    state.account = { ...ACCOUNT, accountState: "disabled" };
+    const closed = await client.request("POST", PATH, {
+      body: { environment: "sandbox", keyId: fakeKey().keyId, secret: fakeKey().secret },
+    });
+    expect(code(closed.body)).toMatchObject({ details: { reason: "account_disabled" } });
     // Bị từ chối trước khi lưu gì: team dán key khác ngay được.
+    state.account = ACCOUNT;
     const k2 = fakeKey();
-    state.keys = (keyId) => [
-      { keyId, name: "bot", createdAt: "2026-12-01T00:00:00Z", scopes: ["trade"] },
-    ];
     const ok = await client.request("POST", PATH, {
       body: { environment: "sandbox", keyId: k2.keyId, secret: k2.secret },
     });
     expect(ok.statusCode).toBe(200);
   });
 
-  it("rejects a key without trade, or a key Ondo does not list", async () => {
-    const { client, userId } = await user();
-    state.keys = (keyId) => [{ keyId, name: "bot", createdAt: "2026-12-01T00:00:00Z", scopes: [] }];
-    const k = fakeKey();
-    const noTrade = await client.request("POST", PATH, {
-      body: { environment: "sandbox", keyId: k.keyId, secret: k.secret },
-    });
-    expect(code(noTrade.body)).toMatchObject({
-      code: "ONDO_KEY_SCOPE_INVALID",
-      details: { reason: "missing_trade" },
-    });
-    state.keys = () => [
-      { keyId: "ondoKeyId_other", name: "x", createdAt: "2026-12-01T00:00:00Z", scopes: ["trade"] },
-    ];
-    const k2 = fakeKey();
-    const missing = await client.request("POST", PATH, {
-      body: { environment: "sandbox", keyId: k2.keyId, secret: k2.secret },
-    });
-    expect(code(missing.body)).toMatchObject({
-      code: "ONDO_KEY_SCOPE_INVALID",
-      details: { reason: "key_not_listed" },
-    });
-    expect((await rows(userId)).map((r) => [r.status, r.secret_ciphertext])).toEqual([
-      ["deleted", null],
-      ["deleted", null],
-    ]);
-  });
-
-  it("stores a trade-only key and returns last4, scopes and IP whitelist status", async () => {
+  it("stores a key Ondo accepts and returns last4; scope and IP whitelist are not readable (DEC-427)", async () => {
     const { client, userId } = await user();
     const k = fakeKey();
-    state.keys = (keyId) => [
-      {
-        keyId,
-        name: "bot",
-        createdAt: "2026-12-01T00:00:00Z",
-        scopes: ["trade"],
-        whitelistedIPs: ["203.0.113.7"],
-      },
-    ];
     const res = await client.request("POST", PATH, {
       body: { environment: "sandbox", keyId: k.keyId, secret: k.secret },
     });
@@ -292,8 +255,8 @@ describe("Ondo key routes (#674)", () => {
     expect(ondoKeyViewSchema.parse(res.json())).toMatchObject({
       environment: "sandbox",
       last4: k.tail,
-      scopes: ["trade"],
-      whitelistedIps: ["203.0.113.7"],
+      scopes: [],
+      whitelistedIps: null,
     });
     expect(Object.keys(res.json<Record<string, unknown>>()).sort()).toEqual([
       "connectedAt",
@@ -303,19 +266,13 @@ describe("Ondo key routes (#674)", () => {
       "whitelistedIps",
     ]);
     expect(res.body).not.toContain(k.keyId);
-    expect(await rows(userId)).toEqual([
-      expect.objectContaining({ status: "active", scopes: ["trade"] }),
-    ]);
+    expect(await rows(userId)).toEqual([expect.objectContaining({ status: "active", scopes: [] })]);
 
-    // Ondo không trả whitelist → null ("Not available"), không phải [] hay 0.
-    state.keys = (keyId) => [
-      { keyId, name: "bot", createdAt: "2026-12-01T00:00:00Z", scopes: ["trade"] },
-    ];
     const k2 = fakeKey();
     const main = await client.request("POST", PATH, {
       body: { environment: "mainnet", keyId: k2.keyId, secret: k2.secret },
     });
-    expect(ondoKeyViewSchema.parse(main.json()).whitelistedIps).toBeNull();
+    expect(main.statusCode).toBe(200);
 
     const state1 = ondoKeyStateSchema.parse((await client.request("GET", PATH)).json());
     expect(state1.keys.map((x) => [x.environment, x.last4])).toEqual([

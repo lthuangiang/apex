@@ -15,7 +15,7 @@ import { KeyUnusableError, type VaultTransit } from "./vault";
 // Endpoint Ondo Perps của signer (DEC-421, issue #674). Secret Ondo chỉ nằm ở đây và ở Vault (transit `drift-ondo`): nhận
 // một lần từ api lúc team dán key, mã hoá, lưu `ondo_accounts.secret_ciphertext`; không bao giờ trả lại, không log.
 // Chỉ ký chuỗi dựng từ input có cấu trúc (xem ondo-sign.ts). Quyền theo CN (least privilege, giống SoDEX):
-//   - api: lưu key (`pending`), ký đúng `GET /v1/api_keys` cho key `pending` để đọc scope, xoá key;
+//   - api: lưu key (`pending`), ký đúng `GET /v1/account` cho key `pending` để kiểm key (DEC-427), xoá key;
 //   - engine: ký REST / WS login cho key `active`, kèm fencing `epoch` như `/v1/sign`.
 
 /** CN được gọi từng endpoint Ondo. */
@@ -56,7 +56,7 @@ const signWsBodySchema = ondoWsLoginSignInputSchema.extend(fenceSchema).strict()
 const verifySignBodySchema = z.object({ timestamp: z.string().regex(/^\d{13}$/) }).strict();
 
 /** Request duy nhất api được ký: đọc scope của key vừa dán. */
-const VERIFY_REQUEST = { method: "GET", path: "/v1/api_keys", body: "" } as const;
+const VERIFY_REQUEST = { method: "GET", path: "/v1/account", body: "" } as const;
 
 /** Postgres `unique_violation`. */
 const UNIQUE_VIOLATION = "23505";
@@ -148,7 +148,7 @@ export function registerOndoRoutes(app: FastifyInstance, deps: OndoRouteDeps): v
     return reply.status(201).send({ id, last4 });
   });
 
-  /** api đọc scope của key `pending`: chỉ ký đúng `GET /v1/api_keys`, body rỗng. */
+  /** api kiểm key `pending` (DEC-427): chỉ ký đúng `GET /v1/account`, body rỗng. */
   app.post("/v1/ondo/keys/:id/verify-sign", async (request, reply) => {
     if (!deps.callerAllowed(request, ONDO_SIGNER_CALLERS.verifySign))
       return reply.status(403).send({ error: "caller not allowed" });

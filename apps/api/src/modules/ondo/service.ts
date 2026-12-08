@@ -1,5 +1,5 @@
 import { bots, ondoAccounts, outbox, type Db } from "@drift/db";
-import type { OndoApiKey, OndoRestSignInput, OndoSigner } from "@drift/ondo";
+import type { OndoAccount, OndoRestSignInput, OndoSigner } from "@drift/ondo";
 import {
   AppError,
   applyReason,
@@ -8,7 +8,6 @@ import {
   Venue,
   type OndoEnvironment,
   type OndoKeyConnectBody,
-  type OndoKeyScopeRejectReason,
   type OndoKeyState,
   type OndoKeyView,
 } from "@drift/shared";
@@ -18,8 +17,10 @@ import { audit, AuditAction } from "../../lib/audit";
 import { markSideEffect } from "../../lib/idempotency";
 
 // Key Ondo Perps của role team (DEC-421, issue #674). Api không bao giờ lưu secret: chuyển thẳng cho signer (Vault
-// transit `drift-ondo`), rồi nhờ signer ký đúng `GET /v1/api_keys` để đọc scope của chính key đó bằng `@drift/ondo`.
-// Có `transfer`, thiếu `trade` hoặc Ondo không liệt kê key → xoá ngay ở signer và trả `ONDO_KEY_SCOPE_INVALID`.
+// transit `drift-ondo`), rồi nhờ signer ký đúng `GET /v1/account` để kiểm key bằng `@drift/ondo` (DEC-427).
+// Ondo không cho API key đọc `GET /v1/api_keys` (chỉ phiên SIWE), nên DeskLabs không đọc được scope: gọi được
+// `/v1/account` = Key ID, secret và IP whitelist đúng. Scope do người dán key tự đảm bảo (chỉ trade + view); DeskLabs
+// không có code path chuyển / rút tiền (quy tắc 1), nên key có lỡ mang `transfer` cũng không bị dùng.
 
 /** Phía api của signer cho Ondo (CN `api`: lưu, ký đọc scope, xoá; không ký lệnh). */
 export interface OndoKeySigner {
@@ -30,22 +31,22 @@ export interface OndoKeySigner {
     keyId: string;
     secret: string;
   }): Promise<{ id: string; last4: string }>;
-  /** Chữ ký hex cho `GET /v1/api_keys` của key `pending`. */
+  /** Chữ ký hex cho `GET /v1/account` của key `pending`. */
   signVerify(id: string, timestamp: string): Promise<string>;
   /** Bỏ ciphertext, dòng thành `deleted`. */
   remove(id: string): Promise<void>;
 }
 
-/** Client Ondo chỉ đọc danh sách key (bản thật: `OndoRestClient` của `@drift/ondo`). */
+/** Client Ondo chỉ đọc account của key (bản thật: `OndoRestClient` của `@drift/ondo`). */
 export interface OndoKeyReader {
-  getApiKeys(): Promise<OndoApiKey[]>;
+  getAccount(): Promise<OndoAccount>;
 }
 
 export interface OndoKeyDeps {
   db: Db;
   now: () => Date;
   signer: OndoKeySigner;
-  /** Tạo client Ondo cho môi trường + signer chỉ ký được `GET /v1/api_keys`. `accountRowId` dùng làm khoá bucket. */
+  /** Tạo client Ondo cho môi trường + signer chỉ ký được `GET /v1/account`. `accountRowId` dùng làm khoá bucket. */
   reader: (environment: OndoEnvironment, signer: OndoSigner, accountRowId: string) => OndoKeyReader;
 }
 
@@ -72,30 +73,19 @@ export async function getOndoKeyState(db: Db, userId: string): Promise<OndoKeySt
   return { keys: rows.map(view) };
 }
 
-/** Signer chỉ ký được đúng request đọc scope; mọi request khác bị từ chối trước khi tới signer. */
+/** Signer chỉ ký được đúng request kiểm key; mọi request khác bị từ chối trước khi tới signer. */
 function verifyOnlySigner(deps: OndoKeyDeps, id: string, keyId: string): OndoSigner {
   return {
     keyId,
     signRest(input: OndoRestSignInput) {
-      if (input.method !== "GET" || input.path !== "/v1/api_keys" || input.body !== "")
-        return Promise.reject(new Error("only GET /v1/api_keys may be signed while verifying"));
+      if (input.method !== "GET" || input.path !== "/v1/account" || input.body !== "")
+        return Promise.reject(new Error("only GET /v1/account may be signed while verifying"));
       return deps.signer.signVerify(id, input.timestamp);
     },
     signWsLogin() {
       return Promise.reject(new Error("WS login is not used while verifying"));
     },
   };
-}
-
-function scopeProblem(
-  keys: readonly OndoApiKey[],
-  keyId: string,
-): { reason: OndoKeyScopeRejectReason } | { key: OndoApiKey } {
-  const key = keys.find((k) => k.keyId === keyId);
-  if (key === undefined) return { reason: "key_not_listed" };
-  if (key.scopes.includes("transfer")) return { reason: "transfer_scope" };
-  if (!key.scopes.includes("trade")) return { reason: "missing_trade" };
-  return { key };
 }
 
 export async function connectOndoKey(
@@ -130,25 +120,26 @@ export async function connectOndoKey(
     secret: body.secret,
   });
 
-  let keys: OndoApiKey[];
+  let account: OndoAccount;
   try {
-    keys = await deps
+    account = await deps
       .reader(body.environment, verifyOnlySigner(deps, stored.id, body.keyId), stored.id)
-      .getApiKeys();
+      .getAccount();
   } catch (error) {
     // Ondo từ chối (chữ ký / IP whitelist / key sai) hoặc lỗi mạng: không giữ secret của key chưa kiểm được.
     await deps.signer.remove(stored.id);
     throw error;
   }
-  const checked = scopeProblem(keys, body.keyId);
-  if ("reason" in checked) {
+  if (
+    account.accountState !== "open" ||
+    account.disabledFunctionality?.disablePerps === true ||
+    account.disabledFunctionality?.disableAPIKeys === true
+  ) {
     await deps.signer.remove(stored.id);
     throw new AppError(
       ErrorCode.ondoKeyScopeInvalid,
-      checked.reason === "key_not_listed"
-        ? "Ondo did not list this key. Check the Key ID."
-        : "This key can move funds or cannot trade. Create a key with the trade scope only.",
-      { reason: checked.reason },
+      "This Ondo account can't trade perps with an API key right now.",
+      { reason: "account_disabled" },
     );
   }
 
@@ -157,8 +148,9 @@ export async function connectOndoKey(
     .update(ondoAccounts)
     .set({
       status: "active",
-      scopes: checked.key.scopes,
-      whitelistedIps: checked.key.whitelistedIPs ?? null,
+      // DEC-427: Ondo không cho API key đọc scope / IP whitelist; để trống, UI hiện "Not available".
+      scopes: [],
+      whitelistedIps: null,
     })
     .where(and(eq(ondoAccounts.id, stored.id), eq(ondoAccounts.status, "pending")))
     .returning();

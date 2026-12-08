@@ -3,7 +3,7 @@ import { z } from "zod";
 import { isoDateTimeSchema } from "../schemas";
 
 // Kết nối Ondo Perps cho role team (DEC-421, issue #674). Team dán Key ID + Secret của một key Ondo tạo thủ công; api
-// chuyển thẳng secret cho signer (Vault transit `drift-ondo`), rồi nhờ signer ký `GET /v1/api_keys` để đọc scope của
+// chuyển thẳng secret cho signer (Vault transit `drift-ondo`), rồi nhờ signer ký `GET /v1/account` để kiểm key (DEC-427) của
 // chính key đó. Có `transfer` hoặc thiếu `trade` thì xoá ngay và trả `ONDO_KEY_SCOPE_INVALID`. Sau công tắc
 // `ONDO_ENABLED` (mặc định tắt: mọi route trả 404). Response không bao giờ chứa secret: chỉ `••` + 4 ký tự cuối của key ID.
 
@@ -54,6 +54,8 @@ export const ONDO_KEY_SCOPE_REJECT_REASONS = [
   "transfer_scope",
   "missing_trade",
   "key_not_listed",
+  // DEC-427: account Ondo không mở / bị tắt perps hoặc API key (`GET /v1/account`).
+  "account_disabled",
 ] as const;
 export type OndoKeyScopeRejectReason = (typeof ONDO_KEY_SCOPE_REJECT_REASONS)[number];
 

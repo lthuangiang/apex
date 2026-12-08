@@ -144,7 +144,7 @@ const app = await buildApp({
   wealthWatchEnabled: () => config.WEALTH_WATCH_ENABLED,
   // #618 / DEC-411: radar tài sản mới (mặc định tắt: nhóm thông báo chỉ với team).
   newListingsEnabled: () => config.NEW_LISTINGS_ENABLED,
-  // #674 / DEC-421: key Ondo Perps cho role team (mặc định tắt). Api chỉ đọc `GET /v1/api_keys` để kiểm scope; bucket
+  // #674 / DEC-421: key Ondo Perps cho role team (mặc định tắt). Api chỉ đọc `GET /v1/account` để kiểm key (DEC-427); bucket
   // theo dòng `ondo_accounts`, dùng chung Redis rate limit.
   ondo: {
     enabled: () => config.ONDO_ENABLED,

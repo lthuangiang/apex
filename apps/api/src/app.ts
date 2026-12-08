@@ -440,7 +440,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       reader:
         ondo?.reader ??
         (() => ({
-          getApiKeys: () => Promise.reject(new AppError(ErrorCode.notFound, "Not found.")),
+          getAccount: () => Promise.reject(new AppError(ErrorCode.notFound, "Not found.")),
         })),
     },
   });

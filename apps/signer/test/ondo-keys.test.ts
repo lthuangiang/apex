@@ -157,7 +157,7 @@ describe("signer Ondo keys", () => {
     await app.close();
   });
 
-  it("signs only GET /v1/api_keys for a pending key (known vector)", async () => {
+  it("signs only GET /v1/account for a pending key (known vector)", async () => {
     const { app, logs } = build();
     const { id } = storedSchema.parse((await store(app, await seedUser())).json());
     const res = await app.inject({
@@ -167,16 +167,16 @@ describe("signer Ondo keys", () => {
     });
     expect(res.statusCode).toBe(200);
     expect(signatureSchema.parse(res.json()).signature).toBe(
-      "679974770995b0a37e9e08c66255de1387835af53e0be25f1e54a956999fbbd8",
+      "94bb7900a86f9c036db584b185f4c8c9724744e51ad5b6f76d738dfa10b99509",
     );
     expect(logs.join("")).not.toContain(
-      "679974770995b0a37e9e08c66255de1387835af53e0be25f1e54a956999fbbd8",
+      "94bb7900a86f9c036db584b185f4c8c9724744e51ad5b6f76d738dfa10b99509",
     );
     // Không nhận method / path / body: chỉ timestamp.
     for (const payload of [
       { timestamp: TS, method: "POST" },
       { timestamp: TS, path: "/v1/perps/orders" },
-      { payload: `${TS}GET/v1/api_keys` },
+      { payload: `${TS}GET/v1/account` },
     ]) {
       const bad = await app.inject({
         method: "POST",
