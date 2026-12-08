@@ -2646,3 +2646,46 @@ export const newsSignalCommands = pgTable(
     ),
   ],
 );
+
+/**
+ * #674 (DEC-421): key Ondo Perps của role team (dán Key ID + Secret). Bảng riêng, không đụng `sodex_accounts` / `bots`:
+ * nối bot Ondo vào account ở P4 (#675). `secret_ciphertext` là secret đã mã hoá bằng Vault transit `drift-ondo`, chỉ
+ * signer ghi và giải mã; `null` sau khi xoá. `pending` = signer vừa lưu, api chưa đọc xong scope; `active` = scope chỉ
+ * có `trade`. Mỗi user × môi trường tối đa một dòng `pending` / `active`.
+ */
+export const ondoAccounts = pgTable(
+  "ondo_accounts",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    environment: text("environment", { enum: ["mainnet", "sandbox"] }).notNull(),
+    /** Key ID Ondo (`ondoKeyId_…`, header `ONDO-KEY-ID`): định danh, không phải secret; UI chỉ hiện `last4`. */
+    keyId: text("key_id").notNull(),
+    secretCiphertext: text("secret_ciphertext"),
+    kmsKeyRef: text("kms_key_ref").notNull(),
+    last4: text("last4").notNull(),
+    /** Scope Ondo trả về lúc kết nối; rỗng khi còn `pending`. */
+    scopes: text("scopes")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    /** IP whitelist Ondo trả về; null = Ondo không trả. */
+    whitelistedIps: text("whitelisted_ips").array(),
+    status: text("status", { enum: ["pending", "active", "deleted"] }).notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    index("ondo_accounts_user_id_idx").on(t.userId),
+    uniqueIndex("ondo_accounts_user_env_live_key")
+      .on(t.userId, t.environment)
+      .where(sql`${t.status} in ('pending', 'active')`),
+    check("ondo_accounts_environment_ck", sql`${t.environment} in ('mainnet', 'sandbox')`),
+    check("ondo_accounts_status_ck", sql`${t.status} in ('pending', 'active', 'deleted')`),
+    check(
+      "ondo_accounts_secret_ck",
+      sql`${t.status} = 'deleted' or ${t.secretCiphertext} is not null`,
+    ),
+  ],
+);

@@ -1,0 +1,58 @@
+import { z } from "zod";
+
+import { isoDateTimeSchema } from "../schemas";
+
+// Kết nối Ondo Perps cho role team (DEC-421, issue #674). Team dán Key ID + Secret của một key Ondo tạo thủ công; api
+// chuyển thẳng secret cho signer (Vault transit `drift-ondo`), rồi nhờ signer ký `GET /v1/api_keys` để đọc scope của
+// chính key đó. Có `transfer` hoặc thiếu `trade` thì xoá ngay và trả `ONDO_KEY_SCOPE_INVALID`. Sau công tắc
+// `ONDO_ENABLED` (mặc định tắt: mọi route trả 404). Response không bao giờ chứa secret: chỉ `••` + 4 ký tự cuối của key ID.
+
+export const OndoEnvironment = { mainnet: "mainnet", sandbox: "sandbox" } as const;
+export type OndoEnvironment = (typeof OndoEnvironment)[keyof typeof OndoEnvironment];
+export const ondoEnvironmentSchema = z.enum(OndoEnvironment);
+
+/** Scope key Ondo (rest-spec ApiKeyInfo.scopes). Chỉ `trade` được chấp nhận. */
+export const ONDO_KEY_SCOPES = ["trade", "transfer"] as const;
+export type OndoKeyScope = (typeof ONDO_KEY_SCOPES)[number];
+
+/** Prefix theo api_key_authentication.md của Ondo. */
+const ondoKeyIdSchema = z.string().regex(/^ondoKeyId_[A-Za-z0-9_-]{1,200}$/);
+const ondoSecretSchema = z.string().regex(/^ondoApiSecret_[A-Za-z0-9_-]{1,500}$/);
+
+/** `POST /api/v1/team/venues/ondo/key`. */
+export const ondoKeyConnectBodySchema = z
+  .object({
+    environment: ondoEnvironmentSchema,
+    keyId: ondoKeyIdSchema,
+    secret: ondoSecretSchema,
+  })
+  .strict();
+export type OndoKeyConnectBody = z.infer<typeof ondoKeyConnectBodySchema>;
+
+/** `DELETE /api/v1/team/venues/ondo/key`: môi trường cần xoá key. */
+export const ondoKeyDeleteBodySchema = z.object({ environment: ondoEnvironmentSchema }).strict();
+export type OndoKeyDeleteBody = z.infer<typeof ondoKeyDeleteBodySchema>;
+
+/** Một key Ondo đã kết nối. */
+export const ondoKeyViewSchema = z.object({
+  environment: ondoEnvironmentSchema,
+  /** 4 ký tự cuối của key ID; UI hiện `••` + last4. */
+  last4: z.string().length(4),
+  scopes: z.array(z.enum(ONDO_KEY_SCOPES)),
+  /** IP whitelist Ondo trả về; `null` = Ondo không trả (UI "Not available"), `[]` = Ondo trả danh sách rỗng. */
+  whitelistedIps: z.array(z.string()).nullable(),
+  connectedAt: isoDateTimeSchema,
+});
+export type OndoKeyView = z.infer<typeof ondoKeyViewSchema>;
+
+/** `GET /api/v1/team/venues/ondo/key`: mỗi môi trường tối đa một key đang hoạt động. */
+export const ondoKeyStateSchema = z.object({ keys: z.array(ondoKeyViewSchema) });
+export type OndoKeyState = z.infer<typeof ondoKeyStateSchema>;
+
+/** `details.reason` của `ONDO_KEY_SCOPE_INVALID`. */
+export const ONDO_KEY_SCOPE_REJECT_REASONS = [
+  "transfer_scope",
+  "missing_trade",
+  "key_not_listed",
+] as const;
+export type OndoKeyScopeRejectReason = (typeof ONDO_KEY_SCOPE_REJECT_REASONS)[number];

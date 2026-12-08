@@ -19,6 +19,12 @@ const rewardsVault = await connectVault(
   { token: config.VAULT_TOKEN, roleId: config.VAULT_ROLE_ID, secretId: config.VAULT_SECRET_ID },
   config.VAULT_REWARDS_TRANSIT_KEY,
 );
+// #674 (DEC-421): khoá transit riêng cho secret key Ondo của team (cùng cách đăng nhập Vault).
+const ondoVault = await connectVault(
+  config.VAULT_ADDR,
+  { token: config.VAULT_TOKEN, roleId: config.VAULT_ROLE_ID, secretId: config.VAULT_SECRET_ID },
+  config.VAULT_ONDO_TRANSIT_KEY,
+);
 const tls =
   config.SIGNER_TLS_CERT === undefined ||
   config.SIGNER_TLS_KEY === undefined ||
@@ -33,6 +39,7 @@ const app = buildSignerApp({
   pool,
   vault,
   rewardsVault,
+  ondoVault,
   logLevel: config.LOG_LEVEL,
   ...(tls === undefined ? {} : { tls }),
 });

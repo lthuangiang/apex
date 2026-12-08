@@ -10,6 +10,7 @@ import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from "vi
 import { z } from "zod";
 
 import { signExchangeAction } from "./exchange-sign";
+import { registerOndoRoutes } from "./ondo-routes";
 import { KeyUnusableError, type VaultTransit } from "./vault";
 
 // signer: nơi duy nhất sinh và giải mã private key API của DRIFT (docs/ARCHITECTURE.md 3.2, 3.3.8).
@@ -60,6 +61,10 @@ export interface SignerDeps {
    * trả 503. Signer không gọi ra ngoài Vault: chỉ mã hoá / giải mã, không gọi gateway SoDEX.
    */
   rewardsVault?: VaultTransit;
+  /** #674 (DEC-421): Vault transit riêng cho secret Ondo (`drift-ondo`). Thiếu thì mọi endpoint `/v1/ondo/*` trả 503. */
+  ondoVault?: VaultTransit;
+  /** Đồng hồ (ms) để kiểm timestamp Ondo xin ký; mặc định `Date.now`. */
+  now?: () => number;
   logLevel: string;
   /** Thay stream log trong test. */
   logStream?: NodeJS.WritableStream;
@@ -296,6 +301,14 @@ export function buildSignerApp(deps: SignerDeps): FastifyInstance {
     } finally {
       raw.fill(0);
     }
+  });
+
+  // #674 (DEC-421): Ondo Perps cho role team (ondo-routes.ts). CN xem `ONDO_SIGNER_CALLERS`.
+  registerOndoRoutes(app, {
+    pool: deps.pool,
+    ondoVault: deps.ondoVault,
+    now: deps.now ?? Date.now,
+    callerAllowed,
   });
 
   return app;

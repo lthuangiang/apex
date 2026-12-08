@@ -104,6 +104,7 @@ beforeAll(async () => {
     pool: {} as pg.Pool,
     vault: {} as VaultTransit,
     rewardsVault: {} as VaultTransit,
+    ondoVault: {} as VaultTransit,
     logLevel: "silent",
     tls: { ...server, ca: caPem },
   });
@@ -149,6 +150,24 @@ describe("signer mTLS", () => {
     expect(
       (await call("/v1/keys/00000000-0000-7000-8000-000000000000/verify", "scheduler")).status,
     ).toBe(403);
+  });
+
+  it("lets only the engine sign Ondo requests and only the api store, verify or delete Ondo keys (#674)", async () => {
+    const id = "00000000-0000-7000-8000-000000000000";
+    for (const who of ["api", "scheduler"] as const) {
+      expect((await call("/v1/ondo/sign/rest", who)).status).toBe(403);
+      expect((await call("/v1/ondo/sign/ws-login", who)).status).toBe(403);
+    }
+    for (const who of ["engine", "scheduler"] as const) {
+      expect((await call("/v1/ondo/keys", who)).status).toBe(403);
+      expect((await call(`/v1/ondo/keys/${id}/verify-sign`, who)).status).toBe(403);
+      expect((await call(`/v1/ondo/keys/${id}/delete`, who)).status).toBe(403);
+    }
+    // Qua được kiểm tra caller, rồi bị từ chối vì body rỗng.
+    expect((await call("/v1/ondo/sign/rest", "engine")).status).toBe(400);
+    expect((await call("/v1/ondo/sign/ws-login", "engine")).status).toBe(400);
+    expect((await call("/v1/ondo/keys", "api")).status).toBe(400);
+    expect((await call(`/v1/ondo/keys/${id}/verify-sign`, "api")).status).toBe(400);
   });
 
   it("refuses clients without a certificate signed by the internal CA", async () => {

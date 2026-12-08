@@ -46,6 +46,11 @@ export const ErrorCode = {
   ondoTimeout: "ONDO_TIMEOUT",
   /** Ondo trả `success: false` (4xx): giữ nguyên `error_code` của Ondo ở `details.ondoErrorCode`. */
   ondoRejected: "ONDO_REJECTED",
+  /**
+   * #674 (DEC-421): key Ondo team dán vào có scope `transfer`, thiếu `trade`, hoặc Ondo không liệt kê key đó. Secret đã bị
+   * xoá trước khi trả lỗi. `details.reason`: `transfer_scope` | `missing_trade` | `key_not_listed`.
+   */
+  ondoKeyScopeInvalid: "ONDO_KEY_SCOPE_INVALID",
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
@@ -85,6 +90,7 @@ export const ERROR_HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
   ONDO_UNAVAILABLE: 502,
   ONDO_TIMEOUT: 504,
   ONDO_REJECTED: 422,
+  ONDO_KEY_SCOPE_INVALID: 422,
 };
 
 export type ErrorDetails = Record<string, unknown>;
