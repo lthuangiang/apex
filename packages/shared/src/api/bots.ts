@@ -200,6 +200,8 @@ export const botSummarySchema = z.object({
    * dùng ở bộ chọn bot của Trading Agent (DEC-294). null thì UI chỉ hiện capital.
    */
   summary: z.string().nullable().default(null),
+  /** Sàn của bot (`bots.venue`, DEC-421). Thiếu = `sodex` (bản api cũ). UI gắn nhãn "Ondo Perps" cho bot Ondo (#678). */
+  venue: z.enum(Venue).default(Venue.sodex),
   createdAt: isoDateTimeSchema,
   updatedAt: isoDateTimeSchema,
 });
@@ -630,6 +632,8 @@ export type StartChecks = z.infer<typeof startChecksSchema>;
 export const dryRunChecksBodySchema = z.object({
   strategy: z.enum(BOT_STRATEGIES),
   config: z.record(z.string(), z.unknown()),
+  /** Như `createBotBodySchema.venue` (#678): `ondo` kiểm theo quy tắc Ondo (DEC-423). Thiếu = `sodex`. */
+  venue: z.enum(Venue).optional(),
 });
 
 /**

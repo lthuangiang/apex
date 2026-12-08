@@ -8,6 +8,7 @@ import {
   DECIMAL_STRING_PATTERN,
   UserRole,
   type BacktestResult,
+  type Venue,
 } from "@drift/shared";
 import { Button, ComingSoonChip, Field, inputClassName, LiveBadge } from "@drift/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -42,6 +43,7 @@ import {
   type FormValues,
 } from "../fields";
 import { defaultBotName } from "../form-layout";
+import { showsVenuePicker, useOndoMainnetKey, useOndoMarkets } from "../ondo";
 import { liveHints, previewModel, priceMarketOf, unitsOf } from "../preview";
 
 import { AiPanel, useAiParameters } from "./ai-params";
@@ -51,6 +53,7 @@ import { BotForm } from "./bot-form";
 import { ClaudeDraftBanner, type FromClaude } from "./claude-draft";
 import { MarketChart } from "./market-chart";
 import { MmSuggestions } from "./mm-markets";
+import { ExchangePicker, OndoMarketList } from "./ondo-venue";
 import { CheckList, leverageWarning, useDryRunChecks } from "./start-checks";
 import { VisualPanel } from "./visual-panel";
 
@@ -107,6 +110,15 @@ export function CreateBot({
   const [touched, setTouched] = useState(false);
   const keys = useRef({ save: crypto.randomUUID() });
   const s = (k: string) => t(`strategies.${strategy}.${k}`);
+  // Sàn (DEC-421, #678): giá trị form `venue` (không phải field của config). Chỉ team có `ondoTeam` thấy ô chọn, và chỉ
+  // với Market Making / Volume Builder; draft Ondo đã lưu thì hiện nhưng khoá. Người dùng thường: luôn SoDEX, không đổi gì.
+  const venue: Venue = values.venue === "ondo" ? "ondo" : "sodex";
+  const ondo = venue === "ondo";
+  const venuePicker =
+    fromClaude === undefined && (ondo || showsVenuePicker(features.data, strategy));
+  const ondoKey = useOndoMainnetKey(venuePicker && ondo);
+  const ondoMarkets = useOndoMarkets(venuePicker && ondo);
+  const ondoList = ondo ? (ondoMarkets.data?.items ?? []) : undefined;
   const marketList = useMarkets().data?.items ?? [];
   const defaultName = defaultBotName(s("name"), values, marketList);
   // CB-01: Volume Builder lấy đòn bẩy SoDEX đang đặt cho market của account làm mặc định (tối đa VF_DEFAULT_LEVERAGE),
@@ -163,6 +175,7 @@ export function CreateBot({
             paramSource: source,
             ...(aiId === undefined ? {} : { aiSuggestionId: aiId }),
             config,
+            ...(ondo ? { venue } : {}),
           },
         });
         return bot.id;
@@ -186,7 +199,7 @@ export function CreateBot({
   });
 
   // Checks chạy trên form chưa lưu (UI_REVIEW H2); Start tự lưu draft nếu cần rồi mới start.
-  const dry = useDryRunChecks(strategy, values);
+  const dry = useDryRunChecks(strategy, values, venue);
   const checks = dry.query;
 
   // Start không rõ kết quả: đọc lại bot trước khi cho bấm lại, gửi lại chỉ với cùng key (#318).
@@ -215,10 +228,12 @@ export function CreateBot({
   // Độ sâu sổ lệnh cho market có giới hạn theo sổ (DEC-402 mục 5, bản phác màn 03): chỉ gợi ý, server kiểm lại khi tạo.
   const depth = useDepthHint(
     strategy,
-    typeof values.market === "string" ? values.market : "",
+    // Giới hạn theo sổ lệnh chỉ của SoDEX (DEC-402); bot Ondo không có.
+    !ondo && typeof values.market === "string" ? values.market : "",
     toConfig(strategy, values),
   );
-  const priceMarket = priceMarketOf(strategy, values);
+  // Giá / chart / backtest đọc dữ liệu SoDEX: bot Ondo không dùng (market Ondo không có trên SoDEX).
+  const priceMarket = ondo ? null : priceMarketOf(strategy, values);
   const last = useMarketLast(priceMarket);
   const lastPrice = priceMarket === null ? null : (last.data ?? null);
   const tp = useTranslations("createBot.preview.hints");
@@ -389,10 +404,40 @@ export function CreateBot({
   };
 
   const isMobile = useMediaQuery(BELOW_LG);
+  // Đổi sàn: market của sàn kia không dùng được, xoá để chọn lại.
+  const setVenue = (v: Venue) => {
+    if (v === venue) return;
+    setTouched(true);
+    update({ ...values, venue: v, market: "" });
+  };
+  // Chọn market Ondo: đòn bẩy không quá max của market (api cũng kiểm, DEC-423 mục 6).
+  const pickOndo = (market: string) => {
+    setTouched(true);
+    const max = Math.floor(Number(ondoList?.find((m) => m.market === market)?.maxLeverage ?? ""));
+    const lev = Number(values.leverage);
+    update({
+      ...values,
+      market,
+      ...(Number.isFinite(max) && max > 0 && Number.isFinite(lev) && lev > max
+        ? { leverage: String(max) }
+        : {}),
+    });
+  };
+  const ondoMarketsNode =
+    ondoList === undefined ? null : (
+      <OndoMarketList
+        markets={ondoList}
+        value={typeof values.market === "string" ? values.market : ""}
+        onPick={pickOndo}
+        disabled={started}
+      />
+    );
   const hasPreview = previewModel(strategy, values, lastPrice?.price ?? null, Date.now()) !== null;
   // Bậc builder fee Market Making ngay dưới chart (DEC-295): luôn đủ 3 bậc; "You" chỉ khi mức đến
   // từ bậc volume, mức team đặt tay (custom) thì không đánh dấu dòng nào.
-  const mmView = strategy === "volume_maker" ? mmFeeView(features.data?.mmFee, builderRate) : null;
+  // Ondo không có builder fee (DEC-421 mục 5): không bảng bậc phí.
+  const mmView =
+    strategy === "volume_maker" && !ondo ? mmFeeView(features.data?.mmFee, builderRate) : null;
   const mmFee =
     mmView === null ? null : (
       <div
@@ -442,10 +487,27 @@ export function CreateBot({
         </header>
         {fromClaude === undefined ? null : <ClaudeDraftBanner expiresAt={fromClaude.expiresAt} />}
         {/* Chưa kết nối SoDEX: vẫn soạn và lưu draft được, nhưng chưa start được (báo cáo test E23). */}
-        {sodexMissing ? <NotConnected message={t("notConnected")} /> : null}
+        {sodexMissing && !ondo ? <NotConnected message={t("notConnected")} /> : null}
+        {venuePicker ? (
+          <ExchangePicker
+            venue={venue}
+            onChange={setVenue}
+            locked={botId !== null || started}
+            keyLast4={ondoKey.key?.last4 ?? null}
+            keyMissing={ondoKey.query.isSuccess && ondoKey.key === null}
+          />
+        ) : null}
 
         <div className="flex flex-wrap items-start gap-4">
-          {isMobile ? null : (
+          {isMobile ? null : ondo ? (
+            // Bot Ondo (bản phác ondo-team 03): cột trái là bảng market Ondo thay cho preview / chart của SoDEX.
+            <section
+              aria-label={t("ondoMarkets.cols.market")}
+              className="flex min-w-0 flex-[3_1_480px] flex-col gap-3 self-start rounded-card border border-border bg-surface p-[18px]"
+            >
+              {ondoMarketsNode}
+            </section>
+          ) : (
             // Widget chart nằm dưới Preview / Backtest ở cột trái (IMP-05). Cột cao hơn màn hình nên bỏ sticky.
             <div className="flex min-w-0 flex-[3_1_480px] flex-col gap-4 self-start">
               {visual}
@@ -464,8 +526,11 @@ export function CreateBot({
             aria-label={t("settingsLabel")}
             className="flex min-w-0 flex-[2_1_340px] flex-col gap-[18px] rounded-card border border-border bg-surface p-[18px]"
           >
-            <AiPanel ai={ai} />
-            {ai.enabled ? null : <p className="m-0 text-sm text-ink-2">{t("manualHint")}</p>}
+            {/* AI parameters đọc dữ liệu SoDEX: không dùng cho bot Ondo. */}
+            {ondo ? null : <AiPanel ai={ai} />}
+            {ai.enabled && !ondo ? null : (
+              <p className="m-0 text-sm text-ink-2">{t("manualHint")}</p>
+            )}
             <BotForm
               strategy={strategy}
               values={values}
@@ -487,11 +552,18 @@ export function CreateBot({
                 update(next);
               }}
               focusKey={focusKey}
+              ondoMarkets={ondoList}
               preview={
-                isMobile ? { node: visual, at: hasPreview ? "advanced" : "amount" } : undefined
+                isMobile && !ondo
+                  ? { node: visual, at: hasPreview ? "advanced" : "amount" }
+                  : undefined
               }
               afterMarket={
-                strategy === "volume_maker" || isMobile ? (
+                ondo ? (
+                  isMobile ? (
+                    ondoMarketsNode
+                  ) : undefined
+                ) : strategy === "volume_maker" || isMobile ? (
                   <>
                     {/* Gợi ý market rẻ cho Market Making ngay dưới Contract (DEC-228). */}
                     {strategy === "volume_maker" ? (
@@ -583,20 +655,35 @@ export function CreateBot({
                         : t("beforeStart.checksIncomplete")}
                 </p>
               ) : (
-                <CheckList checks={checks.data} engine={engine} />
+                <CheckList checks={checks.data} engine={engine} venue={venue} />
               )}
-              <p className="m-0 rounded-[14px] bg-surface-2 px-3.5 py-3 text-[13px] leading-normal text-ink-2 tabular-nums">
-                {t("beforeStart.fee", {
-                  fee: s("fee"),
-                  rate: feeLabels(builderRate).pct,
-                })}
-                {/* Bậc phí Market Making (docs/mockups/mm-fee-tiers 2d): số lấy từ FEE_TIERS. Bảng bậc nằm dưới chart;
+              {ondo ? (
+                <>
+                  {/* Ondo (DEC-421 mục 5): không builder fee; thưởng không đọc được qua API (quy tắc 1.8). */}
+                  <p className="m-0 rounded-[14px] bg-surface-2 px-3.5 py-3 text-[13px] leading-normal text-ink-2">
+                    {t("beforeStart.ondo.fee")}
+                  </p>
+                  {strategy === "volume_maker" ? (
+                    <p className="m-0 text-xs text-ink-2">{t("beforeStart.noSelfTrade")}</p>
+                  ) : null}
+                  <p className="m-0 text-xs text-ink-2">{t("beforeStart.ondo.rewards")}</p>
+                  <p className="m-0 text-xs font-bold">{t("beforeStart.ondo.withdraw")}</p>
+                </>
+              ) : null}
+              {ondo ? null : (
+                <p className="m-0 rounded-[14px] bg-surface-2 px-3.5 py-3 text-[13px] leading-normal text-ink-2 tabular-nums">
+                  {t("beforeStart.fee", {
+                    fee: s("fee"),
+                    rate: feeLabels(builderRate).pct,
+                  })}
+                  {/* Bậc phí Market Making (docs/mockups/mm-fee-tiers 2d): số lấy từ FEE_TIERS. Bảng bậc nằm dưới chart;
                     mức team đặt tay (custom) thì bậc không áp dụng nên bỏ câu bậc (DEC-295). */}
-                {mmView !== null && mmView.kind !== "custom"
-                  ? ` ${t("beforeStart.feeMmTiers", mmTierArgs())}`
-                  : null}
-              </p>
-              {strategy === "volume_maker" ? (
+                  {mmView !== null && mmView.kind !== "custom"
+                    ? ` ${t("beforeStart.feeMmTiers", mmTierArgs())}`
+                    : null}
+                </p>
+              )}
+              {ondo ? null : strategy === "volume_maker" ? (
                 <>
                   <p className="m-0 text-xs text-ink-2">{t("beforeStart.noSelfTrade")}</p>
                   <p className="m-0 text-xs font-bold">{t("beforeStart.sopoints")}</p>
@@ -643,9 +730,13 @@ export function CreateBot({
                 <span>
                   {t(
                     strategy === "volume_maker"
-                      ? "beforeStart.ackVm"
+                      ? ondo
+                        ? "beforeStart.ondo.ackVm"
+                        : "beforeStart.ackVm"
                       : strategy === "volume_farm"
-                        ? "beforeStart.ackVf"
+                        ? ondo
+                          ? "beforeStart.ondo.ackVf"
+                          : "beforeStart.ackVf"
                         : "beforeStart.ack",
                   )}
                 </span>

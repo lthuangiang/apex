@@ -88,6 +88,10 @@
       "title": "SoDEX not connected",
       "body": "Connect your SoDEX account to see your balances.",
       "cta": "Connect SoDEX"
+    },
+    "venue": {
+      "sodex": "SoDEX",
+      "ondo": "Ondo Perps"
     }
   },
   "createBot": {
@@ -239,7 +243,28 @@
       "leverageAck": "I understand this changes my {market} leverage on SoDEX for my whole account.",
       "leverageValue": "{leverage}× {mode}",
       "farmCost": "Every trade pays the SoDEX fee and DeskLabs builder fee on entry and exit, and taker fills cost more than maker fills. Short holds at high leverage can lose quickly; the bot stops at your max loss.",
-      "ackVf": "I understand this bot opens and closes real leveraged positions on my SoDEX mainnet account over and over, pays fees on every fill, and does not guarantee any SoPoints."
+      "ackVf": "I understand this bot opens and closes real leveraged positions on my SoDEX mainnet account over and over, pays fees on every fill, and does not guarantee any SoPoints.",
+      "ondo": {
+        "fee": "Fees: Ondo Perps trading fee per fill. DeskLabs builder fee: none.",
+        "rewards": "Ondo Perps rewards aren’t readable through its API, so DeskLabs doesn’t show them. Check them on Ondo Perps.",
+        "withdraw": "Withdraw or transfer: never.",
+        "ackVm": "I understand this bot places real post-only orders on Ondo Perps mainnet and will spend up to my cost budget.",
+        "ackVf": "I understand this bot opens and closes real leveraged positions on my Ondo Perps mainnet account over and over and pays fees on every fill.",
+        "api_key": "Ondo Perps API key",
+        "fresh_price": "Price updated in the last minute",
+        "renewKey": "Open Settings › Ondo Perps",
+        "okDetail": {
+          "min_size": "Above Ondo Perps minimum"
+        },
+        "failDetail": {
+          "api_key": "Connect your Ondo Perps key in Settings",
+          "min_size": "Below Ondo Perps minimum order size.",
+          "min_sizeNumbers": "Smallest order ≈ {min} USDC; Ondo Perps minimum {required} USDC. Use at least {capital} USDC.",
+          "min_sizeNumbersGrid": "Smallest order ≈ {min} USDC; Ondo Perps minimum {required} USDC. Use at least {capital} USDC.",
+          "min_sizeNoSuggestion": "Smallest order ≈ {min} USDC; Ondo Perps minimum {required} USDC.",
+          "fresh_priceWaiting": "Waiting for a live price from Ondo Perps…"
+        }
+      }
     },
     "backtest": {
       "title": "Backtest",
@@ -1319,7 +1344,9 @@
       "depthEmpty": "{market} has no orders on one side of the order book. Try again when it trades.",
       "rebalancingInvestmentLocked": "The investment can't change after the bot has run. To invest a different amount, create a new index.",
       "rebalancingBuyPlanLocked": "The buy plan can't be turned on or off after the bot has run. To change it, create a new index.",
-      "rebalancingAssetRemoved": "Stocks the bot already holds can't be removed from the basket. To change the basket, create a new index."
+      "rebalancingAssetRemoved": "Stocks the bot already holds can't be removed from the basket. To change the basket, create a new index.",
+      "ondoNotConnected": "Connect your Ondo Perps key first.",
+      "ondoMarketTaken": "Another team bot is already running on {market}. Pick another market."
     },
     "ai": {
       "filled": "✦ Filled by AI",
@@ -1698,7 +1725,34 @@
       },
       "footOn": "Position cut is part of Smart quoting. Turn Smart quoting off to set a position loss limit in USDC instead."
     },
-    "multiMarket": "Multi-market"
+    "multiMarket": "Multi-market",
+    "venue": {
+      "label": "Exchange",
+      "sodex": "SoDEX",
+      "ondo": "Ondo Perps · Team",
+      "teamTag": "New · team only",
+      "usesKey": "Uses your Ondo Perps key <b>••{last4}</b>. Markets, fees and limits below come from Ondo Perps.",
+      "noKey": "No Ondo Perps key is connected. Add one before you create a bot on Ondo Perps.",
+      "noKeyLink": "Open Settings › Ondo Perps",
+      "locked": "The exchange can’t change after the bot is created."
+    },
+    "ondoMarkets": {
+      "cols": {
+        "market": "Market",
+        "spread": "Spread",
+        "depth": "Depth (10 levels)",
+        "teamBot": "Team bot"
+      },
+      "spread": "{bps} bps",
+      "depth": "{bid} / {ask}",
+      "free": "—",
+      "takenTeammate": "Taken by a teammate",
+      "takenMine": "Your bot {name}",
+      "takenNote": "A market with a running team bot can’t be picked: two team accounts quoting the same market could trade with each other, which Ondo Perps doesn’t allow.",
+      "choose": "Choose a market",
+      "empty": "No Ondo Perps markets right now. Try again in a minute.",
+      "use": "Use {market}"
+    }
   },
   "tradingAgent": {
     "title": "Trading Agent",
@@ -2474,6 +2528,16 @@
         "point4": "Delete the key on Ondo Perps too.",
         "cta": "Remove key",
         "cancel": "Cancel"
+      },
+      "bots": {
+        "title": "Ondo Perps bots",
+        "cols": {
+          "bot": "Bot",
+          "market": "Market",
+          "status": "Status"
+        },
+        "note": "One team bot per Ondo market, so team accounts never trade with each other.",
+        "empty": "No Ondo Perps bots yet."
       }
     }
   },
@@ -3052,7 +3116,17 @@
     "settings.ondo.removeDialog.point3",
     "settings.ondo.removeDialog.point4",
     "settings.ondo.removeDialog.cta",
-    "settings.ondo.removeDialog.cancel"
+    "settings.ondo.removeDialog.cancel",
+    "common.venue",
+    "createBot.venue",
+    "createBot.ondoMarkets",
+    "createBot.beforeStart.ondo",
+    "createBot.errors.ondoNotConnected",
+    "createBot.errors.ondoMarketTaken",
+    "bots.venue",
+    "agent.rewards",
+    "settings.ondo.bots",
+    "botEdit.exchange"
   ],
   "beta": {
     "label": "Beta",
@@ -3186,7 +3260,12 @@
     "archive": "Archive",
     "archiveLabel": "Archive {name}",
     "restore": "Restore",
-    "restoreLabel": "Restore {name}"
+    "restoreLabel": "Restore {name}",
+    "venue": {
+      "filter": "Exchange",
+      "all": "All",
+      "col": "Exchange"
+    }
   },
   "states": {
     "draft": "Draft",
@@ -3954,7 +4033,11 @@
       "inventoryTitle": "Inventory",
       "inventorySub": "Max {max} USDC · flat {flat} of the time"
     },
-    "notConnected": "Connect your SoDEX account so your bots can trade."
+    "notConnected": "Connect your SoDEX account so your bots can trade.",
+    "rewards": {
+      "label": "Rewards",
+      "sub": "check on Ondo Perps"
+    }
   },
   "orders": {
     "title": "Execution & Orders",
@@ -4062,7 +4145,8 @@
       "body": "Fills the editable fields with AI parameters for current market conditions. Changed fields are marked, and you review the diff before applying.",
       "cta": "✦ Suggest new parameters"
     },
-    "lockedAfterRunHint": "The investment can't change after the bot has run."
+    "lockedAfterRunHint": "The investment can't change after the bot has run.",
+    "exchange": "Exchange"
   },
   "reasons": {
     "STOPPED_BY_USER": "Stopped by you",

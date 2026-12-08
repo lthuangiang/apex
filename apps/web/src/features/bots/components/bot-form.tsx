@@ -1,5 +1,6 @@
 "use client";
 
+import type { OndoMarket } from "@drift/shared";
 import { Field, inputClassName, SegmentedControl, Switch } from "@drift/ui";
 import { useTranslations } from "next-intl";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
@@ -55,6 +56,7 @@ export function BotForm({
   preview,
   afterMarket,
   keepAssets,
+  ondoMarkets,
 }: {
   strategy: keyof typeof FIELDS;
   values: FormValues;
@@ -79,6 +81,11 @@ export function BotForm({
   afterMarket?: ReactNode;
   /** Màn Edit bot S6 đã chạy (DEC-415): mã đang giữ, không xoá / đổi được. */
   keepAssets?: readonly string[] | undefined;
+  /**
+   * Bot Ondo Perps (#678, bản phác ondo-team 03): ô Market chọn trong danh sách market Ondo thay cho market SoDEX.
+   * Market đã có bot team bị khoá (DEC-421 mục 4), trừ market đang chọn.
+   */
+  ondoMarkets?: readonly OndoMarket[] | undefined;
 }) {
   const t = useTranslations("createBot");
   const has = (key: string) => t.has(key);
@@ -265,6 +272,44 @@ export function BotForm({
                 onChange({ ...values, ...next });
               }}
             />
+          )}
+        </Field>
+      );
+    }
+    if (f.type.kind === "market" && ondoMarkets !== undefined) {
+      const current = typeof v === "string" ? v : "";
+      const listed = ondoMarkets.some((m) => m.market === current);
+      return (
+        <Field {...common}>
+          {(p) => (
+            <select
+              {...p}
+              className={inputClassName}
+              value={listed ? current : ""}
+              disabled={disabled}
+              onChange={(e) => {
+                set(f.key, e.target.value);
+              }}
+            >
+              <option value="" disabled>
+                {t("ondoMarkets.choose")}
+              </option>
+              {ondoMarkets.map((m) => (
+                <option
+                  key={m.market}
+                  value={m.market}
+                  disabled={m.market !== current && (m.disabled || m.takenBy !== null)}
+                >
+                  {m.takenBy === null
+                    ? m.market
+                    : `${m.market} · ${
+                        m.takenBy.mine
+                          ? t("ondoMarkets.takenMine", { name: m.takenBy.name ?? "" })
+                          : t("ondoMarkets.takenTeammate")
+                      }`}
+                </option>
+              ))}
+            </select>
           )}
         </Field>
       );

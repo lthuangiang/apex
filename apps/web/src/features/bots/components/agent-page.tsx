@@ -61,6 +61,7 @@ import { MmMarkoutCard } from "./mm-markout";
 import { ReviewCard } from "./review-card";
 import { StartAgainButton } from "./start-again";
 import { StrategyAnalytics } from "./strategy-analytics";
+import { VenueChip } from "./venue-chip";
 import { VmCostBreakdown } from "./vm-cost-breakdown";
 import { VolumeDashboard } from "./volume-dashboard";
 import { PnlShare, VolumeShare } from "./volume-share";
@@ -337,6 +338,8 @@ export function AgentPage({ botId }: { botId?: string }) {
                 ) : (
                   <AskAboutThis context={{ kind: "bot", botId: b.id }} subtitle={b.name} />
                 )}
+                {/* Nhãn sàn chỉ cho bot Ondo (bản phác ondo-team 04); bot SoDEX giữ như cũ. */}
+                {b.venue === "ondo" ? <VenueChip venue={b.venue} /> : null}
               </h2>
               <span className="text-[13px] text-ink-2">
                 {botMarket(b, names, tf("multiMarket"))} · {tf(`strategies.${b.strategy}.name`)}
@@ -408,7 +411,9 @@ export function AgentPage({ botId }: { botId?: string }) {
           ))}
         </ol>
 
-        <dl className="relative m-0 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+        <dl
+          className={`relative m-0 grid grid-cols-2 gap-2.5 ${b.venue === "ondo" ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}
+        >
           {tile(t("profit"), <BotProfit bot={b} />)}
           {tile(t("runtime"), runtime ?? tm("notAvailable"))}
           {tile(
@@ -431,6 +436,14 @@ export function AgentPage({ botId }: { botId?: string }) {
               receivedAt={detail.dataUpdatedAt}
             />,
           )}
+          {/* Thưởng Ondo không đọc được qua API (DEC-421): "Not available", không bao giờ 0 (quy tắc 1.8). */}
+          {b.venue === "ondo"
+            ? tile(
+                t("rewards.label"),
+                tm("notAvailable"),
+                <span className="block text-xs font-semibold text-ink-2">{t("rewards.sub")}</span>,
+              )
+            : null}
         </dl>
         {b.capital === null && !pnlShare ? null : (
           <div className="relative flex flex-wrap items-center justify-between gap-3">

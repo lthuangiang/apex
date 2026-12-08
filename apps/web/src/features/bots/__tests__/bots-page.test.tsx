@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +19,7 @@ const flags = vi.hoisted<{
   usMarket: boolean;
   builderFees: Record<string, number>;
   mmFee: unknown;
+  ondoTeam?: boolean;
 }>(() => ({
   adaptiveDca: false,
   usMarket: false,
@@ -66,6 +68,7 @@ vi.mock("@/lib/api", () => ({
         usMarket: flags.usMarket,
         builderFees: flags.builderFees,
         mmFee: flags.mmFee,
+        ondoTeam: flags.ondoTeam === true,
       });
     if (path.startsWith("/api/v1/bots")) return Promise.resolve({ items: list.items });
     return new Promise(() => undefined);
@@ -88,6 +91,7 @@ afterEach(() => {
   flags.usMarket = false;
   flags.builderFees = {};
   flags.mmFee = null;
+  flags.ondoTeam = false;
   list.items = [];
   cleanup();
 });
@@ -273,5 +277,56 @@ describe("US Market (DEC-402, #591)", () => {
     await screen.findAllByText(/^SoPoints are SoDEX’s rewards/);
     expect(cardOf("Spot Grid").getByText("Builder fee 0.01% on sells")).toBeInTheDocument();
     expect(cardOf("Futures Grid").getByText("Builder fee 0.01%")).toBeInTheDocument();
+  });
+});
+
+describe("exchange badge and filter (#678, mockup ondo-team 04)", () => {
+  const bot = (id: string, name: string, venue?: "sodex" | "ondo") => ({
+    id,
+    name,
+    strategy: "volume_maker",
+    market: venue === "ondo" ? "DRAM-USD.P" : "ETH-USD",
+    engine: "perps",
+    state: "running",
+    reasonCode: null,
+    needsAttention: false,
+    activeVersion: 1,
+    netPnl: null,
+    capital: null,
+    capitalUnit: "quote",
+    marketLabel: null,
+    fills: 0,
+    waiting: null,
+    mode: "live",
+    ...(venue === undefined ? {} : { venue }),
+    createdAt: "2026-12-08T03:00:00.000Z",
+    updatedAt: "2026-12-08T03:00:00.000Z",
+  });
+
+  it("regular users: no Exchange column, filter or badge", async () => {
+    tab.value = "mine";
+    list.items = [bot("21111111-1111-4111-8111-111111111111", "MM ETH")];
+    show();
+    const row = (await screen.findByText("MM ETH")).closest("tr") as HTMLElement;
+    expect(within(row).queryByText("SoDEX")).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Exchange" })).toBeNull();
+    expect(screen.queryByText("Exchange")).toBeNull();
+  });
+
+  it("team with Ondo: Exchange column with badges and an exchange filter", async () => {
+    flags.ondoTeam = true;
+    tab.value = "mine";
+    list.items = [
+      bot("21111111-1111-4111-8111-111111111111", "MM ETH", "sodex"),
+      bot("31111111-1111-4111-8111-111111111111", "MM DRAM", "ondo"),
+    ];
+    show();
+    expect(await screen.findByRole("columnheader", { name: "Exchange" })).toBeInTheDocument();
+    const ondoRow = (await screen.findByText("MM DRAM")).closest("tr") as HTMLElement;
+    expect(within(ondoRow).getByText("Ondo Perps")).toBeInTheDocument();
+    const filter = screen.getByRole("combobox", { name: /Exchange/ });
+    await userEvent.selectOptions(filter, "ondo");
+    expect(screen.queryByText("MM ETH")).toBeNull();
+    expect(screen.getByText("MM DRAM")).toBeInTheDocument();
   });
 });

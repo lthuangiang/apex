@@ -8,6 +8,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
 import { Card } from "@/components/workspace";
+import { VenueChip } from "@/features/bots/components/venue-chip";
 import { api } from "@/lib/api";
 import { formatDateTime, formatMoney } from "@/lib/format";
 
@@ -98,8 +99,12 @@ export function YourBots() {
               <h2 id={`note-${bot.id}`} className="m-0 text-lg font-extrabold">
                 {t(fees ? "fees.title" : "attention.title", { name: bot.name })}
               </h2>
-              <span className="inline-flex h-6 items-center rounded-full bg-warn-bg px-2.5 text-xs font-bold text-warn">
-                {t(fees ? "fees.chip" : "attention.chip")}
+              <span className="flex flex-wrap items-center gap-2">
+                {/* Nhãn sàn chỉ cho bot Ondo (#678); bot SoDEX giữ như cũ. */}
+                {bot.venue === "ondo" ? <VenueChip venue="ondo" /> : null}
+                <span className="inline-flex h-6 items-center rounded-full bg-warn-bg px-2.5 text-xs font-bold text-warn">
+                  {t(fees ? "fees.chip" : "attention.chip")}
+                </span>
               </span>
             </div>
             <p className="m-0 text-sm">

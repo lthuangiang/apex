@@ -21,19 +21,22 @@ import { useTranslations } from "next-intl";
 import { useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { z } from "zod";
 
+import { ONDO_KEY_QUERY } from "@/features/bots/ondo";
 import { api, ApiError } from "@/lib/api";
 import { readBackState, sendWithSameKey, uncertainOutcome } from "@/lib/financial-action";
 import { formatDate } from "@/lib/format";
+
+import { OndoBotsCard } from "./ondo-bots-card";
 
 // Settings › Ondo Perps, chỉ role team khi `ONDO_ENABLED` bật (DEC-421, issue #678; bản phác docs/mockups/ondo-team 01,
 // 02). Team dán Key ID + Secret; api nhờ signer đọc scope rồi giữ secret ở Vault. Secret chỉ sống trong state của ô
 // nhập tới khi request trả về, rồi bị xoá (kể cả khi lỗi); không vào cache query, storage hay log. Trạng thái key luôn
 // lấy từ `GET /team/venues/ondo/key` (quy tắc 6).
 // Chưa có (phần B / API sau): IP server DeskLabs để whitelist (chưa có cấu hình nên không hiện, không bịa), thẻ phí
-// (chưa có API đọc phí Ondo), thẻ danh sách bot Ondo, "Last used" (API chưa trả).
+// (chưa có API đọc phí Ondo), "Last used" (API chưa trả). Thẻ bot Ondo: ondo-bots-card.tsx (#678 phần B).
 
 const PATH = "/api/v1/team/venues/ondo/key";
-export const ONDO_KEY_QUERY = ["team", "ondo", "key"] as const;
+export { ONDO_KEY_QUERY };
 const ENVIRONMENTS = [OndoEnvironment.mainnet, OndoEnvironment.sandbox] as const;
 type Env = (typeof ENVIRONMENTS)[number];
 
@@ -83,6 +86,8 @@ export function OndoTab() {
       {keys.map((key) => (
         <ConnectedCard key={key.environment} view={key} />
       ))}
+      {/* Bản phác 02: thẻ bot Ondo dưới thẻ key (thẻ phí chưa có API đọc phí nên chưa hiện). */}
+      {keys.length > 0 ? <OndoBotsCard /> : null}
       {showForm ? (
         <div className="grid items-start gap-4 lg:grid-cols-2">
           <AddKeyCard environments={free} />
