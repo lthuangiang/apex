@@ -83,7 +83,6 @@ const ACCOUNT: OndoAccountRef = {
   last4: "ONLY",
   environment: "sandbox",
 };
-const FENCE = { shard: 3, epoch: 7 };
 const ID = "197ec08e001658690721be129e7fa595";
 
 const limit = (clOrdID: string, extra: Partial<OrderIntent> = {}): OrderIntent => ({
@@ -155,7 +154,7 @@ describe("toOndoOrder", () => {
 describe("OndoGateway submit", () => {
   it("places one order and returns the Ondo order id", async () => {
     const { gw, calls } = setup(() => ok(order()));
-    expect(await gw.submit(ACCOUNT, [limit("dabc123-1-ff-0")], FENCE)).toEqual([
+    expect(await gw.submit(ACCOUNT, [limit("dabc123-1-ff-0")])).toEqual([
       { clOrdID: "dabc123-1-ff-0", outcome: "ok", orderId: ID },
     ]);
     expect(calls).toHaveLength(1);
@@ -166,14 +165,14 @@ describe("OndoGateway submit", () => {
 
   it("keeps Ondo's error code on a rejection", async () => {
     const { gw } = setup(() => fail(400, "post_only_has_match"));
-    expect(await gw.submit(ACCOUNT, [limit("c1")], FENCE)).toEqual([
+    expect(await gw.submit(ACCOUNT, [limit("c1")])).toEqual([
       { clOrdID: "c1", outcome: "rejected", code: "post_only_has_match", message: null },
     ]);
   });
 
   it("returns unknown on a timeout / network error and never resends", async () => {
     const { gw, calls } = setup(() => ({ throws: new TypeError("socket hang up") }));
-    expect(await gw.submit(ACCOUNT, [limit("c1")], FENCE)).toEqual([
+    expect(await gw.submit(ACCOUNT, [limit("c1")])).toEqual([
       { clOrdID: "c1", outcome: "unknown" },
     ]);
     expect(calls).toHaveLength(1);
@@ -182,7 +181,7 @@ describe("OndoGateway submit", () => {
   it("returns not_sent when the signer refuses (stale epoch) and Ondo receives nothing", async () => {
     const { gw, calls, signer } = setup(() => ok(order()));
     signer.fail = new NotSentError("stale_epoch");
-    expect(await gw.submit(ACCOUNT, [limit("c1")], FENCE)).toEqual([
+    expect(await gw.submit(ACCOUNT, [limit("c1")])).toEqual([
       { clOrdID: "c1", outcome: "not_sent", code: "stale_epoch" },
     ]);
     expect(calls).toHaveLength(0);
@@ -190,7 +189,7 @@ describe("OndoGateway submit", () => {
 
   it("rejects a clOrdID Ondo would not accept without sending", async () => {
     const { gw, calls } = setup(() => ok(order()));
-    expect(await gw.submit(ACCOUNT, [limit("bad id!")], FENCE)).toEqual([
+    expect(await gw.submit(ACCOUNT, [limit("bad id!")])).toEqual([
       {
         clOrdID: "bad id!",
         outcome: "rejected",
@@ -210,7 +209,7 @@ describe("OndoGateway submit", () => {
         ],
       }),
     );
-    const res = await gw.submit(ACCOUNT, [limit("c1"), limit("c2"), limit("c3")], FENCE);
+    const res = await gw.submit(ACCOUNT, [limit("c1"), limit("c2"), limit("c3")]);
     expect(res).toEqual([
       { clOrdID: "c1", outcome: "ok", orderId: ID },
       { clOrdID: "c2", outcome: "rejected", code: "insufficient_margin", message: null },
@@ -232,7 +231,7 @@ describe("OndoGateway submit", () => {
       }),
     );
     const list = Array.from({ length: 25 }, (_, i) => limit(`c${String(i)}`));
-    const res = await gw.submit(ACCOUNT, list, FENCE);
+    const res = await gw.submit(ACCOUNT, list);
     expect(res.every((r) => r.outcome === "ok")).toBe(true);
     expect(calls.map((c) => ((c.body?.orders ?? []) as unknown[]).length)).toEqual([20, 5]);
   });
@@ -255,7 +254,7 @@ describe("OndoGateway submit", () => {
       reduceOnly: true,
       stop: { price: "120" },
     });
-    expect(await gw.submit(ACCOUNT, [stop], FENCE)).toEqual([
+    expect(await gw.submit(ACCOUNT, [stop])).toEqual([
       { clOrdID: "sl1", outcome: "ok", orderId: ID },
     ]);
     expect(calls[0]).toMatchObject({ method: "POST", path: "/v1/perps/stop_order" });
@@ -276,7 +275,7 @@ describe("OndoGateway cancel / lookup / amend", () => {
       return n === 1 ? ok(order({ status: "canceled" })) : fail(400, "order_not_found");
     });
     const ref = (id: string) => ({ clOrdID: id, market: "NVDA-USD.P", engine: "perps" as const });
-    expect(await gw.cancel(ACCOUNT, [ref("c1"), ref("c2")], FENCE)).toEqual([
+    expect(await gw.cancel(ACCOUNT, [ref("c1"), ref("c2")])).toEqual([
       { clOrdID: "c1", outcome: "ok" },
       { clOrdID: "c2", outcome: "not_found" },
     ]);
@@ -288,9 +287,7 @@ describe("OndoGateway cancel / lookup / amend", () => {
 
   it("cancels every order of each market with cancelAllOrders", async () => {
     const { gw, calls } = setup(() => ok(null));
-    expect(
-      await gw.cancelMarkets(ACCOUNT, ["NVDA-USD.P", "NVDA-USD.P", "AAPL-USD.P"], FENCE),
-    ).toEqual([
+    expect(await gw.cancelMarkets(ACCOUNT, ["NVDA-USD.P", "NVDA-USD.P", "AAPL-USD.P"])).toEqual([
       { market: "NVDA-USD.P", outcome: "ok" },
       { market: "AAPL-USD.P", outcome: "ok" },
     ]);
@@ -333,7 +330,7 @@ describe("OndoGateway cancel / lookup / amend", () => {
       version: 0,
       postOnly: true,
     };
-    expect(await gw.amend(ACCOUNT, input, FENCE)).toEqual({
+    expect(await gw.amend(ACCOUNT, input)).toEqual({
       clOrdID: "c1",
       outcome: "ok",
       version: 1,
@@ -343,7 +340,7 @@ describe("OndoGateway cancel / lookup / amend", () => {
       path: "/v1/perps/orders/client:c1",
       body: { price: "131", version: 0, postOnly: true },
     });
-    expect(await gw.amend(ACCOUNT, { ...input, version: 1 }, FENCE)).toEqual({
+    expect(await gw.amend(ACCOUNT, { ...input, version: 1 })).toEqual({
       clOrdID: "c1",
       outcome: "version_mismatch",
       order: {
@@ -361,11 +358,13 @@ describe("OndoGateway cancel / lookup / amend", () => {
   it("returns unknown when an amend times out", async () => {
     const { gw } = setup(() => ({ throws: new TypeError("reset") }));
     expect(
-      await gw.amend(
-        ACCOUNT,
-        { clOrdID: "c1", market: "NVDA-USD.P", quantity: "3", version: 0, postOnly: false },
-        FENCE,
-      ),
+      await gw.amend(ACCOUNT, {
+        clOrdID: "c1",
+        market: "NVDA-USD.P",
+        quantity: "3",
+        version: 0,
+        postOnly: false,
+      }),
     ).toEqual({ clOrdID: "c1", outcome: "unknown" });
   });
 });
@@ -457,11 +456,7 @@ describe("OndoGateway reads", () => {
   it("refuses isolated margin locally and reports builder approval as always true", async () => {
     const { gw, calls } = setup(() => ok(null));
     expect(
-      await gw.setLeverage(
-        ACCOUNT,
-        { market: "NVDA-USD.P", leverage: 3, marginMode: "isolated" },
-        FENCE,
-      ),
+      await gw.setLeverage(ACCOUNT, { market: "NVDA-USD.P", leverage: 3, marginMode: "isolated" }),
     ).toEqual({ outcome: "rejected", code: OndoLocalReject.marginModeUnsupported });
     expect(calls).toHaveLength(0);
     expect(await gw.builderApproved(ACCOUNT)).toBe(true);
@@ -483,9 +478,9 @@ describe("OndoGateway venue guard", () => {
     const wrong = sodex as unknown as OndoAccountRef;
     const ref = { clOrdID: "c1", market: "NVDA-USD.P", engine: "perps" as const };
     const attempts: (() => Promise<unknown>)[] = [
-      () => gw.submit(wrong, [limit("c1")], FENCE),
-      () => gw.cancel(wrong, [ref], FENCE),
-      () => gw.cancelMarkets(wrong, ["NVDA-USD.P"], FENCE),
+      () => gw.submit(wrong, [limit("c1")]),
+      () => gw.cancel(wrong, [ref]),
+      () => gw.cancelMarkets(wrong, ["NVDA-USD.P"]),
       () => gw.lookup(wrong, ref),
       () => gw.recentTrades(wrong, { market: "NVDA-USD.P", engine: "perps" }),
       () => gw.readPositions(wrong),

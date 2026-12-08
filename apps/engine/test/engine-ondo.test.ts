@@ -27,7 +27,6 @@ import type {
   AmendResult,
   CancelMarketResult,
   CancelResult,
-  Fence,
   Gateway,
   LeverageResult,
   LeverageSetting,
@@ -61,7 +60,7 @@ class Recorder<A extends { id: string; venue: string }> {
   #touch(a: A) {
     this.accounts.push(`${a.venue}:${a.id}`);
   }
-  submit(a: A, list: readonly OrderIntent[], _f: Fence): Promise<SubmitResult[]> {
+  submit(a: A, list: readonly OrderIntent[]): Promise<SubmitResult[]> {
     this.#touch(a);
     return Promise.resolve(
       list.map((o): SubmitResult => {
@@ -77,7 +76,7 @@ class Recorder<A extends { id: string; venue: string }> {
       }),
     );
   }
-  cancel(a: A, list: readonly { clOrdID: string }[], _f: Fence): Promise<CancelResult[]> {
+  cancel(a: A, list: readonly { clOrdID: string }[]): Promise<CancelResult[]> {
     this.#touch(a);
     this.cancelled.push(...list.map((o) => o.clOrdID));
     return Promise.resolve(list.map((o): CancelResult => ({ clOrdID: o.clOrdID, outcome: "ok" })));
@@ -100,7 +99,7 @@ class Recorder<A extends { id: string; venue: string }> {
   }
   readPositions(a: A): Promise<Map<string, { size: string; entryPrice: string }>> {
     this.#touch(a);
-    return Promise.resolve(new Map());
+    return Promise.resolve(new Map<string, { size: string; entryPrice: string }>());
   }
   setLeverage(
     a: A,
@@ -134,11 +133,7 @@ class FakeOndo extends Recorder<OndoAccountRef> implements OndoGatewayApi {
   constructor() {
     super((n) => n.toString(16).padStart(32, "0"));
   }
-  cancelMarkets(
-    a: OndoAccountRef,
-    markets: readonly string[],
-    _f: Fence,
-  ): Promise<CancelMarketResult[]> {
+  cancelMarkets(a: OndoAccountRef, markets: readonly string[]): Promise<CancelMarketResult[]> {
     this.accounts.push(`${a.venue}:${a.id}`);
     this.marketsCancelled.push([...markets]);
     return Promise.resolve(markets.map((market) => ({ market, outcome: "ok" as const })));
@@ -473,8 +468,8 @@ describe("engine with Ondo bots (#675)", () => {
       expect(r.venueOrderId).toBeNull();
     }
     expect((await botOf(o.botId))?.state).toBe("running");
-    expect(e.activeOndoAccounts()).toEqual([
-      { account: expect.objectContaining({ id: o.accountId, venue: "ondo" }), deadMan: true },
+    expect(e.activeOndoAccounts().map((x) => [x.account.venue, x.account.id, x.deadMan])).toEqual([
+      ["ondo", o.accountId, true],
     ]);
     await e.stop();
   });

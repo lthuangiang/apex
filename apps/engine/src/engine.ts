@@ -3599,7 +3599,7 @@ export class Engine {
     if (mode === "live") return { gateway: this.#sodexGateway(), account, paper: false };
     if (mode === "paper" && this.#d.paper !== undefined)
       return {
-        gateway: this.#d.paper as Gateway<VenueAccountRef>,
+        gateway: this.#d.paper,
         account: { ...account, paper: true },
         paper: true,
       };
@@ -3611,13 +3611,13 @@ export class Engine {
    * `#gatewayFor` / `#gatewayOf`) và HttpGateway còn tự từ chối account khác sàn lúc chạy (`VenueRefusedError`).
    */
   #sodexGateway(): Gateway<VenueAccountRef> {
-    return this.#d.gateway as Gateway<VenueAccountRef>;
+    return this.#d.gateway;
   }
 
   /** Cổng Ondo dưới kiểu chung của runner; OndoGateway tự từ chối account SoDEX lúc chạy. Chỉ gọi khi `#d.ondo` có. */
   #ondoGateway(): Gateway<VenueAccountRef> {
     if (this.#d.ondo === null) throw new Error("Ondo is not enabled");
-    return this.#d.ondo.gateway as Gateway<VenueAccountRef>;
+    return this.#d.ondo.gateway;
   }
 
   /**
@@ -7795,7 +7795,7 @@ export class Engine {
     await this.#perAccount(
       "backfillFills",
       [...groups],
-      ([, list]) => list[0]?.sodexAccountId ?? "",
+      ([, list]) => (list[0] === undefined ? "" : accountOf(list[0])),
       async ([key, list]) => {
         const first = list[0];
         const r = first === undefined ? undefined : runners.get(first.botId);
@@ -7805,7 +7805,7 @@ export class Engine {
             (o.submittedAt?.getTime() ?? 0) > now - FILL_BACKFILL_WINDOW_MS &&
             (o.status === "unknown" || (o.status === "cancelled" && o.doneFedAt === null)),
         );
-        const gap = this.#streamGaps.get(`${first.sodexAccountId}:${first.engine}`) ?? -Infinity;
+        const gap = this.#streamGaps.get(`${accountOf(first)}:${first.engine}`) ?? -Infinity;
         const gapDue =
           now - gap < STREAM_GAP_MS &&
           now - gap >= BACKFILL_TRADE_GRACE_MS &&
@@ -7944,8 +7944,13 @@ export class Engine {
    */
   async #checkPositions(shard: number): Promise<void> {
     const now = this.#d.now();
+    // Đối chiếu vị thế theo account chỉ cho SoDEX ở P4 (bot Ondo: P8 #679, DEC-422).
     const runners = [...this.#runners.values()].filter(
-      (r) => r.shard === shard && !r.paper && r.engines.includes("perps"),
+      (r) =>
+        r.shard === shard &&
+        !r.paper &&
+        r.engines.includes("perps") &&
+        r.account.venue === Venue.sodex,
     );
     const due = [...new Set(runners.map((r) => r.account.id))].filter(
       (id) =>
@@ -7976,7 +7981,7 @@ export class Engine {
     const holders = new Map<string, number>();
     for (const b of rows)
       for (const m of this.#perpMarketsOf(b.strategy, b.market, b.engine, b.config)) {
-        const key = `${b.accountId}:${m}`;
+        const key = `${b.accountId ?? ""}:${m}`;
         holders.set(key, (holders.get(key) ?? 0) + 1);
       }
     // Lệnh `news_signal` đang mở (#419 engine A) cũng giữ vị thế trên market đó: market có thêm lệnh news thì không còn
@@ -7999,7 +8004,7 @@ export class Engine {
     }
     for (const b of rows) {
       const shared = Object.keys(b.mismatch ?? {}).filter(
-        (m) => (holders.get(`${b.accountId}:${m}`) ?? 0) > 1,
+        (m) => (holders.get(`${b.accountId ?? ""}:${m}`) ?? 0) > 1,
       );
       if (shared.length > 0) await this.#dropMismatch(b.id, shared);
     }

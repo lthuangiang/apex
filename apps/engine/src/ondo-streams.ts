@@ -104,7 +104,7 @@ export class OndoStreams implements UserStreams<OndoAccountRef> {
     if (engine !== "perps") return;
     const cur = this.#entries.get(account.id);
     // Key đổi (xoá rồi kết nối key mới): đóng kết nối cũ, login lại bằng key mới.
-    if (cur !== undefined && cur.account.keyId === account.keyId) return;
+    if (cur?.account.keyId === account.keyId) return;
     if (cur !== undefined) this.#close(account.id);
     const entry: Entry = {
       account,

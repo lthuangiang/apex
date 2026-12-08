@@ -13604,11 +13604,33 @@ describe("S6 Start again never re-buys the basket (DEC-415, #635)", () => {
 describe("trading venue (DEC-421, #681)", () => {
   useCleanDb("venue_681");
 
-  /** Bot (và có thể cả account của nó) chuyển sang sàn Ondo; chưa có cổng Ondo nên engine phải bỏ qua. */
+  /**
+   * Bot chuyển sang sàn Ondo (nối vào một dòng `ondo_accounts`, CHECK `bots_venue_account_ck` của DEC-422), có thể cả account
+   * SoDEX cũ của nó cũng đánh dấu `ondo`. `ONDO_ENABLED` tắt (mặc định của `makeEngine`) nên engine phải bỏ qua.
+   */
   async function seedOndo(accountToo: boolean) {
     const { eq } = await import("drizzle-orm");
     const seeded = await seedBot();
-    await db.update(bots).set({ venue: "ondo" }).where(eq(bots.id, seeded.botId));
+    const [owner] = await db
+      .select({ userId: bots.userId })
+      .from(bots)
+      .where(eq(bots.id, seeded.botId));
+    const [ondo] = await db
+      .insert(schema.ondoAccounts)
+      .values({
+        userId: owner?.userId ?? "",
+        environment: "sandbox",
+        keyId: "ondoKeyId_TESTONLY",
+        secretCiphertext: "vault:v1:test",
+        kmsKeyRef: "vault-transit:drift-ondo",
+        last4: "ONLY",
+        status: "active",
+      })
+      .returning();
+    await db
+      .update(bots)
+      .set({ venue: "ondo", sodexAccountId: null, ondoAccountId: ondo?.id ?? "" })
+      .where(eq(bots.id, seeded.botId));
     if (accountToo)
       await db
         .update(sodexAccounts)

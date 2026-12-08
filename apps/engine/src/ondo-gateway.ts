@@ -14,7 +14,6 @@ import type {
   AmendResult,
   CancelMarketResult,
   CancelResult,
-  Fence,
   LeverageResult,
   LeverageSetting,
   LookupResult,
@@ -151,11 +150,7 @@ export function toOndoOrder(o: OrderIntent): OndoPlaceOrder {
 export class OndoGateway implements OndoGatewayApi {
   constructor(private readonly deps: OndoGatewayDeps) {}
 
-  async submit(
-    account: OndoAccountRef,
-    list: readonly OrderIntent[],
-    _fence: Fence,
-  ): Promise<SubmitResult[]> {
+  async submit(account: OndoAccountRef, list: readonly OrderIntent[]): Promise<SubmitResult[]> {
     refuse(account);
     const client = this.deps.clientFor(account);
     const out: SubmitResult[] = [];
@@ -175,9 +170,10 @@ export class OndoGateway implements OndoGatewayApi {
     }
     for (let i = 0; i < plain.length; i += ONDO_BATCH_MAX) {
       const chunk = plain.slice(i, i + ONDO_BATCH_MAX);
+      const [only] = chunk;
       out.push(
-        ...(chunk.length === 1
-          ? [await this.#placeOne(client, chunk[0] as OrderIntent)]
+        ...(chunk.length === 1 && only !== undefined
+          ? [await this.#placeOne(client, only)]
           : await this.#placeBatch(client, chunk)),
       );
     }
@@ -285,7 +281,6 @@ export class OndoGateway implements OndoGatewayApi {
   async cancel(
     account: OndoAccountRef,
     list: readonly { clOrdID: string; market: string; engine: "spot" | "perps" }[],
-    _fence: Fence,
   ): Promise<CancelResult[]> {
     refuse(account);
     const client = this.deps.clientFor(account);
@@ -327,7 +322,6 @@ export class OndoGateway implements OndoGatewayApi {
   async cancelMarkets(
     account: OndoAccountRef,
     markets: readonly string[],
-    _fence: Fence,
   ): Promise<CancelMarketResult[]> {
     refuse(account);
     const client = this.deps.clientFor(account);
@@ -370,7 +364,6 @@ export class OndoGateway implements OndoGatewayApi {
       version: number;
       postOnly: boolean;
     },
-    _fence: Fence,
   ): Promise<AmendResult> {
     refuse(account);
     const client = this.deps.clientFor(account);
@@ -414,7 +407,6 @@ export class OndoGateway implements OndoGatewayApi {
   async modifyStop(
     account: OndoAccountRef,
     o: { clOrdID: string; market: string; stopPrice: string },
-    _fence: Fence,
   ): Promise<ModifyStopResult> {
     refuse(account);
     const client = this.deps.clientFor(account);
@@ -454,7 +446,15 @@ export class OndoGateway implements OndoGatewayApi {
   ): Promise<OrderTrade[]> {
     return (await this.recentTrades(account, { market: o.market, engine: o.engine }))
       .filter((t) => t.clOrdID === o.clOrdID)
-      .map(({ clOrdID: _c, ...t }) => t);
+      .map((t): OrderTrade => ({
+        tradeId: t.tradeId,
+        price: t.price,
+        quantity: t.quantity,
+        fee: t.fee,
+        builderFee: t.builderFee,
+        isMaker: t.isMaker,
+        at: t.at,
+      }));
   }
 
   /** Fill gần đây của account trên market (một trang, tối đa 500). Fill không có `clientOrderId` không map được về bot. */
@@ -488,7 +488,6 @@ export class OndoGateway implements OndoGatewayApi {
   async setLeverage(
     account: OndoAccountRef,
     input: { market: string; leverage: number; marginMode: "cross" | "isolated" },
-    _fence: Fence,
   ): Promise<LeverageResult> {
     refuse(account);
     if (input.marginMode !== "cross")
