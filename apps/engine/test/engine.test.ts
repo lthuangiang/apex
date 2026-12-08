@@ -13600,3 +13600,122 @@ describe("S6 Start again never re-buys the basket (DEC-415, #635)", () => {
     await stopAll(botId);
   });
 });
+
+describe("trading venue (DEC-421, #681)", () => {
+  useCleanDb("venue_681");
+
+  /** Bot (và có thể cả account của nó) chuyển sang sàn Ondo; chưa có cổng Ondo nên engine phải bỏ qua. */
+  async function seedOndo(accountToo: boolean) {
+    const { eq } = await import("drizzle-orm");
+    const seeded = await seedBot();
+    await db.update(bots).set({ venue: "ondo" }).where(eq(bots.id, seeded.botId));
+    if (accountToo)
+      await db
+        .update(sodexAccounts)
+        .set({ venue: "ondo" })
+        .where(eq(sodexAccounts.id, seeded.accountId));
+    return seeded;
+  }
+
+  /** Ghi lại mọi lời gọi tới cổng (tên phương thức + account) rồi chuyển cho cổng giả. */
+  function recording(inner: FakeGateway) {
+    const calls: { method: string; accountId: string; venue: unknown }[] = [];
+    const gw = new Proxy(inner, {
+      get(target, prop) {
+        const v: unknown = Reflect.get(target, prop);
+        if (typeof v !== "function") return v;
+        return (...args: unknown[]) => {
+          const a = args[0] as { id?: string; venue?: unknown } | undefined;
+          calls.push({ method: String(prop), accountId: a?.id ?? "", venue: a?.venue });
+          return (v as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    return { gw, calls };
+  }
+
+  it("defaults every account and bot to the sodex venue", async () => {
+    const { eq } = await import("drizzle-orm");
+    const { botId, accountId } = await seedBot();
+    const [b] = await db.select({ venue: bots.venue }).from(bots).where(eq(bots.id, botId));
+    const [a] = await db
+      .select({ venue: sodexAccounts.venue })
+      .from(sodexAccounts)
+      .where(eq(sodexAccounts.id, accountId));
+    expect(b?.venue).toBe("sodex");
+    expect(a?.venue).toBe("sodex");
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+
+  it("never signs, sends or reads through HttpGateway for an ondo bot or account", async () => {
+    const { inArray } = await import("drizzle-orm");
+    let signed = 0;
+    let reads = 0;
+    let writes = 0;
+    const rest = new Proxy(
+      {},
+      {
+        get: () => () => {
+          reads += 1;
+          return Promise.resolve([]);
+        },
+      },
+    ) as unknown as SodexRestClient;
+    const writer = {
+      write: () => {
+        writes += 1;
+        return Promise.reject(new Error("must not write"));
+      },
+    } as unknown as SignedWriteClient;
+    const signer = {
+      sign: () => {
+        signed += 1;
+        return Promise.resolve(`0x01${"ab".repeat(65)}` as `0x${string}`);
+      },
+    };
+    // Bot ondo trên account sodex (lệch) và bot ondo trên account ondo.
+    const onSodexAccount = await seedOndo(false);
+    const onOndoAccount = await seedOndo(true);
+    const e = makeEngine(new HttpGateway(rest, writer, signer, 1645n), "venue-http");
+    await e.tick();
+    await e.onPrice("vBTC_vUSDC", "100", clock);
+    await e.tick();
+    expect(signed).toBe(0);
+    expect(writes).toBe(0);
+    expect(reads).toBe(0);
+    const ids = [onSodexAccount.botId, onOndoAccount.botId];
+    expect(await db.select().from(orders).where(inArray(orders.botId, ids))).toEqual([]);
+    // Không nạp nên trạng thái không đổi (chưa có cổng Ondo để báo Running).
+    expect((await botState(onSodexAccount.botId))?.state).toBe("starting");
+    expect((await botState(onOndoAccount.botId))?.state).toBe("starting");
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(inArray(bots.id, ids));
+  });
+
+  it("runs a sodex bot exactly as before while ondo bots on the same engine get no gateway call", async () => {
+    const { inArray } = await import("drizzle-orm");
+    const sodex = await seedBot();
+    const ondoBot = await seedOndo(false);
+    const ondoAccount = await seedOndo(true);
+    const fake = new FakeGateway();
+    const { gw, calls } = recording(fake);
+    const e = makeEngine(gw, "venue-mixed");
+    await e.tick();
+    expect((await botState(sodex.botId))?.state).toBe("starting");
+    await e.onPrice("vBTC_vUSDC", "100", clock);
+    // Cùng kết quả với test đầu tiên của engine: lệnh khởi tạo của grid rồi Running sau khi SoDEX xác nhận.
+    expect(fake.received.map((o) => o.tag)).toEqual(["grid:init", "grid:0:buy", "grid:1:buy"]);
+    expect((await botState(sodex.botId))?.state).toBe("running");
+    expect(calls.some((c) => c.method === "submit" && c.accountId === sodex.accountId)).toBe(true);
+    expect(calls.every((c) => c.venue === "sodex")).toBe(true);
+    const ondoAccounts = new Set([ondoBot.accountId, ondoAccount.accountId]);
+    expect(calls.filter((c) => ondoAccounts.has(c.accountId))).toEqual([]);
+    expect((await botState(ondoBot.botId))?.state).toBe("starting");
+    expect((await botState(ondoAccount.botId))?.state).toBe("starting");
+    await e.stop();
+    await db
+      .update(bots)
+      .set({ state: "stopped" })
+      .where(inArray(bots.id, [sodex.botId, ondoBot.botId, ondoAccount.botId]));
+  });
+});

@@ -64,7 +64,7 @@ export class VenueRefusedError extends Error {
 }
 /** Chốt định tuyến ở đầu mọi phương thức và ngay trước khi xin signer ký. */
 function refuseRoute(account: { venue: Venue; paper?: true }): void {
-  if (account.venue !== Venue.sodex) throw new VenueRefusedError(String(account.venue));
+  if (account.venue !== Venue.sodex) throw new VenueRefusedError(account.venue);
   if (account.paper === true) throw new PaperRefusedError();
 }
 

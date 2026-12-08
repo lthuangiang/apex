@@ -144,6 +144,7 @@ import {
 import {
   MARKET_NOT_FOUND,
   type AccountRef,
+  type VenueAccountRef,
   type CancelResult,
   type Gateway,
   type LeverageResult,
@@ -3341,7 +3342,7 @@ export class Engine {
   #gatewayFor(
     mode: string,
     venue: string,
-    account: AccountRef,
+    account: VenueAccountRef,
   ): { gateway: Gateway; account: AccountRef; paper: boolean } | null {
     if (venue !== Venue.sodex || account.venue !== Venue.sodex) return null;
     if (mode === "live") return { gateway: this.#d.gateway, account, paper: false };
@@ -3424,7 +3425,9 @@ export class Engine {
     if (route === null) {
       this.#d.log.warn(
         { botId: bot.id, mode: bot.mode, venue: bot.venue },
-        bot.venue === Venue.sodex ? "no gateway for bot mode" : "venue not supported; bot not loaded",
+        bot.venue === Venue.sodex
+          ? "no gateway for bot mode"
+          : "venue not supported; bot not loaded",
       );
       return undefined;
     }
