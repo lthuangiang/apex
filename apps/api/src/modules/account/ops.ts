@@ -632,7 +632,7 @@ async function stopTimes(
 /**
  * Fill 24 giờ của các bot, cộng trong SQL theo bot: volume 1 h / 24 h, maker / đã biết, và các tổng cho Cost / $1M
  * (công thức Market hours, DEC-283: giá tham chiếu = close nến 1 phút chứa fill + 60 s). Đọc `venue_fills` để bot Ondo của
- * team cũng có volume (DEC-423); market Ondo không có nến SoDEX nên phần Cost / $1M của chúng là null ("Not available").
+ * team cũng có volume (DEC-424); market Ondo không có nến SoDEX nên phần Cost / $1M của chúng là null ("Not available").
  */
 async function fillsOf(db: Db, ids: readonly string[], now: number): Promise<FillAgg[]> {
   const r = await db.execute(sql`

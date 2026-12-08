@@ -112,7 +112,7 @@ export function registerProfileRoutes(
       .from(orders)
       .innerJoin(bots, eq(bots.id, orders.botId))
       .leftJoin(fills, eq(fills.orderId, orders.id))
-      // Chỉ lệnh SoDEX, có chủ đích (DEC-423): CSV của tài khoản là lệnh SoDEX; fill Ondo có trong export ZIP của từng bot.
+      // Chỉ lệnh SoDEX, có chủ đích (DEC-424): CSV của tài khoản là lệnh SoDEX; fill Ondo có trong export ZIP của từng bot.
       .where(and(eq(bots.userId, auth.userId), isNotNull(orders.sodexAccountId)))
       .orderBy(asc(orders.submittedAt));
     const header = [

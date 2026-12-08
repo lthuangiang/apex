@@ -649,7 +649,7 @@ interface BotHoursQuery {
 }
 
 const botFilter = (q: BotHoursQuery) => ({
-  // Market hours là phân tích market SoDEX: bot Ondo (team) không tính (DEC-423).
+  // Market hours là phân tích market SoDEX: bot Ondo (team) không tính (DEC-424).
   own: sql`b.venue = 'sodex' and ${q.userId === undefined ? sql`true` : sql`b.user_id = ${q.userId}`} and ${
     q.modelBotsOnly === true
       ? mmModelBotSql(sql`(select v.config from bot_versions v where v.id = b.active_version_id)`)

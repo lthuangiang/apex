@@ -516,7 +516,7 @@ export async function deskPerformance(
 
 /**
  * Bot tiền thật Market Making / Volume Builder SoDEX của chính người gọi. Bot Ondo (team, DEC-421) không vào: số và gợi ý
- * ở đây tính theo phí / nến SoDEX và chỉ đọc `fills` SoDEX (DEC-423).
+ * ở đây tính theo phí / nến SoDEX và chỉ đọc `fills` SoDEX (DEC-424).
  */
 async function ownBots(db: Db, userId: string): Promise<OwnBot[]> {
   return (

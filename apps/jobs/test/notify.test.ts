@@ -229,4 +229,19 @@ describe("jobs.notify", () => {
       "fake",
     );
   });
+
+  it("names the exchange that rejected the order by venue (#679, DEC-424)", () => {
+    const data = { reasonCode: "ORDER_REJECTED" };
+    expect(emailText("bot_paused", data, "MM").text).toContain(": SoDEX rejected an order.");
+    expect(emailText("bot_paused", data, "MM", "sodex").text).toBe(
+      emailText("bot_paused", data, "MM").text,
+    );
+    const ondo = emailText("bot_paused", data, "MM", "ondo").text;
+    expect(ondo).toContain(": Ondo Perps rejected an order.");
+    expect(ondo).not.toContain("SoDEX");
+    // Lý do khác không đổi theo sàn.
+    expect(emailText("bot_paused", { reasonCode: "STOP_LOSS" }, "MM", "ondo").text).toBe(
+      emailText("bot_paused", { reasonCode: "STOP_LOSS" }, "MM").text,
+    );
+  });
 });

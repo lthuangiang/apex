@@ -103,7 +103,7 @@ export async function refreshFeeTiers(
           .where(
             and(
               eq(bots.userId, userId),
-              // Builder fee chỉ có ở SoDEX: bot Ondo (DEC-421) không nhận dòng đổi mức (DEC-423).
+              // Builder fee chỉ có ở SoDEX: bot Ondo (DEC-421) không nhận dòng đổi mức (DEC-424).
               eq(bots.venue, "sodex"),
               eq(bots.strategy, strategy),
               inArray(bots.state, [...ENGINE_ACTIVE_STATES]),

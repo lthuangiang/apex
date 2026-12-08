@@ -254,7 +254,7 @@ export async function mmMarketCosts(deps: BotDeps, userId: string): Promise<MmMa
     .where(
       and(
         eq(bots.userId, userId),
-        // Bảng xếp hạng market SoDEX: bot Ondo (team, DEC-421) không tính (DEC-423).
+        // Bảng xếp hạng market SoDEX: bot Ondo (team, DEC-421) không tính (DEC-424).
         eq(bots.venue, Venue.sodex),
         sql`${bots.strategy} = ${Strategy.volumeMaker}`,
         inArray(bots.state, ["starting", "running", "resuming"]),

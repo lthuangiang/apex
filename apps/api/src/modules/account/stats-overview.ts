@@ -89,7 +89,7 @@ export async function statsOverview(
   const from = new Date(now.getTime() - period * DAY);
   const prevFrom = new Date(now.getTime() - 2 * period * DAY);
   const notional = sql`${fills.price} * ${fills.size}`;
-  // Platform Stats là số của SoDEX: bot Ondo (team, DEC-421) không vào số bot, lệnh, fill, lý do dừng (DEC-423).
+  // Platform Stats là số của SoDEX: bot Ondo (team, DEC-421) không vào số bot, lệnh, fill, lý do dừng (DEC-424).
   const live = and(eq(bots.mode, "live"), eq(bots.venue, "sodex"));
 
   // ── KPI kỳ này / kỳ trước ────────────────────────────────────────────────

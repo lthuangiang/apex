@@ -185,7 +185,7 @@ export async function setBuilderFee(
         .where(
           and(
             eq(bots.userId, targetId),
-            // Builder fee chỉ có ở SoDEX: bot Ondo (DEC-421) không nhận dòng "Builder fee changed" (DEC-423).
+            // Builder fee chỉ có ở SoDEX: bot Ondo (DEC-421) không nhận dòng "Builder fee changed" (DEC-424).
             eq(bots.venue, "sodex"),
             eq(bots.strategy, strategy),
             inArray(bots.state, [...ENGINE_ACTIVE_STATES]),

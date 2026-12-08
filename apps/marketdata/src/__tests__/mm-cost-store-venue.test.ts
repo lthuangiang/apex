@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { farmBotMarkets, mmBotMarkets } from "../mm-cost-store";
 
-// #679 (DEC-423): market của bot Ondo (team) không vào `mid_1s` / sổ lệnh SoDEX: hai truy vấn chỉ lấy bot SoDEX.
+// #679 (DEC-424): market của bot Ondo (team) không vào `mid_1s` / sổ lệnh SoDEX: hai truy vấn chỉ lấy bot SoDEX.
 
 function capture(): { db: Db; sqls: string[]; params: unknown[][] } {
   const sqls: string[] = [];

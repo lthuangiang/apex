@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
+
 import { meSchema } from "@drift/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { signIn, startTestEnv, TestClient, type TestEnv } from "./helpers";
 
-// #679 (DEC-423): fill Ondo hiện ở trang bot Ondo (đọc `venue_fills`), nhưng không bao giờ đổi số SoDEX: builder revenue,
+// #679 (DEC-424): fill Ondo hiện ở trang bot Ondo (đọc `venue_fills`), nhưng không bao giờ đổi số SoDEX: builder revenue,
 // Platform Stats, số công khai.
 
 let env: TestEnv;
@@ -96,5 +98,58 @@ describe("Ondo bots on shared paths (#679)", () => {
       [[sb[0]?.id ?? "", ondoBot]],
     );
     expect(ev.map((e) => e.bot_id)).toEqual([sb[0]?.id]);
+  });
+
+  it("Emergency halt also stops the user's own Ondo bots, same reason code (DEC-424)", async () => {
+    const ondoBotOf = async (userId: string, key: string) => {
+      const { rows: oa } = await env.pool.query<{ id: string }>(
+        `insert into ondo_accounts (id, user_id, environment, key_id, secret_ciphertext, kms_key_ref, last4, scopes, status)
+         values (gen_random_uuid(), $1, 'sandbox', $2, 'vault:v1:test', 'vault-transit:drift-ondo', 'ONLY', '{trade}', 'active')
+         returning id`,
+        [userId, key],
+      );
+      const { rows } = await env.pool.query<{ id: string }>(
+        "insert into bots (id, user_id, venue, ondo_account_id, strategy, market, engine, name, state, mode) values (gen_random_uuid(), $1, 'ondo', $2, 'volume_farm', 'NVDA-USD.P', 'perps', 'O', 'running', 'live') returning id",
+        [userId, oa[0]?.id ?? ""],
+      );
+      return { botId: rows[0]?.id ?? "", accountId: oa[0]?.id ?? "" };
+    };
+    const client = new TestClient(env.app);
+    const me = meSchema.parse((await signIn(env, client, "ondo-halt@example.com")).json());
+    await env.pool.query("update users set role = 'team' where id = $1", [me.id]);
+    const { rows: acct } = await env.pool.query<{ id: string }>(
+      "insert into sodex_accounts (id, user_id, address, sodex_account_id, network, status) values (gen_random_uuid(), $1, $2, $3, 'mainnet', 'connected') returning id",
+      [me.id, ADDRESS, Math.floor(Math.random() * 1e9)],
+    );
+    const { rows: sb } = await env.pool.query<{ id: string }>(
+      "insert into bots (id, user_id, sodex_account_id, strategy, market, engine, name, state, mode) values (gen_random_uuid(), $1, $2, 'volume_maker', 'BTC-USD', 'perps', 'S', 'running', 'live') returning id",
+      [me.id, acct[0]?.id ?? ""],
+    );
+    const mine = await ondoBotOf(me.id, "ondoKeyId_TESTONLYhalt1");
+    const other = meSchema.parse(
+      (await signIn(env, new TestClient(env.app), "ondo-halt-other@example.com")).json(),
+    );
+    const theirs = await ondoBotOf(other.id, "ondoKeyId_TESTONLYhalt2");
+
+    const res = await client.request("POST", "/api/v1/risk/halt", {
+      body: {},
+      idempotencyKey: randomUUID(),
+    });
+    expect(res.json()).toEqual({ stopping: 2 });
+    const state = async (id: string) =>
+      (
+        await env.pool.query<{ state: string; reason_code: string | null }>(
+          "select state, reason_code from bots where id = $1",
+          [id],
+        )
+      ).rows[0];
+    for (const id of [sb[0]?.id ?? "", mine.botId])
+      expect(await state(id)).toEqual({ state: "stopping", reason_code: "EMERGENCY_HALT" });
+    expect(await state(theirs.botId)).toEqual({ state: "running", reason_code: null });
+    const { rows: ob } = await env.pool.query<{ topic: string }>(
+      "select topic from outbox where payload->>'botId' = $1",
+      [mine.botId],
+    );
+    expect(ob.map((r) => r.topic)).toEqual([`user.${mine.accountId}.bot`]);
   });
 });

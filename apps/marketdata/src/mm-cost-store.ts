@@ -25,7 +25,7 @@ export async function mmBotMarkets(db: Db): Promise<string[]> {
     .from(bots)
     .where(
       and(
-        // Chỉ market SoDEX: bot Ondo (DEC-421) có dữ liệu thị trường riêng (ondo-ingest), không vào mid_1s / book SoDEX (DEC-423).
+        // Chỉ market SoDEX: bot Ondo (DEC-421) có dữ liệu thị trường riêng (ondo-ingest), không vào mid_1s / book SoDEX (DEC-424).
         eq(bots.venue, "sodex"),
         sql`${bots.strategy} = ${Strategy.volumeMaker}`,
         inArray(bots.state, ["starting", "running", "resuming", "pausing", "paused"]),
@@ -41,7 +41,7 @@ export async function farmBotMarkets(db: Db): Promise<string[]> {
     .from(bots)
     .where(
       and(
-        // Chỉ market SoDEX: bot Ondo (DEC-421) có dữ liệu thị trường riêng (ondo-ingest), không vào mid_1s / book SoDEX (DEC-423).
+        // Chỉ market SoDEX: bot Ondo (DEC-421) có dữ liệu thị trường riêng (ondo-ingest), không vào mid_1s / book SoDEX (DEC-424).
         eq(bots.venue, "sodex"),
         sql`${bots.strategy} = ${Strategy.volumeFarm}`,
         inArray(bots.state, ["starting", "running", "resuming", "pausing", "paused"]),

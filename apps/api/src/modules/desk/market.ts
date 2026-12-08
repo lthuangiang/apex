@@ -114,7 +114,7 @@ export async function deskMarketFacts(
     .select({ market: bots.market, engine: bots.engine, state: bots.state })
     .from(bots)
     .where(
-      // Nguồn thị trường là SoDEX: market của bot Ondo (team, DEC-421) không đọc ở đây (DEC-423).
+      // Nguồn thị trường là SoDEX: market của bot Ondo (team, DEC-421) không đọc ở đây (DEC-424).
       and(eq(bots.userId, userId), eq(bots.venue, "sodex"), ne(bots.state, BotState.archived)),
     );
   const engineOf = new Map(

@@ -230,9 +230,9 @@ export function isNativeStop(o: { type: string; tag: string; reduceOnly: boolean
   return o.type === "market" && o.reduceOnly && o.tag.endsWith(":sl");
 }
 /**
- * Tên sàn trong câu Decisions của engine (#679, DEC-423). Bot SoDEX: chữ "SoDEX" như câu đã duyệt, không đổi một ký tự. Bot
- * Ondo: nhãn sàn đã duyệt "Ondo Perps" (`bots.venue.ondo` trong apps/web/messages/en.json). Bản Ondo của từng câu là câu
- * chữ mới, chờ PM duyệt (`ONDO_DECISIONS_PENDING_REVIEW`, PR #690).
+ * Tên sàn trong câu Decisions của engine (#679, DEC-424). Bot SoDEX: chữ "SoDEX" như câu đã duyệt, không đổi một ký tự. Bot
+ * Ondo: nhãn sàn đã duyệt "Ondo Perps" (`bots.venue.ondo` trong apps/web/messages/en.json). Bản Ondo của từng câu: PM duyệt
+ * 2026-12-08 (`ONDO_DECISIONS_PENDING_REVIEW`, PR #690).
  */
 export const SODEX_NAME = "SoDEX";
 export const ONDO_NAME = "Ondo Perps";
@@ -244,7 +244,7 @@ export function keySettingsOf(a: Pick<VenueAccountRef, "venue">): string {
   return a.venue === Venue.ondo ? "Settings › Ondo Perps" : "Settings › SoDEX access";
 }
 /**
- * Câu Decisions có bản Ondo (tên sàn thay cho "SoDEX") chờ PM duyệt (#679). Chỉ để rà: engine ghi câu thẳng vào
+ * Câu Decisions có bản Ondo (tên sàn thay cho "SoDEX"), PM duyệt 2026-12-08 (#679); giữ danh sách để rà khi thêm câu mới. Chỉ để rà: engine ghi câu thẳng vào
  * `bot_events`, web không dịch. Bản SoDEX của các câu này không đổi.
  */
 export const ONDO_DECISIONS_PENDING_REVIEW = [

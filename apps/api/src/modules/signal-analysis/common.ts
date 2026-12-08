@@ -206,7 +206,7 @@ export interface BotInfo {
 /**
  * Mọi bot Market Making / Volume Builder tiền thật SoDEX (kể cả đã dừng / lưu trữ); bảng bots nhỏ. Không bao giờ bot paper.
  * Bot Ondo (team, DEC-421) không vào Signal Analysis: giá tham chiếu (`candles_1m`, `mid_1s`) chỉ có cho market SoDEX, và
- * số của Ondo không được trộn vào tổng nghiên cứu tín hiệu SoDEX (DEC-423).
+ * số của Ondo không được trộn vào tổng nghiên cứu tín hiệu SoDEX (DEC-424).
  */
 export async function liveBots(
   q: Exec,
