@@ -1,4 +1,5 @@
 import type { Db } from "@drift/db";
+import { ONDO_REDACT_PATHS } from "@drift/ondo";
 import type { BotApi } from "@drift/runtime";
 import { parseDepthCapMarkets, type DepthCapScope } from "@drift/shared";
 import { fastifyCookie as cookie } from "@fastify/cookie";
@@ -77,6 +78,9 @@ export const REDACT_PATHS = [
   "*.token",
   "*.accessToken",
 ];
+
+/** Danh sách đưa vào pino: cố định + Ondo (#674: header `ONDO-SIGN`, `args.sign`, secret dán vào), bỏ trùng. */
+export const API_LOG_REDACT_PATHS = [...new Set<string>([...REDACT_PATHS, ...ONDO_REDACT_PATHS])];
 
 /** Wealth reader khi tính năng tắt: mọi lời gọi trả `not_provided` (route đã 404 trước đó). */
 const notProvided = () =>
@@ -173,7 +177,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     logger: {
       level: deps.logLevel,
       base: { service: "api" },
-      redact: { paths: REDACT_PATHS, censor: "[redacted]" },
+      redact: { paths: API_LOG_REDACT_PATHS, censor: "[redacted]" },
       ...(deps.logStream === undefined ? {} : { stream: deps.logStream }),
     },
     genReqId: () => crypto.randomUUID(),

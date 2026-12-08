@@ -15,6 +15,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "1.8.0",
     "@drift/db": "workspace:*",
+    "@drift/ondo": "workspace:*",
     "@drift/runtime": "workspace:*",
     "@drift/shared": "workspace:*",
     "@drift/sodex": "workspace:*",

@@ -1,5 +1,6 @@
 import type { TLSSocket } from "node:tls";
 
+import { ONDO_REDACT_PATHS } from "@drift/ondo";
 import { rewardsJwtSchema } from "@drift/shared";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import type pg from "pg";
@@ -22,6 +23,11 @@ export const REDACT_PATHS = [
   "*.ciphertext",
   "*.token",
   "req.headers.authorization",
+];
+
+/** Danh sách đưa vào pino: cố định + Ondo (#674: header `ONDO-SIGN`, `args.sign`, secret dán vào), bỏ trùng. */
+export const SIGNER_LOG_REDACT_PATHS = [
+  ...new Set<string>([...REDACT_PATHS, ...ONDO_REDACT_PATHS]),
 ];
 
 export const DRIFT_KEY_PERMISSIONS_MASK = 14;
@@ -95,7 +101,7 @@ export function buildSignerApp(deps: SignerDeps): FastifyInstance {
     logger: {
       level: deps.logLevel,
       base: { service: "signer" },
-      redact: { paths: REDACT_PATHS, censor: "[redacted]" },
+      redact: { paths: SIGNER_LOG_REDACT_PATHS, censor: "[redacted]" },
       ...(deps.logStream === undefined ? {} : { stream: deps.logStream }),
     },
     genReqId: () => crypto.randomUUID(),
