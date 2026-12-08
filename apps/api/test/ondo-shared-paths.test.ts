@@ -43,8 +43,8 @@ describe("Ondo bots on shared paths (#679)", () => {
     );
 
     const read = async () => ({
-      admin: (await client.request("GET", "/api/v1/admin/stats?period=7")).json(),
-      pub: (await client.request("GET", "/api/v1/public/stats")).json(),
+      admin: (await client.request("GET", "/api/v1/admin/stats?period=7")).json<unknown>(),
+      pub: (await client.request("GET", "/api/v1/public/stats")).json<unknown>(),
     });
     const before = await read();
 
@@ -71,10 +71,10 @@ describe("Ondo bots on shared paths (#679)", () => {
     );
 
     // Trang bot Ondo: fill đọc qua `venue_fills`.
-    const page = (await client.request("GET", `/api/v1/bots/${ondoBot}/fills`)).json() as {
+    const page = (await client.request("GET", `/api/v1/bots/${ondoBot}/fills`)).json<{
       total: number;
       items: { price: string; size: string; fee: string; liquidity: string | null }[];
-    };
+    }>();
     expect(page.total).toBe(1);
     const item = page.items[0];
     expect(item?.liquidity).toBe("maker");
