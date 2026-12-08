@@ -22,7 +22,7 @@ const summary = (
   market,
   engine: "perps",
   state,
-  reasonCode: state === "paused" ? "PAUSED_BY_USER" : null,
+  reasonCode: null,
   needsAttention: false,
   activeVersion: 1,
   netPnl: null,
@@ -160,7 +160,13 @@ for (const narrow of [false, true]) {
     await page.getByRole("radio", { name: "Ondo Perps · Team" }).click();
     await expect(page.getByText("••4f2a")).toBeVisible();
     await page.getByRole("button", { name: "Use DRAM-USD.P" }).first().click();
-    await expect(page.getByText("Taken by a teammate").first()).toBeVisible();
+    await expect(
+      page
+        .getByTestId("ondo-markets")
+        .getByText("Taken by a teammate")
+        .filter({ visible: true })
+        .first(),
+    ).toBeVisible();
     expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
     await shot(page, "ondo-03-new-mm", narrow, info.project.name);
   });
@@ -172,7 +178,7 @@ for (const narrow of [false, true]) {
     if (narrow) await page.setViewportSize({ width: 390, height: 844 });
     await routes(page, baseURL);
     await page.goto("/bots?tab=mine");
-    await expect(page.getByText("Ondo Perps").first()).toBeVisible();
+    await expect(page.locator("[data-venue=ondo]").first()).toBeVisible();
     expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
     await shot(page, "ondo-04-strategy-lab", narrow, info.project.name);
   });
