@@ -179,3 +179,10 @@ Nguồn: [SoPoints Layer 1 Season](https://sodex.com/documentation/sopoints/laye
   điểm: fit cả hai, a trong [0; 0,5], k ≥ 0. Không có điểm → không ghi dòng mới.
 - **Nguồn dữ liệu thị trường:** như DEC-227 (WS `bookTicker` + `trade` trên kết nối Perps sẵn có, top 30 + market có bot
   MM; markout công khai gom theo giờ vào `mm_market_hourly`, giữ 48 giờ), cộng lưu thô theo giờ cho v2 (DEPLOY mục 4).
+
+### 17.8 Market Making trên Ondo Perps (team, DEC-421, DEC-423)
+
+- Chỉ role team, sau `ONDO_ENABLED`; mỗi market Ondo chỉ một bot team đang chạy / pause (`ONDO_MARKET_TAKEN`). Không builder fee.
+- Quy tắc market (tick, bước size, min size) từ `md:instr:ondo:<SYM>`; phí maker 0,019% / taker 0,0475%. Market dạng `NVDA-USD.P`.
+- Hai phía post-only như trên SoDEX. Giá mới lệch lệnh đang nằm sổ ≤ 10 bp của giá giữa thì sửa giá (`amend`); lệch hơn, hoặc `amend` không thành, thì huỷ rồi đặt lại. Cùng giá thì giữ lệnh.
+- Nguồn giá ngoài (`md:feed`) `closed` hoặc không rõ thì rút mọi lệnh; mở lại thì chờ 5 phút rồi mới báo giá. Decisions "Quotes paused" / "Quoting again" (chờ duyệt câu chữ). Chưa có nguồn lịch tin cậy để rút trước giờ mở 10 phút: bot nghỉ cả lúc thị trường đóng.

@@ -20,6 +20,7 @@ import type {
   StrategyEvent,
   StrategyModule,
 } from "../core/types";
+import { feedPaused, nextFeedWatch, type FeedWatch } from "../core/venue";
 
 import { vmMaxInventory, type VolumeMakerConfig } from "./schema";
 import { withQuoteSnapshots } from "./snapshot";
@@ -155,6 +156,30 @@ export interface VolumeMakerState {
    * attention), không lặp vô hạn. Gỡ khi sổ cái và SoDEX cùng phẳng, hoặc người dùng Resume.
    */
   positionStuck?: boolean;
+  /**
+   * DEC-423 (chỉ bot Ondo, `ctx.venueOpts.feedGate`): nguồn giá ngoài của market lần đọc gần nhất. Thiếu ở bot SoDEX và
+   * state cũ.
+   */
+  feed?: FeedWatch | null;
+  /**
+   * DEC-423: đang rút hết báo giá quanh lúc nguồn giá ngoài đóng / mở lại ("Quotes paused"), từ `since` (ms); null / thiếu
+   * = đang báo giá bình thường. UI đọc field này (`vmQuotesPaused`).
+   */
+  quotesPaused?: { since: number } | null;
+}
+
+/** Bot Market Making đang rút báo giá quanh lúc nguồn giá ngoài mở lại (DEC-423); hàm thuần cho api / UI. */
+export function vmQuotesPaused(state: unknown): { since: number } | null {
+  if (state === null || typeof state !== "object") return null;
+  const q = (state as { quotesPaused?: unknown }).quotesPaused;
+  if (q === null || typeof q !== "object") return null;
+  const since = (q as { since?: unknown }).since;
+  return typeof since === "number" ? { since } : null;
+}
+
+/** Bot Ondo đang phải giữ không báo giá vì nguồn giá ngoài (DEC-423). Bot SoDEX: luôn false. */
+function feedHold(s: VolumeMakerState, ctx: StepContext, at: number): boolean {
+  return ctx.venueOpts?.feedGate === true && feedPaused(s.feed, at);
 }
 
 /** Điều chỉnh Smart quoting của một phía: lùi `ticks` tick, hoặc rút hẳn lệnh mở (`pull`). */
@@ -510,6 +535,11 @@ function keptCloses(
   at: number,
   /** Sổ cũ (DEC-389): không có giá mới để so, giá đích chỉ là giá khớp gần nhất lùi 1 tick; giữ lệnh đóng ở giá cũ. */
   staleBook: boolean,
+  /**
+   * DEC-423 (chỉ Ondo): lệnh đóng lệch giá đích không quá ngần này (đơn vị giá) cũng được giữ, rồi sửa giá tại chỗ
+   * (`amend`) thay vì huỷ rồi đặt lại. null = chỉ giữ lệnh đúng giá như DEC-390.
+   */
+  amendLimit: Decimal | null = null,
 ): string[] {
   if (only !== undefined || s.positionStuck === true || !s.closeReduceOnly) return [];
   const live = Object.entries(s.orders).filter(
@@ -521,7 +551,9 @@ function keptCloses(
       o.reduceOnly === true &&
       at - o.since < VM_RC_KEEP_MAX_MS &&
       dec(o.price).gt(0) &&
-      (staleBook || dec(o.price).eq(closePrice)),
+      (staleBook ||
+        dec(o.price).eq(closePrice) ||
+        (amendLimit !== null && dec(o.price).sub(closePrice).abs().lte(amendLimit))),
   );
   if (!priced) return [];
   const rest = live.reduce((n, [, o]) => n.add(remaining(o)), new Decimal(0));
@@ -553,6 +585,8 @@ function quote(
   only?: ReadonlySet<"buy" | "sell">,
 ): { actions: StrategyAction[]; state: VolumeMakerState } {
   const rules = ctx.rules[c.market];
+  // DEC-423: nguồn giá ngoài đóng / vừa mở lại (bot Ondo): rút mọi lệnh, kể cả lệnh đóng, không đặt gì.
+  if (feedHold(s, ctx, at)) return pullAll(s, at);
   if (rules === undefined || s.mid === null) return { actions: [], state: s };
   const mid = dec(s.mid);
   const cycle = s.cycle + 1;
@@ -641,6 +675,8 @@ function quote(
 
   const places: OrderIntent[] = [];
   const closeIds = new Set<string>();
+  /** DEC-423: sửa giá lệnh đóng đang nằm sổ (chỉ Ondo). */
+  const closeAmends: StrategyAction[] = [];
   let next = { ...s, orders, cycle, lastRefresh: at, requoteDue: false };
   const smartLogs: StrategyAction[] = [];
   if (c.smartQuoting && sig !== (s.smartSig ?? null)) {
@@ -748,11 +784,31 @@ function quote(
     // DEC-390: lệnh đóng rc đang nằm đúng giá đích mới, tổng phần chưa khớp không vượt khối lượng cần đóng thì giữ nguyên
     // (không huỷ, không đặt lại): huỷ rồi chờ SoDEX xác nhận mới đặt lại làm vị thế nằm không có lệnh đóng mỗi nhịp
     // (prod: 3.8–5.4 lần đặt rc cho mỗi lần khớp khi Smart quoting tắt). Giá đổi thì vẫn huỷ rồi mới đặt (DEC-257).
-    for (const id of keptCloses(s, next, closeSide, closePrice, pos, rules, only, at, staleBook)) {
+    // DEC-423: trên Ondo, lệnh đóng lệch giá đích ≤ `amendMaxBp` cũng được giữ rồi sửa giá tại chỗ.
+    const closeAmendBp = ctx.venueOpts?.amendMaxBp;
+    const closeAmendLimit =
+      closeAmendBp !== undefined && closeAmendBp > 0 && !staleBook
+        ? mid.mul(closeAmendBp).div(10_000)
+        : null;
+    for (const id of keptCloses(
+      s,
+      next,
+      closeSide,
+      closePrice,
+      pos,
+      rules,
+      only,
+      at,
+      staleBook,
+      closeAmendLimit,
+    )) {
       const o = s.orders[id];
       if (o === undefined) continue;
       kept.add(id);
-      orders[id] = o;
+      if (!staleBook && !dec(o.price).eq(closePrice)) {
+        orders[id] = { ...o, price: closePrice, since: at };
+        closeAmends.push({ type: "amend", clOrdID: id, price: closePrice });
+      } else orders[id] = o;
     }
     const closeQty = roundQty(pos.abs().sub(pendingClose(next, closeSide)), rules);
     if (meetsMinimum(closePrice, closeQty, rules)) {
@@ -821,6 +877,39 @@ function quote(
         orders[id] = o;
       }
   }
+  // DEC-423 (chỉ Ondo, `ctx.venueOpts.amendMaxBp`): lệnh đang sống cùng phía, cùng vai trò, cùng khối lượng, chưa khớp gì,
+  // mà giá mới chỉ cách giá cũ ≤ `amendMaxBp` của giá giữa thì sửa giá tại chỗ thay vì huỷ rồi đặt lại; đúng giá cũ thì giữ
+  // nguyên (không gửi gì, giữ chỗ trong hàng chờ). Ghép trước bước
+  // DEC-257 để phía đó không bị coi là "còn lệnh mở chưa xác nhận huỷ"; các chốt bên dưới vẫn áp cho lệnh mới, lệnh mới bị
+  // bỏ thì lệnh cũ quay lại bị huỷ như thường.
+  const amends = new Map<string, { oldId: string; same: boolean }>();
+  const amendMaxBp = ctx.venueOpts?.amendMaxBp;
+  if (amendMaxBp !== undefined && amendMaxBp > 0 && s.positionStuck !== true) {
+    const limit = mid.mul(amendMaxBp).div(10_000);
+    for (const p of places) {
+      // Lệnh đóng đã được ghép ở `keptCloses` (cùng khối lượng cần đóng); ở đây chỉ lệnh mở.
+      if (p.type !== "limit" || p.price === undefined || p.timeInForce !== "GTX") continue;
+      if (closeIds.has(p.clOrdID)) continue;
+      const hit = Object.entries(s.orders).find(
+        ([id, o]) =>
+          !kept.has(id) &&
+          o.status === "live" &&
+          o.role === "open" &&
+          o.side === p.side &&
+          dec(o.price).gt(0) &&
+          dec(o.price)
+            .sub(p.price ?? "0")
+            .abs()
+            .lte(limit) &&
+          dec(o.qty).eq(p.quantity) &&
+          dec(o.filled).isZero(),
+      );
+      if (hit === undefined) continue;
+      kept.add(hit[0]);
+      orders[hit[0]] = hit[1];
+      amends.set(p.clOrdID, { oldId: hit[0], same: dec(hit[1].price).eq(p.price) });
+    }
+  }
   // Huỷ rồi mới đặt (DEC-257): huỷ và đặt cùng lúc thì lệnh cũ có thể khớp trong lúc lệnh huỷ đang đi,
   // lệnh mới cũng khớp (harness tranh chấp: tới 2× "Holds up to"). Lệnh đóng không bị ảnh hưởng.
   for (const [id, o] of Object.entries(s.orders))
@@ -867,6 +956,29 @@ function quote(
       next = { ...next, staleWait: true };
     }
   } else if (book !== null && s.staleWait === true) next = { ...next, staleWait: false };
+  // DEC-423: lệnh mới còn sau mọi chốt → sửa giá lệnh cũ (không đặt lệnh mới); bị chốt bỏ → lệnh cũ bị huỷ như thường và
+  // phía đó không đặt lệnh mở mới trong lần này (DEC-253 / DEC-257).
+  const amendActions: StrategyAction[] = [];
+  for (const [placeId, { oldId, same }] of amends) {
+    const old = s.orders[oldId];
+    if (old === undefined) continue;
+    const i = places.findIndex((p) => p.clOrdID === placeId);
+    const p = i < 0 ? undefined : places[i];
+    if (p?.price === undefined) {
+      kept.delete(oldId);
+      orders[oldId] = { ...old, status: "cancelling", since: at };
+      if (old.role === "open")
+        for (let j = places.length - 1; j >= 0; j -= 1) {
+          const q = places[j];
+          if (q?.side === old.side && !closeIds.has(q.clOrdID)) places.splice(j, 1);
+        }
+      continue;
+    }
+    places.splice(i, 1);
+    if (same) continue;
+    orders[oldId] = { ...old, price: p.price, since: at };
+    amendActions.push({ type: "amend", clOrdID: oldId, price: p.price });
+  }
   let tracked = orders;
   for (const o of places) {
     const id = o.clOrdID;
@@ -894,6 +1006,8 @@ function quote(
   }
   const actions = [
     ...cancels.filter((a) => !(a.type === "cancel" && kept.has(a.clOrdID))),
+    ...closeAmends,
+    ...amendActions,
     ...places.map((o) => ({ type: "place" as const, order: o })),
     ...smartLogs,
     ...fastLogs,
@@ -1031,6 +1145,32 @@ function housekeep(s: VolumeMakerState, at: number): VolumeMakerState {
   }
   return changed ? { ...s, orders } : s;
 }
+
+/**
+ * DEC-423: rút mọi lệnh đang sống (cả lệnh đóng) vì nguồn giá ngoài đóng / vừa mở lại. Không đặt gì; `lastRefresh` = lúc
+ * này để nhịp sau không xét lại ngay.
+ */
+function pullAll(
+  s: VolumeMakerState,
+  at: number,
+): { actions: StrategyAction[]; state: VolumeMakerState } {
+  const actions: StrategyAction[] = [];
+  const orders: Record<string, TrackedOrder> = {};
+  for (const [id, o] of Object.entries(s.orders)) {
+    if (o.status === "live") {
+      actions.push({ type: "cancel", clOrdID: id });
+      orders[id] = { ...o, status: "cancelling", since: at };
+    } else orders[id] = o;
+  }
+  return { actions, state: { ...s, orders, lastRefresh: at, requoteDue: false } };
+}
+
+/** Câu Decisions khi rút / báo giá lại quanh lúc nguồn giá ngoài mở lại (DEC-423; chờ PM duyệt). */
+export const VM_QUOTES_PAUSED = "Quotes paused";
+export const VM_QUOTES_PAUSED_WHY =
+  "The stock market is closed or just reopened, and Ondo Perps prices can jump. No orders are open; the bot quotes again on its own.";
+export const VM_QUOTES_RESUMED = "Quoting again";
+export const VM_QUOTES_RESUMED_WHY = "The stock market reopened more than 5 min ago.";
 
 /** Báo giá đầu tiên ngay khi có giá. */
 function firstQuote(
@@ -1410,8 +1550,51 @@ function stepCore(
               }
             : { ...s, book: rest, bookAt: readAt };
       }
+      // DEC-423 (bot Ondo): cập nhật nguồn giá ngoài trước guards; đang phải giữ thì rút hết, mở lại đủ lâu thì báo giá
+      // lại ngay.
+      if (e.feed !== undefined) {
+        const feed = nextFeedWatch(s.feed, e.feed, e.at);
+        if (feed !== s.feed) s = { ...s, feed };
+      }
       const g = guards(c, s, ctx, e.at);
       if (g !== null) return g;
+      if (ctx.venueOpts?.feedGate === true) {
+        const hold = feedHold(s, ctx, e.at);
+        const was = s.quotesPaused ?? null;
+        if (hold) {
+          const pulled = pullAll(housekeep(s, e.at), e.at);
+          // Chưa có lần đọc nguồn giá nào (engine vừa nạp bot): chỉ giữ, không ghi "Quotes paused".
+          if (s.feed == null)
+            return pulled.actions.length === 0
+              ? { actions: [], state: s }
+              : { actions: pulled.actions, state: pulled.state };
+          if (was !== null) {
+            // Đang giữ: chỉ gửi huỷ khi còn lệnh sống (fill / ack tới muộn), không ghi lại Decisions.
+            if (pulled.actions.length === 0) return { actions: [], state: s };
+            return { actions: pulled.actions, state: { ...pulled.state, quotesPaused: was } };
+          }
+          return {
+            actions: [
+              ...pulled.actions,
+              { type: "log", decision: VM_QUOTES_PAUSED, why: VM_QUOTES_PAUSED_WHY },
+            ],
+            state: { ...pulled.state, quotesPaused: { since: e.at } },
+          };
+        }
+        if (was !== null) {
+          s = { ...housekeep(s, e.at), quotesPaused: null };
+          const { actions, state: next } = quote(c, s, ctx, e.at);
+          return (
+            guards(c, next, ctx, e.at) ?? {
+              actions: [
+                ...actions,
+                { type: "log", decision: VM_QUOTES_RESUMED, why: VM_QUOTES_RESUMED_WHY },
+              ],
+              state: next,
+            }
+          );
+        }
+      }
       // Dọn lệnh cũ rồi xử lý tiếp trong cùng nhịp (DEC-251). Trước đây nhịp nào có dọn thì bỏ qua báo giá; bot chạy
       // quá VM_KEEP_DONE_MS (10 phút) thì gần như nhịp nào cũng có một lệnh vừa quá hạn, bot đứng hàng chục giây không
       // đặt lệnh (2026-11-15: khoảng trống 38–42 s, có lần hơn 2 phút, lệnh đóng không được đặt khi đang giữ vị thế).
@@ -1483,6 +1666,18 @@ function stepCore(
     case "orderReject": {
       const o = s.orders[e.clOrdID];
       if (o === undefined) return { actions: [], state: s };
+      // DEC-423: sửa giá không thành (chỉ Ondo). Lệnh có thể còn nằm sổ ở giá cũ: huỷ, báo giá lại khi sàn xác nhận.
+      if (e.amendFailed === true) {
+        if (o.status !== "live") return { actions: [], state: s };
+        return {
+          actions: [{ type: "cancel", clOrdID: e.clOrdID }],
+          state: {
+            ...s,
+            orders: { ...s.orders, [e.clOrdID]: { ...o, status: "cancelling", since: e.at } },
+            requoteDue: true,
+          },
+        };
+      }
       const orders = { ...s.orders, [e.clOrdID]: { ...o, status: "done" as const, since: e.at } };
       const blocked = e.code === "SELF_TRADE_BLOCKED";
       let state: VolumeMakerState = {

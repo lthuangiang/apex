@@ -73,6 +73,11 @@ export const ReasonCode = {
   emergencyHalt: "EMERGENCY_HALT",
   budgetDone: "BUDGET_DONE",
   maxCycles: "MAX_CYCLES",
+  /**
+   * Bot Volume Builder trên Ondo chạm trần chi phí tuần (phí gộp trong tuần thưởng Ondo, DEC-423): pause trước lượt vào
+   * mới; người dùng Resume, tuần mới thì chạy tiếp.
+   */
+  weeklyCostCap: "WEEKLY_COST_CAP",
 } as const;
 export type ReasonCode = (typeof ReasonCode)[keyof typeof ReasonCode];
 
@@ -112,6 +117,7 @@ export const REASON_CODE_META: Readonly<Record<ReasonCode, ReasonCodeMeta>> = {
   EMERGENCY_HALT: { outcome: BotState.stopped, scope: ReasonScope.account },
   BUDGET_DONE: { outcome: BotState.stopped, scope: ReasonScope.bot },
   MAX_CYCLES: { outcome: BotState.stopped, scope: ReasonScope.bot },
+  WEEKLY_COST_CAP: { outcome: BotState.paused, scope: ReasonScope.bot },
 };
 
 // DOMAIN.md mục 7.3.

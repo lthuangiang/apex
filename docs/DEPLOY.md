@@ -769,6 +769,17 @@ ALTER TABLE orders VALIDATE CONSTRAINT orders_ondo_account_id_ondo_accounts_id_f
 - **Log của engine:** `ondo stream connecting` / `ondo stream ready; reconciling` / `ondo stream error` / `ondo stream closed`, `ondo dead man's switch armed` / `disarmed`, `ondo account key is gone; bot paused`, `unknown ondo order not found yet; checking once more next tick`, `ondo cancel-all on stop failed` / `ondo cancel-all on stop not confirmed for some markets`.
 - **Bật cho team:** sau 2.29, đặt `ONDO_ENABLED=true` trong `/opt/drift/.env`, rồi `cd /opt/drift && docker compose up -d api engine`. Compose trên VPS thiếu dòng `ONDO_ENABLED` trong khối `engine` thì thêm theo mẫu `deploy/server/docker-compose.yml`. Không có bước sandbox (DEC-421 mục 7, đổi 2026-12-08): build local, dán key, kiểm ký / scope / WS login, rồi một bot nhỏ trên mainnet do người dùng tự Start.
 
+### 2.32 Bot Ondo cho team: tạo / chạy Market Making và Volume Builder (#677, DEC-423)
+
+Không có migration, không có biến mới. Dùng chung `ONDO_ENABLED` (api 2.29, marketdata 2.30, engine 2.31) và `ONDO_MARKETS` (marketdata).
+
+- **`ONDO_MARKETS` phải chứa market của mọi bot Ondo.** Engine chỉ đọc dữ liệu thị trường Ondo từ Redis do marketdata ghi (`md:{instr,last,book,depth,candles,feed}:ondo:<SYM>`). Market không có trong `ONDO_MARKETS` thì api từ chối tạo bot ("Market not found on Ondo Perps."), còn bot đã có thì không có quy tắc market / giá nên không đặt lệnh.
+- **Khoá mới `md:candles:ondo:<SYM>`** (nến 1 phút dựng từ trade, TTL 5 phút, tối đa 120 nến) cho Volume Builder. Sau khi marketdata khởi động, Volume Builder chờ đủ nến mới vào lượt đầu.
+- **Thứ tự bật:** marketdata (2.30) chạy trước, kiểm `redis-cli --scan --pattern 'md:*:ondo:*'` có `instr`, `book`, `last`, `feed` của market; rồi mới `cd /opt/drift && docker compose up -d api engine`. Api cũ hơn bản này không nhận `venue`, nên deploy api và engine cùng tag.
+- **Lỗi api mới:** `ONDO_NOT_CONNECTED` (409, chưa có key Ondo mainnet `active`), `ONDO_MARKET_TAKEN` (409, market đã có bot team khác). Reason code mới `WEEKLY_COST_CAP` (pause một bot Volume Builder Ondo).
+- **Log engine:** `ondo market data step failed` (đọc Redis lỗi, bỏ qua một nhịp), `amend not done; cancelling instead` (sửa giá không thành, rơi về huỷ + đặt).
+- **Kiểm trên mainnet (người dùng, vốn nhỏ):** một bot Market Making trên một market Ondo, xem Decisions có "Quotes paused" khi feed đóng và "Quoting again" 5 phút sau khi mở; lệnh sửa giá giữ `clOrdID`; một bot Volume Builder với trần tuần nhỏ để thấy pause `WEEKLY_COST_CAP`, và stop gốc xuất hiện trên Ondo khi có lượt mở.
+
 ## 3. Deploy hằng ngày
 1. PR merge vào `main`, CI xanh.
 2. Người dùng gõ "release" cho PM → PM tạo tag `vX.Y.Z` → `release.yml` build + push image các app đổi (app không đổi được gắn tag mới vào image của tag trước) → PM trả tag (`docs/RELEASE.md`).

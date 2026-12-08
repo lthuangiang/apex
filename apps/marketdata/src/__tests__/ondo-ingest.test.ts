@@ -12,6 +12,7 @@ import {
   mdBookValueSchema,
   mdDepthValueSchema,
   mdFeedStateSchema,
+  mdCandlesValueSchema,
   mdInstrumentValueSchema,
   mdPriceValueSchema,
 } from "@drift/shared";
@@ -20,6 +21,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   feedStateOf,
+  ONDO_CANDLES_TTL_MS,
   ONDO_FEED_TTL_MS,
   ONDO_INSTRUMENTS_TTL_MS,
   ONDO_PRICE_TTL_MS,
@@ -274,6 +276,36 @@ describe("OndoIngest: external price source flag (md:feed)", () => {
     await flush();
     expect(t.kv.values.get("md:feed:ondo:NVDA-USD.P")?.value).toBe("unknown");
     expect(t.warns.map((w) => w.message)).toContain("ondo contracts read failed");
+  });
+});
+
+describe("OndoIngest: 1-minute candles (DEC-423)", () => {
+  it("writes md:candles:ondo:<SYM> from trades once a minute closes", () => {
+    const t = setup(["NVDA-USD.P"]);
+    t.ingest.start();
+    t.ingest.stop();
+    const minute = Math.floor(t.now() / 60_000) * 60_000;
+    const trade = (id: string, at: number, price: string, size: string) => ({
+      market: "NVDA-USD.P",
+      price,
+      size,
+      aggressor_side: "buy" as const,
+      time: new Date(at).toISOString(),
+      id,
+    });
+    t.cb().onTrades?.([
+      trade("t1", minute + 1_000, "133.4", "2"),
+      trade("t2", minute + 2_000, "133.6", "1"),
+    ]);
+    t.ingest.heartbeat();
+    expect(t.kv.values.has("md:candles:ondo:NVDA-USD.P")).toBe(false);
+    t.advance(60_000);
+    t.ingest.heartbeat();
+    const v = mdCandlesValueSchema.parse(t.kv.json("md:candles:ondo:NVDA-USD.P"));
+    expect(v.candles).toEqual([
+      { t: minute, o: "133.4", h: "133.6", l: "133.4", c: "133.6", v: "3" },
+    ]);
+    expect(t.kv.values.get("md:candles:ondo:NVDA-USD.P")?.ttlMs).toBe(ONDO_CANDLES_TTL_MS);
   });
 });
 

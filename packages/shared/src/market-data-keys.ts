@@ -22,6 +22,11 @@ export const MarketDataKind = {
   instr: "instr",
   /** Nguồn giá ngoài của market đang mở hay đóng: `open` | `closed` | `unknown`. */
   feed: "feed",
+  /**
+   * Nến 1 phút đã đóng, dựng từ trade của sàn (chỉ sàn không có `candles_1m`, hiện là Ondo; DEC-423):
+   * `{ s, candles: [{ t, o, h, l, c, v }], at }`, cũ → mới.
+   */
+  candles: "candles",
 } as const;
 export type MarketDataKind = (typeof MarketDataKind)[keyof typeof MarketDataKind];
 
@@ -69,6 +74,30 @@ export const mdInstrumentValueSchema = z.object({
   at: z.number().int(),
 });
 export type MdInstrumentValue = z.infer<typeof mdInstrumentValueSchema>;
+
+/** Một nến 1 phút: `t` = giờ mở nến (ms), `v` = khối lượng base. */
+export const mdCandleSchema = z.object({
+  t: z.number().int(),
+  o: decimalStringSchema,
+  h: decimalStringSchema,
+  l: decimalStringSchema,
+  c: decimalStringSchema,
+  v: decimalStringSchema,
+});
+export type MdCandle = z.infer<typeof mdCandleSchema>;
+
+/**
+ * `md:candles:<venue>:<market>`: tối đa `MD_CANDLES_KEEP` nến 1 phút đã đóng, cũ → mới, liền nhau theo phút (phút không có
+ * trade là nến phẳng o = h = l = c = giá đóng trước, v = 0, như nến của sàn). `at`: lần ghi.
+ */
+export const mdCandlesValueSchema = z.object({
+  s: z.string(),
+  candles: z.array(mdCandleSchema),
+  at: z.number().int(),
+});
+export type MdCandlesValue = z.infer<typeof mdCandlesValueSchema>;
+/** Bằng số nến Volume Builder đọc mỗi lần (`FARM_CANDLES` của engine). */
+export const MD_CANDLES_KEEP = 120;
 
 export const mdFeedStateSchema = z.enum(["open", "closed", "unknown"]);
 export type MdFeedState = z.infer<typeof mdFeedStateSchema>;

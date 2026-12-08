@@ -88,6 +88,12 @@ export const volumeFarmSchema = z
     maxLoss: positiveDecimal(),
     /** Dừng khi đạt khối lượng này (quote); bỏ trống = chạy tới khi dừng tay. */
     volumeTarget: optionalPositive(),
+    /**
+     * Trần chi phí mỗi tuần (USDC, DEC-423), chỉ bot Ondo (api bắt buộc với bot Ondo, từ chối với bot SoDEX): tổng phí gộp
+     * của các fill trong tuần thưởng Ondo (thứ Ba 00:00 UTC tới thứ Ba kế tiếp) chạm mức này thì bot không vào lượt mới và
+     * pause `WEEKLY_COST_CAP`. Lượt đang mở vẫn thoát như thường.
+     */
+    weeklyCostCap: optionalPositive(),
   })
   .superRefine((c, ctx) => {
     if (dec(c.orderSizeMaxUsd).lt(c.orderSizeMinUsd))

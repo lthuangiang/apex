@@ -23,6 +23,12 @@ const HOW: Record<ReasonCode, { meaning: string; resumeWhen: string | null }> = 
     meaning: "The DeskLabs key was deleted on SoDEX, so every bot was paused.",
     resumeWhen: "The account is connected again.",
   },
+  WEEKLY_COST_CAP: {
+    meaning:
+      "This Volume Builder bot on Ondo Perps reached the weekly cost cap the team set (fees this reward week, Tuesday 00:00 UTC to Tuesday).",
+    resumeWhen:
+      "A new reward week starts (Tuesday 00:00 UTC) or the cap is raised in Edit; then resume the bot.",
+  },
   RISK_DAILY_LOSS: {
     meaning: "The account hit its daily loss limit, so every bot was paused.",
     resumeWhen: "At the next daily reset (00:00 in the user's time zone).",

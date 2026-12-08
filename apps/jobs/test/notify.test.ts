@@ -239,6 +239,10 @@ describe("jobs.notify", () => {
     const ondo = emailText("bot_paused", data, "MM", "ondo").text;
     expect(ondo).toContain(": Ondo Perps rejected an order.");
     expect(ondo).not.toContain("SoDEX");
+    // WEEKLY_COST_CAP (P6, bot Ondo Volume Builder) dùng câu chung.
+    expect(emailText("bot_paused", { reasonCode: "WEEKLY_COST_CAP" }, "VB", "ondo").text).toContain(
+      ": weekly cost cap reached.",
+    );
     // Lý do khác không đổi theo sàn.
     expect(emailText("bot_paused", { reasonCode: "STOP_LOSS" }, "MM", "ondo").text).toBe(
       emailText("bot_paused", { reasonCode: "STOP_LOSS" }, "MM").text,

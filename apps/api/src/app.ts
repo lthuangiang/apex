@@ -12,6 +12,7 @@ import { builderFeesOf, cachedMmFeeOf } from "./modules/account/builder-fees";
 import { registerAccountRoutes } from "./modules/account/routes";
 import { registerAuthRoutes } from "./modules/auth/routes";
 import { registerBacktestRoutes } from "./modules/backtests/routes";
+import type { OndoBotDeps } from "./modules/bots/ondo";
 import { registerBotRoutes } from "./modules/bots/routes";
 import {
   adaptiveDcaOn,
@@ -152,7 +153,13 @@ export interface AppDeps {
    * #674 (DEC-421): key Ondo Perps cho role team. `enabled` = `ONDO_ENABLED`. Không truyền = tắt: mọi route
    * `/api/v1/team/venues/ondo/key` trả 404.
    */
-  ondo?: { enabled: () => boolean } & Pick<OndoKeyDeps, "signer" | "reader">;
+  ondo?: { enabled: () => boolean } & Pick<OndoKeyDeps, "signer" | "reader"> & {
+      /**
+       * #677 (DEC-423): quy tắc market và giá Ondo do marketdata ghi Redis (`md:instr|last:ondo:<SYM>`), cho tạo / Start bot
+       * Ondo. Thiếu = không tạo được bot Ondo (market coi như không có).
+       */
+      market?: Pick<OndoBotDeps, "instrument" | "lastPrice">;
+    };
   /**
    * #590 (DEC-402 bổ sung 2026-11-28): market áp giới hạn theo sổ lệnh lúc tạo / sửa bot (`DEPTH_CAP_MARKETS`). Thiếu =
    * danh sách mặc định. Trả về web qua `/features.depthCapMarkets`.
@@ -261,6 +268,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     };
   });
   const newsBotsEnabled = deps.newsSignalBotsEnabled ?? (() => false);
+  // #677 (DEC-423): bot Ondo của role team, cùng công tắc `ONDO_ENABLED` với key Ondo.
+  const ondoBots: OndoBotDeps | undefined =
+    deps.ondo?.market === undefined
+      ? undefined
+      : { enabled: deps.ondo.enabled, ...deps.ondo.market };
   registerBotRoutes(app, {
     db: deps.db,
     totpKey: deps.totpKey,
@@ -273,6 +285,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     verifyApiKey: (id: string) => deps.sodex.signer.verifyApiKey(id),
     depthCapMarkets,
     newsBotsEnabled,
+    ondo: ondoBots,
   });
   const chart = createChartService({
     rest: deps.sodex.rest,
@@ -299,6 +312,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     prices: deps.prices,
     verifyApiKey: (id: string) => deps.sodex.signer.verifyApiKey(id),
     depthCapMarkets,
+    ondo: ondoBots,
   };
   const accountDeps = {
     db: deps.db,
