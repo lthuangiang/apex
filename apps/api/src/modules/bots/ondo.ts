@@ -116,7 +116,7 @@ export function assertOndoStrategy(strategy: string): void {
 
 /**
  * Config của bot Ondo (tạo và sửa): chiến lược được phép, market có trong `md:instr:ondo` và không bị tắt, đòn bẩy không
- * quá `maxLeverage` của market, Volume Builder bắt buộc có `weeklyCostCap` (DEC-421 mục 4, DEC-423). Không có trần đòn bẩy
+ * quá `maxLeverage` của market (DEC-421 mục 4, DEC-423). `weeklyCostCap` tuỳ chọn (DEC-426). Không có trần đòn bẩy
  * theo account (Risk Center chỉ SoDEX, DEC-422).
  */
 export async function assertOndoConfig(
@@ -135,8 +135,6 @@ export async function assertOndoConfig(
     const issue = leverageCapIssue(config.leverage, Number.POSITIVE_INFINITY, max);
     if (issue !== null) fieldErrors.leverage = [issue];
   }
-  if (strategy === Strategy.volumeFarm && config.weeklyCostCap === undefined)
-    fieldErrors.weeklyCostCap = ["Required."];
   if (Object.keys(fieldErrors).length > 0) throw invalid(fieldErrors);
 }
 
