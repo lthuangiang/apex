@@ -18,7 +18,7 @@ import {
 } from "@drift/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { z } from "zod";
 
 import { api, ApiError } from "@/lib/api";
@@ -147,7 +147,7 @@ function AddKeyCard({ environments }: { environments: readonly Env[] }) {
   const [error, setError] = useState<{ kind: SaveError; environment: Env } | null>(null);
   const inFlight = useRef(false);
 
-  async function save(event: FormEvent) {
+  async function save(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     if (inFlight.current) return;
     const parsed = ondoKeyConnectBodySchema.safeParse({

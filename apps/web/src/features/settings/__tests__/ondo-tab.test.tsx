@@ -24,11 +24,14 @@ const AXE = {
 };
 
 // Radix RadioGroup (SegmentedControl) đo kích thước bằng ResizeObserver; jsdom không có.
-globalThis.ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-};
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe = vi.fn();
+    unobserve = vi.fn();
+    disconnect = vi.fn();
+  },
+);
 
 const FAKE_KEY_ID = "ondoKeyId_testOnlyKey4f2a";
 const FAKE_SECRET = "ondoApiSecret_testOnlyNotARealSecret";
