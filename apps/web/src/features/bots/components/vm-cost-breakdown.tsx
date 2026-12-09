@@ -15,13 +15,20 @@ const fmt = (v: number) => {
   return `${v < 0 ? "−" : v > 0 ? "+" : ""}${s}`;
 };
 
-export function VmCostBreakdown({ vm }: { vm: NonNullable<BotDetail["volumeMaker"]> }) {
+export function VmCostBreakdown({
+  vm,
+  ondo = false,
+}: {
+  vm: NonNullable<BotDetail["volumeMaker"]>;
+  /** Bot Ondo Perps: phí sàn là phí Ondo (#678). */
+  ondo?: boolean;
+}) {
   const t = useTranslations("agent.vm.breakdown");
   const volume = Number(vm.volume);
   const perM = (v: number) =>
     volume > 0 ? t("perMillion", { v: Math.abs((v / volume) * 1e6).toFixed(2) }) : "—";
   const rows: { key: string; value: number }[] = [
-    { key: "sodexFee", value: -Number(vm.sodexFees) },
+    { key: ondo ? "ondoFee" : "sodexFee", value: -Number(vm.sodexFees) },
     { key: "builderFee", value: -Number(vm.builderFees) },
     { key: "pricePnl", value: Number(vm.pricePnl) },
     { key: "openPnl", value: Number(vm.openPnl) },

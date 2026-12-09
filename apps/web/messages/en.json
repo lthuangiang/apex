@@ -3138,7 +3138,8 @@
     "createBot.venue.hints.vmLeverage",
     "createBot.venue.hints.vfLeverage",
     "agent.stopBodyOndo",
-    "agent.fills.subtitleOndo"
+    "agent.fills.subtitleOndo",
+    "agent.vm.breakdown.ondoFee"
   ],
   "beta": {
     "label": "Beta",
@@ -3417,6 +3418,7 @@
       "breakdown": {
         "title": "Cost breakdown",
         "sodexFee": "SoDEX trading fee",
+        "ondoFee": "Ondo Perps trading fee",
         "builderFee": "DeskLabs builder fee",
         "pricePnl": "Price PnL, closed",
         "openPnl": "Open position",
