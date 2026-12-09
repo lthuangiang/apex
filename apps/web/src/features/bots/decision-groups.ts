@@ -186,6 +186,7 @@ const KNOWN_DECISIONS: ReadonlySet<string> = new Set([
   "Paused",
   "Position cut",
   "Position re-synced from SoDEX",
+  "Position re-synced from Ondo Perps",
   "Price back in range",
   "Price left the grid range",
   "Quote skipped",
@@ -200,6 +201,9 @@ const KNOWN_DECISIONS: ReadonlySet<string> = new Set([
   "Smart quoting back to normal",
   "Stop loss on SoDEX not set",
   "Stop loss set on SoDEX",
+  // Bot Ondo (DEC-432): cùng câu, tên sàn "Ondo Perps".
+  "Stop loss on Ondo Perps not set",
+  "Stop loss set on Ondo Perps",
   "Stopped",
   "Stopping",
   "TWAP finished",

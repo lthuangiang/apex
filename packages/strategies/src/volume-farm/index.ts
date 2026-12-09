@@ -28,20 +28,25 @@ import type { VolumeFarmConfig } from "./schema";
 import { counterTrendBlocked, farmSignal, type FarmRegime } from "./signal";
 import { moveBeforeBps, safeEntrySnapshot } from "./snapshot";
 
-/** Dòng Decisions khi stop loss trên SoDEX (DEC-118) không đặt / dời được. */
-export const XSTOP_NOT_SET = "Stop loss on SoDEX not set";
+/** Tên sàn trong câu Decisions: bot Ondo "Ondo Perps" (DEC-428, DEC-432), thiếu = "SoDEX". */
+const venueOf = (ctx: Pick<StepContext, "venueOpts">): string =>
+  ctx.venueOpts?.venueName ?? "SoDEX";
+
+/** Dòng Decisions khi stop loss trên sàn (DEC-118) không đặt / dời được; `ex` = tên sàn (DEC-432). */
+export const xstopNotSet = (ex = "SoDEX"): string => `Stop loss on ${ex} not set`;
+export const XSTOP_NOT_SET = xstopNotSet();
 const XSTOP_KEEPS = "The bot keeps watching its own stop loss for this trade.";
 /**
  * #260: lý do của dòng đó. Chỉ ghi "SoDEX rejected it" khi SoDEX thật sự từ chối lệnh DeskLabs đã gửi; lệnh không rời
  * DeskLabs (`isNotSentReject`: engine `not_sent`, `NO_REAL_POSITION`, bot đang dừng) ghi đúng lý do thật. Hai câu mới
  * (không có vị thế, không gửi được) chờ PM duyệt.
  */
-export function xstopNotSetWhy(code: string): string {
+export function xstopNotSetWhy(code: string, ex = "SoDEX"): string {
   if (code === "NO_REAL_POSITION")
-    return `DeskLabs didn't send it: SoDEX shows no open position for this bot. ${XSTOP_KEEPS}`;
+    return `DeskLabs didn't send it: ${ex} shows no open position for this bot. ${XSTOP_KEEPS}`;
   if (isNotSentReject(code))
-    return `DeskLabs couldn't send it to SoDEX (code ${code}), so SoDEX never saw it. ${XSTOP_KEEPS}`;
-  return `SoDEX rejected it (code ${code}). ${XSTOP_KEEPS}`;
+    return `DeskLabs couldn't send it to ${ex} (code ${code}), so ${ex} never saw it. ${XSTOP_KEEPS}`;
+  return `${ex} rejected it (code ${code}). ${XSTOP_KEEPS}`;
 }
 
 // S10 Volume Farm (DEC-80): vòng lặp FARM của bot "standard" trong apex (src/modules/Watcher.ts), viết lại dạng
@@ -425,7 +430,7 @@ function cancellingEntries(s: VolumeFarmState): [string, FarmOrder][] {
  * trả lời bằng `orderDone` / `orderReject` khi dòng lệnh đã kết thúc. Chờ quá `FARM_TIMING.cancelStuckMs` thì ghi một
  * dòng Decisions và bật Needs attention (một lần mỗi đợt chờ): bot không bao giờ đứng im mà không nói.
  */
-function chaseCancels(s: VolumeFarmState, at: number): StepResult<VolumeFarmState> {
+function chaseCancels(s: VolumeFarmState, at: number, ex = "SoDEX"): StepResult<VolumeFarmState> {
   const pending = cancellingEntries(s);
   if (pending.length === 0)
     return s.cancelStuck === true ? none({ ...s, cancelStuck: false }) : none(s);
@@ -442,8 +447,8 @@ function chaseCancels(s: VolumeFarmState, at: number): StepResult<VolumeFarmStat
       // Câu chữ PM duyệt 2026-11-18 (#248).
       {
         type: "log",
-        decision: "Waiting for SoDEX to confirm a cancel",
-        why: `SoDEX has not confirmed that ${pending.map(([id]) => id).join(", ")} ended. The bot keeps cancelling it and starts no new trade until SoDEX confirms. Check open orders on SoDEX.`,
+        decision: `Waiting for ${ex} to confirm a cancel`,
+        why: `${ex} has not confirmed that ${pending.map(([id]) => id).join(", ")} ended. The bot keeps cancelling it and starts no new trade until ${ex} confirms. Check open orders on ${ex}.`,
         teamAlert: "cancel_unconfirmed",
       },
       { type: "flag", needsAttention: true },
@@ -779,7 +784,7 @@ function tryEnter(
   if (ref === null) return none(s);
   const qty = roundQty(usd.div(ref), rules);
   if (!meetsMinimum(ref, qty, rules)) {
-    const why = `Order ${usd.toDecimalPlaces(2).toString()} USDC is below the SoDEX minimum.`;
+    const why = `Order ${usd.toDecimalPlaces(2).toString()} USDC is below the ${venueOf(ctx)} minimum.`;
     return s.lastSkip === why
       ? none(s)
       : {
@@ -993,19 +998,19 @@ function xstopTarget(c: VolumeFarmConfig, s: VolumeFarmState, ctx: StepContext):
 }
 
 /** Câu Decisions khi stop trên sàn lên một nấc mới. */
-function ladderLog(level: number, target: string, avg: string): StrategyAction {
+function ladderLog(level: number, target: string, avg: string, ex = "SoDEX"): StrategyAction {
   const decision =
     level === 1
-      ? "Stop loss on SoDEX moved to entry"
+      ? `Stop loss on ${ex} moved to entry`
       : level === 2
-        ? "Stop loss on SoDEX moved to break-even"
-        : "Stop loss on SoDEX locked in profit";
+        ? `Stop loss on ${ex} moved to break-even`
+        : `Stop loss on ${ex} locked in profit`;
   const why =
     level === 1
-      ? `Price covered the fees; SoDEX now closes at ${target} (entry ${avg}), so the trade loses at most its fees.`
+      ? `Price covered the fees; ${ex} now closes at ${target} (entry ${avg}), so the trade loses at most its fees.`
       : level === 2
-        ? `The position is in profit; SoDEX now closes it at ${target} or better (fees included).`
-        : `SoDEX now closes at ${target} or better, locking in a profit, and follows the best price.`;
+        ? `The position is in profit; ${ex} now closes it at ${target} or better (fees included).`
+        : `${ex} now closes at ${target} or better, locking in a profit, and follows the best price.`;
   return { type: "log", decision, why };
 }
 
@@ -1046,8 +1051,8 @@ function syncXstop(
         { type: "place", order: o },
         {
           type: "log",
-          decision: "Stop loss set on SoDEX",
-          why: `SoDEX closes the whole position at market if the mark price reaches ${target}, even if DeskLabs is offline. Moves to break-even if the price reaches ${trigger} (${long ? "+" : "−"}${movePct}%).`,
+          decision: `Stop loss set on ${venueOf(ctx)}`,
+          why: `${venueOf(ctx)} closes the whole position at market if the mark price reaches ${target}, even if DeskLabs is offline. Moves to break-even if the price reaches ${trigger} (${long ? "+" : "−"}${movePct}%).`,
         },
       ],
       state: {
@@ -1065,7 +1070,7 @@ function syncXstop(
   return {
     actions: [
       { type: "modifyStop", clOrdID: x.id, stopPrice: target },
-      ...(logNow ? [ladderLog(level, target, avg)] : []),
+      ...(logNow ? [ladderLog(level, target, avg, venueOf(ctx))] : []),
     ],
     state: { ...s, xstop: { ...x, price: target, at }, ...(logNow ? { stopLogged: level } : {}) },
   };
@@ -1290,6 +1295,7 @@ function onLiveBook(
 function backoff(
   s: VolumeFarmState,
   e: Extract<StrategyEvent, { type: "orderReject" }>,
+  ex = "SoDEX",
 ): { state: Pick<VolumeFarmState, "rejectBackoff">; actions: StrategyAction[] } {
   const prev = s.rejectBackoff?.step ?? 0;
   const step = Math.min(prev + 1, VF_REJECT_BACKOFF_SECS.length);
@@ -1304,7 +1310,7 @@ function backoff(
             {
               type: "log",
               decision: "Waiting",
-              why: `Order refused by SoDEX: ${reason}. Retrying in ${String(secs)}s.`,
+              why: `Order refused by ${ex}: ${reason}. Retrying in ${String(secs)}s.`,
             },
           ],
   };
@@ -1325,7 +1331,7 @@ function onTimer(
   const merged = snap === undefined ? s0 : mergeRestBook(s0, snap, at);
   if (merged.phase === "halted") return none(merged);
   // Lệnh vào đã gửi huỷ mà chưa có xác nhận: huỷ lại theo nhịp, ở mọi pha (DEC-317).
-  const chase = chaseCancels(merged, at);
+  const chase = chaseCancels(merged, at, venueOf(ctx));
   const r = phaseTimer(c, chase.state, ctx, at, snap);
   return chase.actions.length === 0
     ? r
@@ -1554,7 +1560,7 @@ function bookFill(
   if (o.kind === "stop")
     state = {
       ...state,
-      exitReason: s.exitReason ?? `Stop loss on SoDEX at ${s.xstop?.price ?? e.price}`,
+      exitReason: s.exitReason ?? `Stop loss on ${venueOf(ctx)} at ${s.xstop?.price ?? e.price}`,
     };
   if (!dust(state, ctx, c.market)) return { actions: excessLog, state };
   // Đã đóng hết: huỷ lệnh còn lại của lượt. Stop trên SoDEX đóng CẢ vị thế thật của account trên market, nên không để
@@ -1706,7 +1712,7 @@ export function stepVolumeFarm(
                 {
                   type: "log",
                   decision: "Market entries rejected",
-                  why: `SoDEX rejected ${String(n)} market entries in a row (${e.code}). Check your margin on SoDEX, then resume the bot.`,
+                  why: `${venueOf(ctx)} rejected ${String(n)} market entries in a row (${e.code}). Check your margin on ${venueOf(ctx)}, then resume the bot.`,
                 },
                 { type: "pause", reason: ReasonCode.orderRejected },
               ],
@@ -1719,7 +1725,7 @@ export function stepVolumeFarm(
                 rejectBackoff: null,
               },
             };
-          const wait = needsBackoff(e) ? backoff(s, e) : { state: {}, actions: [] };
+          const wait = needsBackoff(e) ? backoff(s, e, venueOf(ctx)) : { state: {}, actions: [] };
           return {
             actions: wait.actions,
             state: {
@@ -1734,7 +1740,8 @@ export function stepVolumeFarm(
         }
         // Post-only bị từ chối vì sẽ khớp ngay (giá đã chạy): coi như một lần không khớp, lượt sau đặt lại ngay.
         // Lý do khác (không phải thiếu margin): chờ theo nấc trước lần vào kế tiếp (DEC-299).
-        const wait = !open && needsBackoff(e) ? backoff(s, e) : { state: {}, actions: [] };
+        const wait =
+          !open && needsBackoff(e) ? backoff(s, e, venueOf(ctx)) : { state: {}, actions: [] };
         return {
           actions: wait.actions,
           state: {
@@ -1759,8 +1766,8 @@ export function stepVolumeFarm(
               : [
                   {
                     type: "log" as const,
-                    decision: XSTOP_NOT_SET,
-                    why: xstopNotSetWhy(e.code),
+                    decision: xstopNotSet(venueOf(ctx)),
+                    why: xstopNotSetWhy(e.code, venueOf(ctx)),
                   },
                 ]),
           ],

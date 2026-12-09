@@ -90,6 +90,7 @@ import {
   applyFill,
   botCapitalOf,
   clOrdId,
+  clOrdPrefix,
   copyMarkets,
   copyPositions,
   fnv1a64,
@@ -405,12 +406,18 @@ export const POSITION_VERSION_WINDOW_MS = 600_000;
 export const POSITION_MISMATCH_DECISION = "Position doesn't match";
 export const POSITION_UNTRACKED_DECISION = "Position not tracked";
 export const POSITION_MATCH_DECISION = "Position matches again";
-export const positionMismatchWhy = (market: string, real: string, ledger: string): string =>
-  `Your ${market} position on SoDEX is ${dec(real).toString()}; the bot tracked ${dec(ledger).toString()}. The bot won't start new trades that add to it until this is fixed. Check Positions on SoDEX.`;
-export const positionUntrackedWhy = (market: string, real: string): string =>
-  `Settings changed while your ${market} position (${dec(real).toString()}) was open, so the bot no longer tracks it. The bot won't start new trades that add to it, and a grid may wait to start until it's closed. Close or manage the position on SoDEX.`;
-export const positionMatchWhy = (market: string, real: string): string =>
-  `Your ${market} position on SoDEX (${dec(real).toString()}) matches the bot again. The bot trades normally.`;
+// `ex`: tên sàn (bot Ondo: "Ondo Perps", DEC-432); câu chữ khác giữ nguyên.
+export const positionMismatchWhy = (
+  market: string,
+  real: string,
+  ledger: string,
+  ex = SODEX_NAME,
+): string =>
+  `Your ${market} position on ${ex} is ${dec(real).toString()}; the bot tracked ${dec(ledger).toString()}. The bot won't start new trades that add to it until this is fixed. Check Positions on ${ex}.`;
+export const positionUntrackedWhy = (market: string, real: string, ex = SODEX_NAME): string =>
+  `Settings changed while your ${market} position (${dec(real).toString()}) was open, so the bot no longer tracks it. The bot won't start new trades that add to it, and a grid may wait to start until it's closed. Close or manage the position on ${ex}.`;
+export const positionMatchWhy = (market: string, real: string, ex = SODEX_NAME): string =>
+  `Your ${market} position on ${ex} (${dec(real).toString()}) matches the bot again. The bot trades normally.`;
 
 /**
  * Vị thế thật hiệu dụng cho phần chặn (M2): vị thế thật lúc đọc + phần sổ cái đã đổi từ lúc đọc (fill ghi sau lần đọc).
@@ -571,6 +578,8 @@ export const ACCOUNT_CONCURRENCY = 4;
  * lệnh bot thật đang mở / `unknown` (snapshot của vòng).
  */
 export const STREAM_HOLD_MS = 60_000;
+/** Khoảng tối thiểu giữa hai lần đọc lệnh mở của bot Ondo đang Stop (lần quét cuối, DEC-432). */
+export const ONDO_FINAL_SWEEP_MS = 5_000;
 /**
  * Ngân sách tra lệnh của cả worker (DEC-310): tối đa chừng này weight REST mỗi 60 s cho bước tra lệnh
  * (`#reconcile` + `#reconcileOpen`), = 50% bucket IP 1200 weight / phút của SoDEX. Một lần tra tính `LOOKUP_WEIGHT`
@@ -1290,6 +1299,8 @@ export class Engine {
   readonly #ondoMissSeen = new Set<string>();
   /** Bot Ondo đã được huỷ theo market trong lần Stop hiện tại (`#ondoStopSweep`); bỏ khi runner bị bỏ. */
   readonly #ondoSwept = new Set<string>();
+  /** Lần quét cuối gần nhất (`#ondoFinalSweep`) của bot Ondo đang Stop; bỏ khi runner bị bỏ. */
+  readonly #ondoFinalAt = new Map<string, number>();
   readonly #leases = new Map<number, { lease: Lease; epoch: number }>();
   /** Gia hạn lease shard + heartbeat worker bằng timer riêng, không theo vòng `tick` (DEC-302). */
   readonly #leaseSet: LeaseSet<number>;
@@ -3829,6 +3840,86 @@ export class Engine {
     }
   }
 
+  /** Bot tiền thật trên Ondo và cổng Ondo đang bật. */
+  #ondoLive(r: Runner): r is Runner & { account: OndoAccountRef } {
+    return r.account.venue === Venue.ondo && !r.paper && this.#d.ondo !== null;
+  }
+
+  /**
+   * Vị thế thật (có dấu, âm = short) của account Ondo trên market, "0" khi không có. Null khi đọc lỗi (caller giữ nguyên,
+   * thử lại sau; quy tắc 1.7 và 1.8). Mỗi market Ondo chỉ một bot team (DEC-421) nên vị thế của market là của bot đó.
+   */
+  async #ondoPosition(r: Runner, market: string): Promise<string | null> {
+    if (!this.#ondoLive(r) || this.#d.ondo === null) return null;
+    try {
+      const positions = await this.#d.ondo.gateway.readPositions(r.account);
+      return positions.get(market)?.size ?? "0";
+    } catch (error) {
+      if (error instanceof FencedError) throw error;
+      this.#d.log.warn(
+        { err: error, botId: r.botId, market },
+        "could not read the Ondo position on stop; the bot stays stopping and reads again",
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Lần quét cuối khi Stop bot Ondo (DEC-432): đọc lệnh đang mở của từng market của bot, lệnh mang tiền tố clOrdID của bot
+   * thì huỷ theo `client:<id>` (không phụ thuộc `#ondoSwept`: cancel-all đầu Stop chỉ chạy một lần, lệnh đặt đang bay lúc
+   * đó vẫn có thể vào sổ sau). Trả `true` khi đọc được và không còn lệnh nào của bot; `false` (còn lệnh / đã gửi huỷ / đọc
+   * lỗi / chưa tới nhịp đọc) thì bot giữ `stopping`. Bot không phải Ondo: luôn `true`.
+   */
+  async #ondoFinalSweep(r: Runner): Promise<boolean> {
+    if (!this.#ondoLive(r) || this.#d.ondo === null) return true;
+    const now = this.#d.now();
+    const last = this.#ondoFinalAt.get(r.botId);
+    if (last !== undefined && now - last < ONDO_FINAL_SWEEP_MS) return false;
+    this.#ondoFinalAt.set(r.botId, now);
+    const prefix = clOrdPrefix(r.botId);
+    const found: { clOrdID: string; market: string }[] = [];
+    try {
+      for (const market of this.#marketsOf(r.market, r.config))
+        for (const o of await this.#d.ondo.gateway.openOrders(r.account, market))
+          if (o.clOrdID?.startsWith(prefix) === true)
+            found.push({ clOrdID: o.clOrdID, market: o.market });
+    } catch (error) {
+      if (error instanceof FencedError) throw error;
+      this.#d.log.warn(
+        { err: error, botId: r.botId },
+        "could not read open Ondo orders on stop; the bot stays stopping and reads again",
+      );
+      return false;
+    }
+    if (found.length === 0) {
+      this.#d.log.info({ botId: r.botId }, "ondo final sweep on stop: no open orders of the bot");
+      return true;
+    }
+    this.#d.log.warn(
+      { botId: r.botId, clOrdIDs: found.map((x) => x.clOrdID) },
+      "ondo final sweep on stop: the bot still has open orders; cancelling them",
+    );
+    try {
+      const res = await this.#d.ondo.gateway.cancel(
+        r.account,
+        found.map((x) => ({ ...x, engine: "perps" as const })),
+        { shard: r.shard, epoch: r.epoch },
+      );
+      this.#d.log.info(
+        {
+          botId: r.botId,
+          results: res.map((x) => [x.clOrdID, x.outcome] as const),
+        },
+        "ondo final sweep cancel results",
+      );
+    } catch (error) {
+      if (error instanceof FencedError) throw error;
+      this.#d.log.warn({ err: error, botId: r.botId }, "ondo final sweep cancel failed");
+    }
+    // Đọc lại ở lần sau (sau ONDO_FINAL_SWEEP_MS), kể cả khi huỷ báo `ok`: chỉ kết thúc Stop khi một lần đọc thấy sổ sạch.
+    return false;
+  }
+
   async #pauseOndoOrphans(shard: number, epoch: number, list: readonly BotRow[]): Promise<void> {
     for (const bot of list) {
       this.#runners.delete(bot.id);
@@ -6018,6 +6109,7 @@ export class Engine {
       if (
         x.outcome !== "ok" &&
         x.outcome !== "not_found" &&
+        x.outcome !== "ended" &&
         !(x.outcome === "rejected" && x.scope === "request")
       )
         this.#d.log.warn(
@@ -6065,7 +6157,9 @@ export class Engine {
     // SoDEX từ chối riêng lệnh huỷ này (envelope ok, mã lỗi của lệnh): không nói lệnh đã hết trên sổ. Như OrderNotFound,
     // đọc trạng thái cuối ở #reconcileOpen thay vì tự ghi `cancelled` (DEC-317, quy tắc 1.7).
     const isGone = (x: CancelResult) =>
-      x.outcome === "not_found" || (x.outcome === "rejected" && x.scope !== "request");
+      x.outcome === "not_found" ||
+      x.outcome === "ended" ||
+      (x.outcome === "rejected" && x.scope !== "request");
     // Volume Farm: stop trên SoDEX của lượt đã đóng mà huỷ gặp OrderNotFound = SoDEX đã tự huỷ khi vị thế về 0 (DEC-119),
     // hoặc stop đã kích hoạt. Coi là đã kết thúc ngay, không tra lại (không tốn ngân sách khẩn mỗi lượt, PM chốt #248).
     // Fill muộn của nó (nếu có) vẫn an toàn: fill của lệnh chỉ giảm không bao giờ mở vị thế (DEC-317).
@@ -6089,7 +6183,8 @@ export class Engine {
     let gone = this.#cancelGone.get(r.botId);
     for (const x of results) {
       if (!isGone(x) || stopEnded.has(x.clOrdID)) continue;
-      if (unbooked(x)) {
+      // Sàn nói rõ lệnh đã kết thúc (Ondo, DEC-432): không phải "chưa vào sổ", không huỷ lại sớm.
+      if (x.outcome !== "ended" && unbooked(x)) {
         this.#d.log.info(
           { botId: r.botId, clOrdID: x.clOrdID },
           "cancel: order not on the SoDEX book yet; cancelling again shortly",
@@ -6107,8 +6202,14 @@ export class Engine {
       // Đối soát ở lượt #reconcileOpen kế tiếp, không chờ nhịp OPEN_CHECK_MS.
       if (row !== undefined) this.#openChecks.delete(row.id);
       this.#d.log.info(
-        { botId: r.botId, clOrdID: x.clOrdID },
-        "cancel: order no longer on the SoDEX book; reconciling its final status",
+        {
+          botId: r.botId,
+          clOrdID: x.clOrdID,
+          ...(x.outcome === "ended" ? { final: x.final, code: x.code } : {}),
+        },
+        x.outcome === "ended"
+          ? "cancel: order already ended on the exchange; reading its fills"
+          : "cancel: order no longer on the SoDEX book; reconciling its final status",
       );
     }
     // Chỉ coi là đã huỷ khi SoDEX xác nhận đã gỡ (`ok`). Không rõ thì thử lại; không thấy trên sổ hoặc SoDEX từ chối
@@ -6121,6 +6222,15 @@ export class Engine {
     for (const o of open) {
       if (settled.has(o.clOrdId)) pending.delete(o.clOrdId);
       else pending.add(o.clOrdId);
+    }
+    // Lệnh đã kết thúc trước lần huỷ (Ondo `order_already_fully_filled` / `order_already_canceled`, DEC-432): đọc lệnh và
+    // fill theo `client:<id>` ngay (như #reconcileOpen), fill vào sổ cái của chiến lược. Đọc lỗi hoặc sàn chưa báo trạng
+    // thái cuối: để #reconcileOpen đọc ở lượt tới (lệnh đã ở `#cancelGone`), không ghi gì theo phỏng đoán.
+    for (const x of results) {
+      if (x.outcome !== "ended") continue;
+      const row = open.find((y) => y.clOrdId === x.clOrdID);
+      if (row === undefined) continue;
+      if (await this.#settleEnded(r, row, now)) pending.delete(row.clOrdId);
     }
     if (done.length > 0)
       await this.#fenced(r, (tx) =>
@@ -6294,6 +6404,36 @@ export class Engine {
       await this.#feed(r, { type: "paused", at: this.#d.now() });
   }
 
+  /**
+   * Lệnh mà sàn vừa báo đã kết thúc khi bot xin huỷ (DEC-432): tra `client:<id>`, trạng thái cuối (`filled` / `cancelled`)
+   * thì ghi qua #settleOrder (đọc trade, ghi `ondo_fills`, fill vào chiến lược theo `filledSize` nên không đếm trùng, báo
+   * kết thúc một lần). Trả `true` khi đã ghi xong; `false` (đọc lỗi, chưa thấy, sàn còn báo đang mở) thì để đối soát.
+   */
+  async #settleEnded(r: Runner, row: typeof orders.$inferSelect, now: number): Promise<boolean> {
+    let found: LookupResult;
+    try {
+      found = await r.gateway.lookup(r.account, {
+        clOrdID: row.clOrdId,
+        market: row.market,
+        engine: row.engine,
+      });
+    } catch (error) {
+      if (error instanceof FencedError) throw error;
+      this.#d.log.warn(
+        { err: error, botId: r.botId, clOrdID: row.clOrdId },
+        "could not read an order the exchange reported as ended; reconciling next tick",
+      );
+      return false;
+    }
+    if (found.status !== "filled" && found.status !== "cancelled") return false;
+    await this.#settleOrder(r.shard, r.epoch, r.account, row, found, now, true);
+    this.#openChecks.delete(row.id);
+    this.#missingSince.delete(row.id);
+    this.#cancelGone.get(r.botId)?.delete(row.clOrdId);
+    this.#goneCancelAt.delete(row.clOrdId);
+    return true;
+  }
+
   /** stop huỷ lệnh của bot rồi (nếu cấu hình) đóng vị thế bằng lệnh reduce-only (DOMAIN.md mục 7.2). */
   async #stopBot(r: Runner, reason: Reason | null, closeIn: boolean): Promise<void> {
     let close = closeIn;
@@ -6412,12 +6552,35 @@ export class Engine {
       }
       close = false;
     }
+    // Bot Ondo (DEC-432): lần quét cuối lệnh mở của bot trên sàn TRƯỚC lệnh đóng. Còn lệnh của bot nằm sổ thì huỷ và giữ
+    // `stopping` (lần sau đọc lại); lệnh đóng chỉ đi khi sổ đã sạch, để không lệnh nào khớp sau lệnh đóng và mở lại vị thế
+    // (lệnh đóng có clOrdID tất định nên không gửi được lần hai). Đọc lỗi: giữ `stopping`, không đoán.
+    if (!(await this.#ondoFinalSweep(r))) {
+      if (reason !== null) await this.#haltToStopping(r, reason, close);
+      return;
+    }
     // Funding Arb giữ hai sổ cái: chỉ đóng chân perp (rủi ro đòn bẩy); tài sản Spot vẫn ở trong account.
     const st = r.state as { ledger?: { position: string }; perp?: { position: string } };
     const arb = r.strategy === Strategy.fundingArb;
     const ledger = arb ? st.perp : st.ledger;
-    if (close && ledger !== undefined && !dec(ledger.position).isZero()) {
-      const qty = dec(ledger.position).abs().toString();
+    // Khối lượng đóng: sổ cái của bot; bot Ondo đọc vị thế thật trên sàn (DEC-432: sổ cái từng nói 0 khi Ondo còn short
+    // 0.5, Stop không gửi lệnh đóng). Đọc lỗi: giữ `stopping`, nhịp sau đọc lại, không bao giờ đóng mù.
+    let position = ledger?.position ?? null;
+    if (close && ledger !== undefined && this.#ondoLive(r)) {
+      const real = await this.#ondoPosition(r, r.market);
+      if (real === null) {
+        if (reason !== null) await this.#haltToStopping(r, reason, close);
+        return;
+      }
+      if (!dec(real).eq(ledger.position))
+        this.#d.log.warn(
+          { botId: r.botId, market: r.market, real, ledger: ledger.position },
+          "stop closes the real Ondo position, which differs from the bot ledger",
+        );
+      position = real;
+    }
+    if (close && position !== null && !dec(position).isZero()) {
+      const qty = dec(position).abs().toString();
       const engine = arb ? "perps" : this.#engineOf(r);
       // Băm botId đầy đủ (DEC-186): 8 ký tự đầu của uuidv7 là thời gian, nên bot tạo trong cùng ~65 s
       // từng có chung mã "<8 ký tự>-close-1" và lệnh đóng của bot thứ hai bị bỏ qua (unique theo account + clOrdID).
@@ -6429,7 +6592,7 @@ export class Engine {
             clOrdID: id,
             market: r.market,
             engine,
-            side: dec(ledger.position).isPositive() ? "sell" : "buy",
+            side: dec(position).isPositive() ? "sell" : "buy",
             type: "market",
             quantity: qty,
             timeInForce: "IOC",
@@ -6561,6 +6724,7 @@ export class Engine {
       });
     }
     this.#ondoSwept.delete(r.botId);
+    this.#ondoFinalAt.delete(r.botId);
     this.#runners.delete(r.botId);
   }
 
@@ -7665,7 +7829,8 @@ export class Engine {
             }
             // Lệnh còn sống và vừa được gỡ khỏi sổ: có thể đã khớp một phần sau lần đọc trade ở trên. Không ghi ngay; lần tra
             // sau ghi trạng thái cuối theo SoDEX (số đã khớp thật), không thấy nữa thì chờ lại NOT_FOUND_AFTER_MS.
-            if (last.outcome === "ok") {
+            // Sàn báo lệnh đã khớp hết (Ondo, DEC-432): không ghi `cancelled`; lần tra sau đọc trade và ghi trạng thái cuối.
+            if (last.outcome === "ok" || (last.outcome === "ended" && last.final === "filled")) {
               this.#missingSince.set(o.id, now);
               this.#openChecks.delete(o.id);
               this.#d.log.warn(
@@ -8201,13 +8366,16 @@ export class Engine {
    */
   async #checkPositions(shard: number): Promise<void> {
     const now = this.#d.now();
-    // Đối chiếu vị thế theo account chỉ cho SoDEX ở P4 (bot Ondo: P8 #679, DEC-422).
+    // SoDEX: mọi chiến lược Perps. Ondo (DEC-432): Market Making (`positionSync`) và Volume Farm (DEC-306), đọc vị thế qua
+    // OndoGateway; mỗi market Ondo chỉ một bot team (DEC-421).
     const runners = [...this.#runners.values()].filter(
       (r) =>
         r.shard === shard &&
         !r.paper &&
         r.engines.includes("perps") &&
-        r.account.venue === Venue.sodex,
+        (r.account.venue === Venue.sodex ||
+          (this.#d.ondo !== null &&
+            (r.strategy === Strategy.volumeMaker || r.strategy === Strategy.volumeFarm))),
     );
     const due = [...new Set(runners.map((r) => r.account.id))].filter(
       (id) =>
@@ -8218,7 +8386,7 @@ export class Engine {
     const rows = await this.#d.db
       .select({
         id: bots.id,
-        accountId: bots.sodexAccountId,
+        accountId: sql<string | null>`coalesce(${bots.sodexAccountId}, ${bots.ondoAccountId})`,
         strategy: bots.strategy,
         market: bots.market,
         engine: bots.engine,
@@ -8230,7 +8398,7 @@ export class Engine {
       .leftJoin(botVersions, eq(botVersions.id, bots.activeVersionId))
       .where(
         and(
-          inArray(bots.sodexAccountId, due),
+          or(inArray(bots.sodexAccountId, due), inArray(bots.ondoAccountId, due)),
           eq(bots.mode, "live"),
           inArray(bots.state, [...ENGINE_ACTIVE_STATES, BotState.paused]),
         ),
@@ -8294,8 +8462,8 @@ export class Engine {
           positions = await first.r.gateway.readPositions(first.r.account);
         } catch (error) {
           this.#d.log.info(
-            { err: error, accountId },
-            "position check skipped: could not read the SoDEX account state",
+            { err: error, accountId, venue: first.r.account.venue },
+            "position check skipped: could not read the account positions",
           );
           return;
         }
@@ -8812,8 +8980,8 @@ export class Engine {
         decision: cause === "version" ? POSITION_UNTRACKED_DECISION : POSITION_MISMATCH_DECISION,
         why:
           cause === "version"
-            ? positionUntrackedWhy(market, real)
-            : positionMismatchWhy(market, real, ledger),
+            ? positionUntrackedWhy(market, real, exchangeName(r.account))
+            : positionMismatchWhy(market, real, ledger, exchangeName(r.account)),
         occurredAt: new Date(now),
       });
       if (!r.paper)
@@ -8846,7 +9014,7 @@ export class Engine {
         botId: r.botId,
         type: "reconcile",
         decision: POSITION_MATCH_DECISION,
-        why: positionMatchWhy(market, real),
+        why: positionMatchWhy(market, real, exchangeName(r.account)),
         occurredAt: new Date(now),
       });
       if (!r.paper)

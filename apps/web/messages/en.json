@@ -2948,6 +2948,7 @@
     }
   },
   "_pendingReview": [
+    "reasons.ORDER_REJECTED_ONDO",
     "reasons.WEEKLY_COST_CAP",
     "notifications.reasonText.WEEKLY_COST_CAP",
     "signalAnalysis.filters.botKeys",
@@ -4175,6 +4176,7 @@
     "BOT_MAX_LOSS": "Paused: max loss for this bot reached",
     "ORDER_REJECTED": "Paused: SoDEX rejected an order",
     "ORDER_REJECTED_PAPER": "Paused: a simulated order was rejected",
+    "ORDER_REJECTED_ONDO": "Paused: Ondo Perps rejected an order",
     "INSUFFICIENT_BALANCE": "Paused: balance too low",
     "STOP_LOSS": "Stopped: stop loss reached",
     "TAKE_PROFIT": "Stopped: take profit reached",

@@ -110,6 +110,12 @@ export type CancelResult =
    */
   | { clOrdID: string; outcome: "rejected"; code: string; scope?: "request" }
   | { clOrdID: string; outcome: "not_found" }
+  /**
+   * Sàn trả lời rõ lệnh đã kết thúc trước lần huỷ này (chỉ Ondo: `order_already_fully_filled` → `filled`,
+   * `order_already_canceled` → `cancelled`, DEC-432). Không còn gì để huỷ; engine đọc lệnh / fill theo `client:<id>` ngay
+   * (như đối soát) để fill vào sổ cái, không huỷ lại như "chưa vào sổ". SoDEX không bao giờ trả kết quả này.
+   */
+  | { clOrdID: string; outcome: "ended"; final: "filled" | "cancelled"; code: string }
   | { clOrdID: string; outcome: "unknown"; detail?: string };
 
 /** Mã DeskLabs tự từ chối lệnh cho market không có trong danh sách symbol của SoDEX (không gửi gì). */
@@ -272,4 +278,13 @@ export interface OndoGatewayApi extends Gateway<OndoAccountRef> {
     markets: readonly string[],
     fence: Fence,
   ): Promise<CancelMarketResult[]>;
+  /**
+   * Lệnh đang mở của account trên một market (`GET /v1/perps/orders?status=open&market=`, đọc hết trang). Chỉ đọc. Dùng
+   * cho lần quét cuối khi Stop (DEC-432): lệnh còn nằm sổ mang tiền tố clOrdID của bot thì huỷ. `clOrdID` null = lệnh
+   * không có `clientOrderId` (không phải lệnh DeskLabs gửi).
+   */
+  openOrders(
+    account: OndoAccountRef,
+    market: string,
+  ): Promise<{ clOrdID: string | null; market: string }[]>;
 }

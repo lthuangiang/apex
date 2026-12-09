@@ -17,9 +17,16 @@ export function fnv1a64(input: string): bigint {
 
 /** Ví dụ `d1-3-9f2k3j1x0a8b-0`: tiền tố ngắn, version, hash của tag, lần thử. */
 export function clOrdId(botId: string, version: number, tag: string, attempt = 0): string {
-  const bot = fnv1a64(botId).toString(36).slice(0, 6);
   const h = fnv1a64(`${botId}|${String(version)}|${tag}`).toString(36);
-  return `d${bot}-${String(version)}-${h}-${String(attempt)}`.slice(0, 36);
+  return `${clOrdPrefix(botId)}${String(version)}-${h}-${String(attempt)}`.slice(0, 36);
+}
+
+/**
+ * Tiền tố chung của mọi clOrdID của một bot (mọi version): `d<6 ký tự hash botId>-`. Engine dùng để nhận lệnh của bot
+ * trong danh sách lệnh mở của sàn (lần quét cuối khi Stop trên Ondo, DEC-432).
+ */
+export function clOrdPrefix(botId: string): string {
+  return `d${fnv1a64(botId).toString(36).slice(0, 6)}-`;
 }
 
 /** Bản sao object không có `key` (thay cho `delete` khoá động). */

@@ -17,6 +17,8 @@ import {
   farmRandom,
   VF_REJECT_BACKOFF_SECS,
   volumeFarm,
+  xstopNotSet,
+  xstopNotSetWhy,
   type VolumeFarmState,
 } from "../volume-farm";
 import { volumeFarmSchema, type VolumeFarmConfig } from "../volume-farm/schema";
@@ -963,6 +965,46 @@ describe("volume farm — stop loss on SoDEX (DEC-118, DEC-120, DEC-125)", () =>
     });
     expect(o.s.xstop?.price).toBe("75920");
     expect(logs(o.all).map((l) => l.decision)).toContain("Stop loss set on SoDEX");
+  });
+
+  it("names the venue in the stop loss lines on Ondo (DEC-432)", () => {
+    const c = cfg();
+    const named: StepContext = { ...ctx, venueOpts: { venueName: "Ondo Perps" } };
+    const r = run(c, [timer(T0)], undefined, named);
+    const entry = first(places(r.all));
+    const o = run(
+      c,
+      [
+        {
+          type: "fill",
+          at: T0 + 1000,
+          clOrdID: entry.clOrdID,
+          price: "80000",
+          quantity: entry.quantity,
+          fee: "0.01",
+        },
+      ],
+      r.s,
+      named,
+    );
+    const set = logs(o.all).find((l) => l.decision === "Stop loss set on Ondo Perps");
+    expect(set?.why).toMatch(/^Ondo Perps closes the whole position at market /);
+    expect(logs(o.all).some((l) => l.decision === "Stop loss set on SoDEX")).toBe(false);
+    // Stop bị từ chối: tên dòng và lý do theo sàn; mặc định (SoDEX) không đổi.
+    const id = o.s.xstop?.id ?? "";
+    const rej = run(
+      c,
+      [{ type: "orderReject", at: T0 + 2000, clOrdID: id, code: "invalid_trigger" }],
+      o.s,
+      named,
+    );
+    expect(logs(rej.all).find((l) => l.decision === "Stop loss on Ondo Perps not set")?.why).toBe(
+      "Ondo Perps rejected it (code invalid_trigger). The bot keeps watching its own stop loss for this trade.",
+    );
+    expect(xstopNotSet()).toBe("Stop loss on SoDEX not set");
+    expect(xstopNotSetWhy("X")).toBe(
+      "SoDEX rejected it (code X). The bot keeps watching its own stop loss for this trade.",
+    );
   });
 
   it("cuts the loss by % of margin like SoDEX's TP/SL, and keeps old % price configs as they were (DEC-126)", () => {

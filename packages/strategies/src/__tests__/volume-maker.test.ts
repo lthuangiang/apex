@@ -2972,3 +2972,49 @@ describe("new-bot Where to quote default (#536, DEC-395)", () => {
     expect(volumeMakerSchema.parse(vmNewBotDefaults(base)).quoteLevel).toBe(2);
   });
 });
+
+describe("volume maker late fills (DEC-432)", () => {
+  it("books a fill of an order it no longer tracks into the ledger", () => {
+    const c = cfg();
+    const { s } = run(c, [...firstQuote()]);
+    const gone = "dother-1-reconciled-0";
+    expect(s.orders[gone]).toBeUndefined();
+    // Engine đối soát muộn lệnh `unknown` mà chiến lược đã dọn: chiều lấy từ dòng `orders` của bot, khối lượng là phần
+    // chưa ghi theo `filledSize` (engine không gửi lại phần đã ghi).
+    const r = volumeMaker.step(
+      c,
+      s,
+      {
+        type: "fill",
+        at: 5,
+        clOrdID: gone,
+        price: "100000",
+        quantity: "0.005",
+        fee: "0.3",
+        side: "sell",
+        reduceOnly: false,
+        size: "0.005",
+        tag: "vm:1:ask",
+      },
+      ctx,
+    );
+    expect(r.actions).toEqual([]);
+    expect(Number(r.state.ledger.position)).toBe(-0.005);
+    expect(Number(r.state.ledger.fees)).toBeCloseTo(0.3);
+    expect(Number(r.state.volume)).toBe(500);
+    expect(r.state.requoteDue).toBe(true);
+    expect(r.state.drift).toBeNull();
+  });
+
+  it("ignores a fill of an untracked order without a side (sim / old engine)", () => {
+    const c = cfg();
+    const { s } = run(c, [...firstQuote()]);
+    const r = volumeMaker.step(
+      c,
+      s,
+      { type: "fill", at: 5, clOrdID: "dx-1-y-0", price: "100000", quantity: "0.005", fee: "0" },
+      ctx,
+    );
+    expect(r.state).toBe(s);
+  });
+});

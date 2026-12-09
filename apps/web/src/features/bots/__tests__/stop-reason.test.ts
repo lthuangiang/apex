@@ -29,6 +29,18 @@ describe("stop reason labels", () => {
     );
   });
 
+  it("an Ondo bot's rejected order names Ondo Perps (DEC-432)", () => {
+    expect(label({ reasonCode: ReasonCode.orderRejected, mode: "live", venue: "ondo" })).toBe(
+      "Paused: Ondo Perps rejected an order",
+    );
+    expect(label({ reasonCode: ReasonCode.orderRejected, mode: "live", venue: "sodex" })).toBe(
+      "Paused: SoDEX rejected an order",
+    );
+    expect(
+      stopReasonKey({ reasonCode: ReasonCode.orderRejected, mode: "paper", venue: "ondo" }),
+    ).toBe("ORDER_REJECTED_PAPER");
+  });
+
   it("cost limit and position loss limit", () => {
     expect(label(mm({ reasonCode: ReasonCode.budgetDone }))).toBe("Stopped: cost limit reached");
     expect(label(mm({ reasonCode: ReasonCode.stopLoss }))).toBe(

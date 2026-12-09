@@ -1,5 +1,6 @@
 import {
   apiKeys,
+  botRuntime,
   botVersions,
   bots,
   createDb,
@@ -14,7 +15,7 @@ import {
   type Db,
 } from "@drift/db";
 import { ReasonCode } from "@drift/shared";
-import type { OrderIntent } from "@drift/strategies";
+import { clOrdPrefix, type OrderIntent } from "@drift/strategies";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import { eq, sql } from "drizzle-orm";
 import { Redis } from "ioredis";
@@ -43,7 +44,12 @@ import type {
 
 const SHARDS = 4;
 const rules = { tickSize: "0.01", stepSize: "0.01", minQuantity: "0.01", minNotional: "1" };
-const log = { info: () => undefined, warn: () => undefined, error: () => undefined };
+/** Câu log của engine (chỉ `msg`), để test kiểm đường xử lý. */
+const logged: string[] = [];
+const keep = (_obj: unknown, msg?: string) => {
+  if (typeof msg === "string") logged.push(msg);
+};
+const log = { info: keep, warn: keep, error: () => undefined };
 const MARKET = "NVDA-USD.P";
 
 /** Gateway giả chung cho hai sàn: nhớ lệnh nhận được và account của mỗi lời gọi. */
@@ -130,8 +136,49 @@ class FakeSodex extends Recorder<AccountRef> implements Gateway {
 
 class FakeOndo extends Recorder<OndoAccountRef> implements OndoGatewayApi {
   readonly marketsCancelled: string[][] = [];
+  /** Kết quả huỷ theo clOrdID (mặc định `ok`), như sàn trả. */
+  cancelResult: (clOrdID: string) => CancelResult = (clOrdID) => ({ clOrdID, outcome: "ok" });
+  /** Vị thế thật theo market; `positionsFail` = đọc lỗi. */
+  positions = new Map<string, { size: string; entryPrice: string }>();
+  positionsFail = false;
+  positionReads = 0;
+  /** Lệnh đang mở trên sàn theo market (lần quét cuối khi Stop, DEC-432); `openFail` = đọc lỗi. */
+  open = new Map<string, { clOrdID: string | null; market: string }[]>();
+  openFail = false;
+  openReads = 0;
+  /** Trade gần đây của account (đọc theo market). */
+  trades: (OrderTrade & { clOrdID: string })[] = [];
   constructor() {
     super((n) => n.toString(16).padStart(32, "0"));
+  }
+  override cancel(
+    a: OndoAccountRef,
+    list: readonly { clOrdID: string }[],
+  ): Promise<CancelResult[]> {
+    this.accounts.push(`${a.venue}:${a.id}`);
+    this.cancelled.push(...list.map((o) => o.clOrdID));
+    return Promise.resolve(list.map((o) => this.cancelResult(o.clOrdID)));
+  }
+  override readPositions(
+    a: OndoAccountRef,
+  ): Promise<Map<string, { size: string; entryPrice: string }>> {
+    this.accounts.push(`${a.venue}:${a.id}`);
+    this.positionReads += 1;
+    if (this.positionsFail) return Promise.reject(new Error("ondo positions read failed"));
+    return Promise.resolve(new Map(this.positions));
+  }
+  override recentTrades(a: OndoAccountRef): Promise<(OrderTrade & { clOrdID: string })[]> {
+    this.accounts.push(`${a.venue}:${a.id}`);
+    return Promise.resolve([...this.trades]);
+  }
+  openOrders(
+    a: OndoAccountRef,
+    market: string,
+  ): Promise<{ clOrdID: string | null; market: string }[]> {
+    this.accounts.push(`${a.venue}:${a.id}`);
+    this.openReads += 1;
+    if (this.openFail) return Promise.reject(new Error("ondo open orders read failed"));
+    return Promise.resolve([...(this.open.get(market) ?? [])]);
   }
   cancelMarkets(a: OndoAccountRef, markets: readonly string[]): Promise<CancelMarketResult[]> {
     this.accounts.push(`${a.venue}:${a.id}`);
@@ -680,6 +727,146 @@ describe("Market Making on Ondo (#677, DEC-423)", () => {
     expect(ondo.amends.slice(2).map((a) => a.version)).toEqual([1, 1]);
     expect(new Set(ondo.cancelled)).toEqual(new Set(first.map((o) => o.clOrdID)));
     expect(sodex.received).toEqual([]);
+    await e.stop();
+  });
+
+  const ledgerOf = async (botId: string) => {
+    const [rt] = await db
+      .select({ state: botRuntime.state })
+      .from(botRuntime)
+      .where(eq(botRuntime.botId, botId));
+    return (rt?.state as { ledger?: { position: string; fees: string } } | undefined)?.ledger;
+  };
+
+  /** Bot Market Making Ondo đã báo giá (hai lệnh GTX đang nằm sổ giả). */
+  async function quotingMaker() {
+    const sodex = new FakeSodex();
+    const ondo = new FakeOndo();
+    const md = new FakeOndoMarket();
+    const { botId, accountId } = await seedOndoMaker();
+    const e = makeEngine(sodex, ondo, true, "w1", md);
+    md.lastPrice = { price: "100.00", at: clock };
+    md.top = { bid: "99.98", ask: "100.02", at: clock };
+    await seconds(e, md, 6);
+    const bid = ondo.received.find((o) => o.tag.startsWith("vm:") && o.side === "buy");
+    if (bid === undefined) throw new Error("no bid quoted");
+    expect((await botOf(botId))?.state).toBe("running");
+    return { sodex, ondo, md, e, botId, accountId, bid };
+  }
+
+  async function stopUntilDone(e: Engine, botId: string, ticks = 6) {
+    for (let i = 0; i < ticks && (await botOf(botId))?.state !== "stopped"; i += 1) {
+      clock += 6_000;
+      await e.tick();
+    }
+  }
+
+  it("books the fill when Ondo answers a cancel with order_already_fully_filled (DEC-432)", async () => {
+    const { ondo, e, botId, bid } = await quotingMaker();
+    const orderId = (ondo.book.get(bid.clOrdID) as { orderId: string }).orderId;
+    // Lệnh mua đã khớp hết trên Ondo trước khi bot xin huỷ; tin khớp qua WS chưa tới.
+    ondo.book.set(bid.clOrdID, {
+      status: "filled",
+      filledQty: bid.quantity,
+      avgPrice: bid.price ?? "99.99",
+      orderId,
+    });
+    // Lịch sử khớp chưa có trade này (lưới an toàn fill của Market Making không thấy): chỉ lần tra `client:<id>` biết.
+    ondo.trades = [];
+    ondo.cancelResult = (clOrdID) =>
+      clOrdID === bid.clOrdID
+        ? { clOrdID, outcome: "ended", final: "filled", code: "order_already_fully_filled" }
+        : { clOrdID, outcome: "ok" };
+    // Lệnh vừa được nhận (< CANCEL_NOT_BOOKED.windowMs): trước đây câu trả lời bị hiểu là "chưa vào sổ", huỷ lại sau,
+    // và Stop quyết định lệnh đóng theo sổ cái chưa có fill này.
+    await db
+      .update(orders)
+      .set({ ackedAt: new Date(clock) })
+      .where(eq(orders.clOrdId, bid.clOrdID));
+    await db.update(bots).set({ state: "stopping" }).where(eq(bots.id, botId));
+    logged.length = 0;
+    clock += 1_000;
+    await e.tick();
+    expect(logged).toContain("cancel: order already ended on the exchange; reading its fills");
+    expect(logged).not.toContain(
+      "cancel: order not on the SoDEX book yet; cancelling again shortly",
+    );
+    const row = (await ordersOf(botId)).find((o) => o.clOrdId === bid.clOrdID);
+    expect(row?.status).toBe("filled");
+    expect(Number(row?.filledSize)).toBe(Number(bid.quantity));
+    // Fill vào sổ cái của chiến lược (trước đây: "not on the book yet", huỷ lại, sổ cái lệch vị thế thật).
+    expect(Number((await ledgerOf(botId))?.position)).toBe(Number(bid.quantity));
+    await stopUntilDone(e, botId);
+    expect((await botOf(botId))?.state).toBe("stopped");
+    // Không huỷ lại lệnh đã khớp.
+    expect(ondo.cancelled.filter((id) => id === bid.clOrdID)).toHaveLength(1);
+    await e.stop();
+  });
+
+  it("closes the real Ondo position on Stop with close, and waits when it cannot read it (DEC-432)", async () => {
+    const { ondo, e, botId } = await quotingMaker();
+    expect(Number((await ledgerOf(botId))?.position ?? "0")).toBe(0);
+    // Sổ cái nói phẳng, Ondo còn short 0.5 (sự cố 2026-12-09).
+    ondo.positions.set(MARKET, { size: "-0.5", entryPrice: "100" });
+    ondo.positionsFail = true;
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    clock += 6_000;
+    await e.tick();
+    // Không đọc được vị thế: không đóng mù, bot giữ `stopping`.
+    expect((await botOf(botId))?.state).toBe("stopping");
+    expect(ondo.received.filter((o) => o.tag === "close")).toEqual([]);
+    ondo.positionsFail = false;
+    await stopUntilDone(e, botId);
+    const closes = ondo.received.filter((o) => o.tag === "close");
+    expect(closes.map((o) => [o.side, o.type, o.quantity, o.reduceOnly, o.timeInForce])).toEqual([
+      ["buy", "market", "0.5", true, "IOC"],
+    ]);
+    expect((await botOf(botId))?.state).toBe("stopped");
+    await e.stop();
+  });
+
+  it("sweeps the bot's own resting Ondo orders before Stop ends and keeps the dead man's switch armed (DEC-432)", async () => {
+    const { ondo, e, botId, accountId } = await quotingMaker();
+    const orphan = `${clOrdPrefix(botId)}9-zzzz-0`;
+    ondo.open.set(MARKET, [
+      { clOrdID: orphan, market: MARKET },
+      // Lệnh không phải của bot (không cùng tiền tố / không có client id): không đụng tới.
+      { clOrdID: "dzzzzzz-1-abc-0", market: MARKET },
+      { clOrdID: null, market: MARKET },
+    ]);
+    await db.update(bots).set({ state: "stopping" }).where(eq(bots.id, botId));
+    clock += 6_000;
+    await e.tick();
+    expect(ondo.marketsCancelled).toContainEqual([MARKET]);
+    expect(ondo.cancelled).toContain(orphan);
+    expect(ondo.cancelled).not.toContain("dzzzzzz-1-abc-0");
+    expect((await botOf(botId))?.state).toBe("stopping");
+    expect(e.activeOndoAccounts().find((x) => x.account.id === accountId)?.deadMan).toBe(true);
+    // Đọc lỗi: vẫn chờ.
+    ondo.openFail = true;
+    clock += 6_000;
+    await e.tick();
+    expect((await botOf(botId))?.state).toBe("stopping");
+    // Sổ sạch ở lần đọc sau: Stop kết thúc.
+    ondo.openFail = false;
+    ondo.open.set(MARKET, [{ clOrdID: "dzzzzzz-1-abc-0", market: MARKET }]);
+    await stopUntilDone(e, botId);
+    expect((await botOf(botId))?.state).toBe("stopped");
+    expect(e.activeOndoAccounts().find((x) => x.account.id === accountId)?.deadMan).toBe(false);
+    await e.stop();
+  });
+
+  it("feeds the real Ondo position to Market Making on the position check (DEC-306, DEC-432)", async () => {
+    const { ondo, md, e, botId } = await quotingMaker();
+    ondo.positions.set(MARKET, { size: "0.3", entryPrice: "100" });
+    const before = ondo.positionReads;
+    await seconds(e, md, 31);
+    expect(ondo.positionReads).toBeGreaterThan(before);
+    const [rt] = await db
+      .select({ state: botRuntime.state })
+      .from(botRuntime)
+      .where(eq(botRuntime.botId, botId));
+    expect((rt?.state as { sodexPosition?: { size: string } }).sodexPosition?.size).toBe("0.3");
     await e.stop();
   });
 

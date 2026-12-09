@@ -1474,13 +1474,42 @@ function stepCounted(
           {
             type: "log",
             decision: "Order requests",
-            why: `Last ${String(Math.round(span / 1000))} s: ${String(n)} requests to SoDEX (new orders and cancels). Longest gap between quotes: ${(longest / 1000).toFixed(1)} s.`,
+            why: `Last ${String(Math.round(span / 1000))} s: ${String(n)} requests to ${ctx.venueOpts?.venueName ?? "SoDEX"} (new orders and cancels). Longest gap between quotes: ${(longest / 1000).toFixed(1)} s.`,
           },
         ]
       : [];
   return {
     actions: [...r.actions, ...log],
     state: { ...r.state, reqWin: { since: e.at, n: 0, gap: 0 } },
+  };
+}
+
+/** Fill của lệnh không còn trong `orders` (DEC-432): chỉ vào sổ cái và khối lượng, không đặt / huỷ gì. */
+function lateFill(
+  s: VolumeMakerState,
+  e: Extract<StrategyEvent, { type: "fill" }>,
+): StepResult<VolumeMakerState> {
+  const qty = dec(e.quantity);
+  if (e.side === undefined || !qty.gt(0)) return { actions: [], state: s };
+  const ledger = applyFill(s.ledger, e.side, e.price, qty, e.fee);
+  const notional = dec(e.price).mul(qty);
+  const inv = dec(ledger.position)
+    .mul(s.mid ?? e.price)
+    .abs();
+  return {
+    actions: [],
+    state: {
+      ...s,
+      ledger,
+      volume: dec(s.volume).add(notional).toString(),
+      makerVolume: dec(s.makerVolume).add(notional).toString(),
+      maxInventory: Decimal.max(s.maxInventory, inv).toString(),
+      // Vị thế vừa đổi: báo giá lại (lệnh đóng theo vị thế mới); độ lệch với sàn phải thấy lại từ đầu (#497).
+      requoteDue: s.phase === "running",
+      drift: null,
+      positionSuspectAt: null,
+      lastFillAt: e.at,
+    },
   };
 }
 
@@ -1611,7 +1640,10 @@ function stepCore(
     }
     case "fill": {
       const o = s.orders[e.clOrdID];
-      if (o === undefined) return { actions: [], state: s };
+      // Lệnh chiến lược đã thôi theo dõi (đã dọn sau VM_KEEP_DONE_MS, hoặc lệnh `unknown` được đối soát muộn) vẫn là lệnh
+      // của bot: engine gửi chiều lệnh từ dòng `orders` và chỉ phần khối lượng chưa ghi (theo `filledSize`, mỗi phần một
+      // lần), nên nhận vào sổ cái thay vì bỏ (DEC-432; trước đây sổ cái lệch vị thế thật). Không có chiều (sim cũ): bỏ như cũ.
+      if (o === undefined) return lateFill(s, e);
       const cap = remaining(o);
       const qty = Decimal.min(cap, e.quantity);
       if (!qty.gt(0)) return { actions: [], state: s };
@@ -1653,7 +1685,7 @@ function stepCore(
         const closed: VolumeMakerState = { ...state, dustHold: null };
         const log: StrategyAction = {
           type: "log",
-          decision: `Closed a small leftover position of ${o.qty} ${c.market.split("-")[0] ?? c.market} at market (below the SoDEX minimum), so quoting can continue.`,
+          decision: `Closed a small leftover position of ${o.qty} ${c.market.split("-")[0] ?? c.market} at market (below the ${ctx.venueOpts?.venueName ?? "SoDEX"} minimum), so quoting can continue.`,
           why: `Market IOC reduce-only ${o.side} ${o.qty} ${c.market}.`,
         };
         return guards(c, closed, ctx, e.at) ?? { actions: [log], state: closed };
@@ -1741,8 +1773,8 @@ function stepCore(
         if (first)
           actions.push({
             type: "log",
-            decision: "Checking the position on SoDEX",
-            why: "SoDEX rejected a reduce-only close because it has no position, so the bot's position may be wrong. Close orders stay reduce-only.",
+            decision: `Checking the position on ${ctx.venueOpts?.venueName ?? "SoDEX"}`,
+            why: `${ctx.venueOpts?.venueName ?? "SoDEX"} rejected a reduce-only close because it has no position, so the bot's position may be wrong. Close orders stay reduce-only.`,
           });
         // Lần đọc lại vẫn chưa giải quyết được: không lặp vô hạn, giữ lệnh mới và báo người dùng.
         if (stuckNow)
@@ -1750,7 +1782,7 @@ function stepCore(
             {
               type: "log",
               decision: "Position needs a check",
-              why: `SoDEX rejected ${String(n)} reduce-only closes because it has no position, and fresh reads have not settled it. New orders are on hold until the bot's position and SoDEX are both flat, or you resume the bot.`,
+              why: `${ctx.venueOpts?.venueName ?? "SoDEX"} rejected ${String(n)} reduce-only closes because it has no position, and fresh reads have not settled it. New orders are on hold until the bot's position and ${ctx.venueOpts?.venueName ?? "SoDEX"} are both flat, or you resume the bot.`,
             },
             { type: "flag", needsAttention: true },
           );
@@ -1900,10 +1932,10 @@ function stepCore(
         actions: [
           {
             type: "log",
-            decision: "Position re-synced from SoDEX",
+            decision: `Position re-synced from ${ctx.venueOpts?.venueName ?? "SoDEX"}`,
             why: confirmedRead
-              ? `SoDEX rejected a close because it had no position; a fresh read shows ${e.size}, the bot had ${s.ledger.position}.`
-              : `SoDEX position ${e.size} differed from the bot's ${s.ledger.position} for ${String(Math.round(VM_DRIFT_ADOPT_MS / 1000))} s.`,
+              ? `${ctx.venueOpts?.venueName ?? "SoDEX"} rejected a close because it had no position; a fresh read shows ${e.size}, the bot had ${s.ledger.position}.`
+              : `${ctx.venueOpts?.venueName ?? "SoDEX"} position ${e.size} differed from the bot's ${s.ledger.position} for ${String(Math.round(VM_DRIFT_ADOPT_MS / 1000))} s.`,
           },
           { type: "flag", needsAttention: true },
         ],
