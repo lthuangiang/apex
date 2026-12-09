@@ -248,25 +248,26 @@ export type OndoFill = z.infer<typeof ondoFillSchema>;
 
 /** BatchAddOrderRes: có thể thành công một phần (spec: "Some orders may succeed while others fail"). */
 export const ondoBatchPlaceResultSchema = z.object({
-  addedOrders: z.array(ondoOrderSchema).optional(),
+  // Ondo có thể trả `null` thay cho mảng rỗng: coi như không có.
+  addedOrders: z.array(ondoOrderSchema).nullish(),
   failedOrders: z
     .array(
       z.object({
-        order: z.object({ clientOrderId: z.string().optional() }).optional(),
-        error: z.string().optional(),
-        errorCode: z.string().optional(),
+        order: z.object({ clientOrderId: z.string().nullish() }).nullish(),
+        error: z.string().nullish(),
+        errorCode: z.string().nullish(),
       }),
     )
-    .optional(),
+    .nullish(),
 });
 export type OndoBatchPlaceResult = z.infer<typeof ondoBatchPlaceResultSchema>;
 
 /** BatchCancelResult. */
 export const ondoBatchCancelResultSchema = z.object({
-  successfulCancels: z.array(ondoOrderSchema).optional(),
+  successfulCancels: z.array(ondoOrderSchema).nullish(),
   failedCancels: z
-    .array(z.object({ orderId: z.string().optional(), errorCode: z.string().optional() }))
-    .optional(),
+    .array(z.object({ orderId: z.string().nullish(), errorCode: z.string().nullish() }))
+    .nullish(),
 });
 export type OndoBatchCancelResult = z.infer<typeof ondoBatchCancelResultSchema>;
 

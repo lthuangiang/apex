@@ -105,7 +105,13 @@ export type OndoWriteOutcome<T> =
       retryAfterMs?: number;
     }
   /** Không biết Ondo đã nhận hay chưa: đối soát trước khi gửi lại bất cứ thứ gì. */
-  | { outcome: "unknown"; reason: OndoUnknownReason; status?: number };
+  | {
+      outcome: "unknown";
+      reason: OndoUnknownReason;
+      status?: number;
+      /** `invalid_response` vì `result` sai schema: đường dẫn field + mã lỗi zod (không bao giờ có giá trị), để log. */
+      issues?: string[];
+    };
 
 export interface OndoPage<T> {
   items: T[];
@@ -863,8 +869,18 @@ export class OndoRestClient {
     const result = schema.safeParse(env.result);
     if (!result.success) {
       // Ondo đã nhận (2xx) nhưng không đọc được kết quả: đối soát, không coi là thành công hay thất bại.
-      return { outcome: "unknown", reason: "invalid_response", status: res.status };
+      return {
+        outcome: "unknown",
+        reason: "invalid_response",
+        status: res.status,
+        issues: schemaIssues(result.error),
+      };
     }
     return { outcome: "ok", result: result.data };
   }
+}
+
+/** Lỗi zod → "đường.dẫn:mã" (tối đa 10), không kèm giá trị nhận được. */
+export function schemaIssues(error: z.ZodError): string[] {
+  return error.issues.slice(0, 10).map((i) => `${i.path.join(".") || "(root)"}:${i.code}`);
 }

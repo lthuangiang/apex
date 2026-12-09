@@ -285,6 +285,35 @@ describe("OndoGateway submit", () => {
     ]);
   });
 
+  it("reads a batch result whose failedOrders is null (Ondo returns null, not [])", async () => {
+    const { gw } = setup(() =>
+      ok({
+        addedOrders: [
+          order({ clientOrderId: "c1" }),
+          order({ orderId: "o2", clientOrderId: "c2" }),
+        ],
+        failedOrders: null,
+      }),
+    );
+    expect(await gw.submit(ACCOUNT, [limit("c1"), limit("c2", { side: "sell" })])).toEqual([
+      { clOrdID: "c1", outcome: "ok", orderId: ID },
+      { clOrdID: "c2", outcome: "ok", orderId: "o2" },
+    ]);
+  });
+
+  it("logs schema issue paths (never values) when a batch result cannot be read", async () => {
+    const warns: Record<string, unknown>[] = [];
+    const { gw } = setup(() => ok({ addedOrders: [{ orderId: 5 }] }), {
+      warn: (o: Record<string, unknown>) => warns.push(o),
+    });
+    const res = await gw.submit(ACCOUNT, [limit("c1"), limit("c2", { side: "sell" })]);
+    expect(res.every((r) => r.outcome === "unknown")).toBe(true);
+    expect(warns[0]?.issues).toEqual(
+      expect.arrayContaining(["addedOrders.0.orderId:invalid_type"]),
+    );
+    expect(JSON.stringify(warns)).not.toContain("5");
+  });
+
   it("splits more than 20 orders into batches of 20", async () => {
     const { gw, calls } = setup((c) =>
       ok({
