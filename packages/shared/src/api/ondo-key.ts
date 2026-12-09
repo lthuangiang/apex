@@ -69,6 +69,10 @@ export const ondoMarketSchema = z.object({
   market: z.string(),
   disabled: z.boolean(),
   maxLeverage: z.string().nullable(),
+  /** Giá khớp gần nhất (`md:last`, null khi chưa có / cũ hơn 60 s); bản cũ của API không có field này. */
+  last: z.string().nullable().optional(),
+  /** Tick của market, để định dạng giá. */
+  tickSize: z.string().nullable().optional(),
   spreadBps: z.string().nullable(),
   bidDepth: z.string().nullable(),
   askDepth: z.string().nullable(),

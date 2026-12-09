@@ -8,6 +8,7 @@ import {
   isMarketDataStale,
   type MdDepthValue,
   type MdInstrumentValue,
+  type MdPriceValue,
   type OndoMarket,
   type OndoMarketList,
 } from "@drift/shared";
@@ -29,6 +30,8 @@ export interface OndoMarketsDeps {
   markets: () => Promise<string[]>;
   instrument: (market: string) => Promise<MdInstrumentValue | null>;
   depth: (market: string) => Promise<MdDepthValue | null>;
+  /** Giá khớp gần nhất (`md:last:ondo:<SYM>`), cho chữ phụ của ô chọn market. */
+  lastPrice: (market: string) => Promise<MdPriceValue | null>;
 }
 
 /** Sổ lệnh cũ hơn mức này coi như không có (không hiện số cũ như số mới). */
@@ -93,9 +96,10 @@ export async function listOndoMarkets(
           );
   const rows = await Promise.all(
     symbols.map(async (market): Promise<OndoMarket | null> => {
-      const [instr, depth] = await Promise.all([
+      const [instr, depth, last] = await Promise.all([
         deps.instrument(market).catch(() => null),
         deps.depth(market).catch(() => null),
+        deps.lastPrice(market).catch(() => null),
       ]);
       if (instr === null) return null;
       const h = holders.find((x) => x.market === market);
@@ -104,6 +108,8 @@ export async function listOndoMarkets(
         market,
         disabled: instr.disabled,
         maxLeverage: instr.maxLeverage,
+        tickSize: instr.tickSize,
+        last: last === null || isMarketDataStale(last.at, now, DEPTH_FRESH_MS) ? null : last.price,
         ...bookStats(depth, now),
         takenBy: h === undefined ? null : { botId: h.id, mine, name: mine ? h.name : null },
       };

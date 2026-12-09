@@ -453,6 +453,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     markets: om?.markets ?? (() => Promise.resolve([])),
     instrument: om?.instrument ?? (() => Promise.resolve(null)),
     depth: om?.depth ?? (() => Promise.resolve(null)),
+    lastPrice: om?.lastPrice ?? (() => Promise.resolve(null)),
   });
   const tg = deps.telegram;
   registerTelegramRoutes(app, {

@@ -4,6 +4,7 @@ import {
   type ArbFit,
   type FundingStats,
   type MarketList,
+  type OndoMarket,
 } from "@drift/shared";
 
 import { formatAmount, stepDecimals } from "../../lib/format";
@@ -165,4 +166,46 @@ export function rankArbChoices(
       hours(a) - hours(b) ||
       popularFirst(a.asset, b.asset),
   );
+}
+
+/** Phần base của mã Ondo (`BTC-USD.P` → `BTC`). */
+export function ondoBase(market: string): string {
+  return market.split("-")[0] ?? market;
+}
+
+/**
+ * Item cho ô chọn market Ondo Perps (#678): cùng cách xếp với `marketItems` của SoDEX, gồm nhóm "Popular" (BTC, ETH,
+ * SOL) rồi A→Z, và chữ phụ là giá khớp gần nhất. Market bị Ondo tắt hoặc đã có bot team giữ (trừ market đang chọn)
+ * thì không chọn được, chữ phụ ghi lý do (`taken`).
+ */
+export function ondoMarketItems(
+  markets: readonly OndoMarket[],
+  current: string,
+  labels: { popular: string; all: string; taken: (m: OndoMarket) => string | undefined },
+): PickItem[] {
+  const rank = (m: OndoMarket) =>
+    POPULAR_BASES.indexOf(ondoBase(m.market) as (typeof POPULAR_BASES)[number]);
+  const sorted = [...markets].sort((a, b) => a.market.localeCompare(b.market));
+  const item = (m: OndoMarket, group: string): PickItem => {
+    const locked = m.market !== current && (m.disabled || m.takenBy !== null);
+    const price =
+      m.last == null
+        ? undefined
+        : formatAmount(m.last, m.tickSize == null ? undefined : stepDecimals(m.tickSize))?.text;
+    return {
+      value: m.market,
+      label: m.market,
+      secondary: m.takenBy === null ? price : labels.taken(m),
+      group,
+      keys: [ondoBase(m.market)],
+      ...(locked ? { disabled: true } : {}),
+    };
+  };
+  return [
+    ...sorted
+      .filter((m) => rank(m) >= 0)
+      .sort((a, b) => rank(a) - rank(b))
+      .map((m) => item(m, labels.popular)),
+    ...sorted.filter((m) => rank(m) < 0).map((m) => item(m, labels.all)),
+  ];
 }

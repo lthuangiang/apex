@@ -164,6 +164,8 @@ describe("GET /api/v1/team/venues/ondo/markets (#678)", () => {
     expect(mine.items.find((m) => m.market === NVDA)).toMatchObject({
       takenBy: null,
       spreadBps: "2",
+      last: "180",
+      tickSize: "0.01",
       bidDepth: "1499.8",
       askDepth: "2000.2",
     });

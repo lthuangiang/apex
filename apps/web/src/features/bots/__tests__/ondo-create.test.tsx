@@ -195,10 +195,13 @@ describe("Create bot on Ondo Perps for team (#678)", () => {
     const [dram] = within(table).getAllByRole("button", { name: "Use DRAM-USD.P" });
     if (dram === undefined) throw new Error("no DRAM-USD.P row");
     await userEvent.click(dram);
-    const select = screen.getByRole("combobox", { name: /Contract|Market/ });
-    expect(select).toHaveValue("DRAM-USD.P");
-    const taken = within(select).getByRole("option", { name: /MSTR-USD\.P/ });
-    expect(taken).toBeDisabled();
+    const input = screen.getByRole("combobox", { name: /Contract|Market/ });
+    expect(input).toHaveValue("DRAM-USD.P");
+    // Cùng ô tìm kiếm với SoDEX: market đã có bot team giữ thì không chọn được, chữ phụ ghi lý do.
+    await userEvent.clear(input);
+    await userEvent.type(input, "MSTR");
+    const taken = screen.getByRole("option", { name: /MSTR-USD\.P/ });
+    expect(taken).toHaveAttribute("aria-disabled", "true");
   });
 
   it("adds no extra field on an Ondo Volume Builder (DEC-426: no weekly cost cap input)", async () => {
@@ -227,20 +230,25 @@ describe("Ondo market pick clamps leverage (DEC-431)", () => {
     await userEvent.type(leverageInput(), v);
   };
 
-  it("from the Contract select", async () => {
+  it("from the Contract search box", async () => {
     page.ondoTeam = true;
     page.keys = [KEY];
     show("volume_maker");
     await pickOndo();
     await screen.findByTestId("ondo-markets");
     await setLeverage("8");
-    const select = screen.getByRole("combobox", { name: /Contract|Market/ });
-    await userEvent.selectOptions(select, "NVDA-USD.P");
-    expect(select).toHaveValue("NVDA-USD.P");
+    const input = screen.getByRole("combobox", { name: /Contract|Market/ });
+    const choose = async (q: string, name: RegExp) => {
+      await userEvent.clear(input);
+      await userEvent.type(input, q);
+      await userEvent.click(screen.getByRole("option", { name }));
+    };
+    await choose("NVDA", /^NVDA-USD\.P/);
+    expect(input).toHaveValue("NVDA-USD.P");
     expect(leverageInput()).toHaveValue("3");
     // Đòn bẩy dưới max thì giữ nguyên.
     await setLeverage("2");
-    await userEvent.selectOptions(select, "DRAM-USD.P");
+    await choose("DRAM", /^DRAM-USD\.P/);
     expect(leverageInput()).toHaveValue("2");
   });
 
