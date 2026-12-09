@@ -378,6 +378,43 @@ describe("OndoGateway cancel / lookup / amend", () => {
     ]);
   });
 
+  it("maps an already-filled / already-cancelled answer to a final outcome, not a retry (DEC-432)", async () => {
+    let n = 0;
+    const { gw } = setup(() => {
+      n += 1;
+      return n === 1
+        ? fail(400, "order_already_fully_filled")
+        : n === 2
+          ? fail(400, "order_already_canceled")
+          : fail(400, "order_is_busy");
+    });
+    const ref = (id: string) => ({ clOrdID: id, market: "NVDA-USD.P", engine: "perps" as const });
+    expect(await gw.cancel(ACCOUNT, [ref("c1"), ref("c2"), ref("c3")])).toEqual([
+      { clOrdID: "c1", outcome: "ended", final: "filled", code: "order_already_fully_filled" },
+      { clOrdID: "c2", outcome: "ended", final: "cancelled", code: "order_already_canceled" },
+      // Mã khác vẫn là từ chối của chính lệnh như trước.
+      { clOrdID: "c3", outcome: "rejected", code: "order_is_busy" },
+    ]);
+  });
+
+  it("reads open orders of a market for the stop sweep (read only, every page)", async () => {
+    const { gw, calls } = setup(() =>
+      ok([
+        order({ status: "open", clientOrderId: "dabc123-1-ff-0" }),
+        order({ status: "open", clientOrderId: undefined }),
+      ]),
+    );
+    expect(await gw.openOrders(ACCOUNT, "NVDA-USD.P")).toEqual([
+      { clOrdID: "dabc123-1-ff-0", market: "NVDA-USD.P" },
+      { clOrdID: null, market: "NVDA-USD.P" },
+    ]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.method).toBe("GET");
+    expect(calls[0]?.path).toMatch(/^\/v1\/perps\/orders\?/);
+    expect(calls[0]?.path).toContain("status=open");
+    expect(calls[0]?.path).toContain("market=NVDA-USD.P");
+  });
+
   it("cancels every order of each market with cancelAllOrders", async () => {
     const { gw, calls } = setup(() => ok(null));
     expect(await gw.cancelMarkets(ACCOUNT, ["NVDA-USD.P", "NVDA-USD.P", "AAPL-USD.P"])).toEqual([

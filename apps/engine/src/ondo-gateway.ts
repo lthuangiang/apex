@@ -57,6 +57,14 @@ export const OndoLocalReject = {
 
 /** Mã lỗi Ondo dùng để phân nhánh (rest-spec error_code). */
 const ORDER_NOT_FOUND = "order_not_found";
+/**
+ * Huỷ một lệnh đã kết thúc trên Ondo (mã thấy trong log engine 2026-12-09, DEC-432; rest-spec không liệt kê mã lỗi). Không
+ * phải "chưa vào sổ": lệnh đã khớp hết / đã huỷ, engine đọc fill ngay thay vì huỷ lại.
+ */
+export const ONDO_CANCEL_ENDED: Readonly<Record<string, "filled" | "cancelled">> = {
+  order_already_fully_filled: "filled",
+  order_already_canceled: "cancelled",
+};
 export const AMEND_VERSION_MISMATCH = "amend_version_mismatch";
 
 export interface OndoGatewayDeps {
@@ -374,6 +382,13 @@ export class OndoGateway implements OndoGatewayApi {
         });
       else if (res.errorCode === ORDER_NOT_FOUND)
         out.push({ clOrdID: o.clOrdID, outcome: "not_found" });
+      else if (ONDO_CANCEL_ENDED[res.errorCode] !== undefined)
+        out.push({
+          clOrdID: o.clOrdID,
+          outcome: "ended",
+          final: ONDO_CANCEL_ENDED[res.errorCode] ?? "cancelled",
+          code: res.errorCode,
+        });
       else if (res.status === 429 || res.status === 401 || res.status === 403)
         out.push({
           clOrdID: o.clOrdID,
@@ -419,6 +434,16 @@ export class OndoGateway implements OndoGatewayApi {
       );
     }
     return out;
+  }
+
+  /** Lệnh đang mở của account trên market (đọc hết trang, chỉ đọc). Lỗi đọc ném lên: caller không đoán (DEC-432). */
+  async openOrders(
+    account: OndoAccountRef,
+    market: string,
+  ): Promise<{ clOrdID: string | null; market: string }[]> {
+    refuse(account);
+    const list = await this.deps.clientFor(account).getOpenOrders(market);
+    return list.map((o) => ({ clOrdID: o.clientOrderId ?? null, market: o.market }));
   }
 
   /**

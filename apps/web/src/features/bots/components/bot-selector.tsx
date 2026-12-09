@@ -1051,6 +1051,7 @@ function Row({
           reasonCode: full.reasonCode,
           strategy: full.strategy,
           mode: full.mode,
+          venue: full.venue,
           stopDetail: full.stopDetail,
         })
       : attention

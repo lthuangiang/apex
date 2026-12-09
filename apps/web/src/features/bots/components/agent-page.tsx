@@ -144,6 +144,7 @@ export function AgentPage({ botId }: { botId?: string }) {
           reasonCode: text,
           strategy: bot?.strategy,
           mode: bot?.mode,
+          venue: bot?.venue,
           stopDetail:
             eventId !== undefined && eventId === currentStopEvent ? bot?.stopDetail : null,
         })

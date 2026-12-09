@@ -131,6 +131,7 @@ export {
   VF_WEEKLY_CAP_DECISION,
   volumeFarm,
   XSTOP_NOT_SET,
+  xstopNotSet,
   xstopNotSetWhy,
   type VolumeFarmState,
 } from "./volume-farm";

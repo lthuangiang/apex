@@ -484,3 +484,43 @@ describe("Market Making does not loop forever on 'position not found' (#497)", (
     expect(placedIn(resumed.all)).toBeGreaterThan(0);
   });
 });
+
+describe("Market Making re-sync names the venue (DEC-432)", () => {
+  it("says Ondo Perps on an Ondo bot", () => {
+    const c = cfg();
+    const named: StepContext = { ...ctx, venueOpts: { venueName: "Ondo Perps" } };
+    let s: VolumeMakerState = volumeMaker.initialState(c);
+    const all: StrategyAction[] = [];
+    for (const e of [
+      { type: "tick", at: 0, market: "BTC-USD", price: "100000" },
+      {
+        type: "positionSync",
+        at: 1_000,
+        readAt: 1_000,
+        historyAt: 1_000,
+        market: "BTC-USD",
+        size: "0.005",
+        entryPrice: "100000",
+      },
+      {
+        type: "positionSync",
+        at: 40_000,
+        readAt: 40_000,
+        historyAt: 40_000,
+        market: "BTC-USD",
+        size: "0.005",
+        entryPrice: "100000",
+      },
+    ] as StrategyEvent[]) {
+      const r = volumeMaker.step(c, s, e, named);
+      s = r.state;
+      all.push(...r.actions);
+    }
+    const log = all.find(
+      (x): x is Extract<StrategyAction, { type: "log" }> =>
+        x.type === "log" && x.decision === "Position re-synced from Ondo Perps",
+    );
+    expect(log?.why).toMatch(/^Ondo Perps position 0\.005 differed from the bot's 0 for /);
+    expect(s.ledger.position).toBe("0.005");
+  });
+});

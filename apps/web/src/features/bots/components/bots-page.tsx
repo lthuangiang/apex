@@ -160,6 +160,7 @@ export function useStateLabel() {
             reasonCode: b.reasonCode,
             strategy: b.strategy,
             mode: b.mode,
+            venue: b.venue,
             stopDetail: b.stopDetail,
             ...extra,
           }),
