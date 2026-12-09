@@ -235,6 +235,15 @@ export class OndoGateway implements OndoGatewayApi {
       return { clOrdID: o.clOrdID, outcome: "ok", orderId: res.result.orderId };
     if (res.outcome === "rejected")
       return { clOrdID: o.clOrdID, outcome: "rejected", code: rejectCode(res), message: null };
+    this.deps.warn?.(
+      {
+        clOrdID: o.clOrdID,
+        reason: res.reason,
+        status: res.status ?? null,
+        issues: res.issues ?? null,
+      },
+      "ondo place result unknown",
+    );
     return { clOrdID: o.clOrdID, outcome: "unknown" };
   }
 
@@ -256,7 +265,12 @@ export class OndoGateway implements OndoGatewayApi {
     }
     if (res.outcome === "unknown") {
       this.deps.warn?.(
-        { reason: res.reason, status: res.status ?? null, orders: chunk.length },
+        {
+          reason: res.reason,
+          status: res.status ?? null,
+          orders: chunk.length,
+          issues: res.issues ?? null,
+        },
         "ondo batch place result unknown",
       );
       return chunk.map((o): SubmitResult => ({ clOrdID: o.clOrdID, outcome: "unknown" }));
@@ -274,7 +288,7 @@ export class OndoGateway implements OndoGatewayApi {
     const failed = new Map(
       (res.result.failedOrders ?? []).flatMap((x) => {
         const id = x.order?.clientOrderId;
-        return id === undefined ? [] : [[id, x.errorCode ?? x.error ?? ""] as const];
+        return id == null ? [] : [[id, x.errorCode ?? x.error ?? ""] as const];
       }),
     );
     return chunk.map((o): SubmitResult => {
@@ -353,7 +367,11 @@ export class OndoGateway implements OndoGatewayApi {
       }
       if (res.outcome === "ok") out.push({ clOrdID: o.clOrdID, outcome: "ok" });
       else if (res.outcome === "unknown")
-        out.push({ clOrdID: o.clOrdID, outcome: "unknown", detail: res.reason });
+        out.push({
+          clOrdID: o.clOrdID,
+          outcome: "unknown",
+          detail: res.issues === undefined ? res.reason : `${res.reason} ${res.issues.join(",")}`,
+        });
       else if (res.errorCode === ORDER_NOT_FOUND)
         out.push({ clOrdID: o.clOrdID, outcome: "not_found" });
       else if (res.status === 429 || res.status === 401 || res.status === 403)
