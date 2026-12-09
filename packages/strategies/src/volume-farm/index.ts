@@ -798,7 +798,7 @@ function tryEnter(
             {
               type: "log",
               decision: "Waiting",
-              why: "Waiting for a fresh SoDEX price before placing a post-only order.",
+              why: `Waiting for a fresh ${ctx.venueOpts?.venueName ?? "SoDEX"} price before placing a post-only order.`,
             },
           ],
           state: { ...s, lastSkip: code },

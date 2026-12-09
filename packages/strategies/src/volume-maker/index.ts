@@ -951,7 +951,7 @@ function quote(
       waitLogs.push({
         type: "log",
         decision: "Waiting",
-        why: "Waiting for a fresh SoDEX price before placing a post-only order.",
+        why: `Waiting for a fresh ${ctx.venueOpts?.venueName ?? "SoDEX"} price before placing a post-only order.`,
       });
       next = { ...next, staleWait: true };
     }
@@ -1424,6 +1424,9 @@ export function stepVolumeMaker(
   e: StrategyEvent,
   ctx: StepContext,
 ): StepResult<VolumeMakerState> {
+  // Sàn không nhận post-only kèm reduce-only (Ondo): lệnh đóng chỉ post-only ngay từ đầu, không chờ bị từ chối 2 lần.
+  if (ctx.venueOpts?.postOnlyReduceOnly === false && raw.closeReduceOnly)
+    raw = { ...raw, closeReduceOnly: false, closeRejects: 0 };
   const r = stepCounted(c, raw, e, ctx);
   // #230: snapshot báo giá trên các dòng Decisions về báo giá, chỉ khi engine ghi event. Chỉ gắn `payload` vào action
   // `log`, không đổi lệnh hay state.
@@ -1770,7 +1773,7 @@ function stepCore(
               {
                 type: "log",
                 decision: "Close orders sent post-only",
-                why: "SoDEX rejected reduce-only close orders; closing now without reduce-only, still capped by your position.",
+                why: `${ctx.venueOpts?.venueName ?? "SoDEX"} rejected reduce-only close orders; closing now without reduce-only, still capped by your position.`,
               },
             ],
             state,

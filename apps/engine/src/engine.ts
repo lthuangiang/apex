@@ -4054,7 +4054,13 @@ export class Engine {
         // Ondo (DEC-423): sửa giá lệnh đang nằm sổ khi giá chỉ đổi nhỏ. DEC-425: không bật `feedGate`, bot báo giá cả lúc
         // nguồn giá ngoài đóng; rủi ro gap do trần chi phí của bot (`costBudget`, BUDGET_DONE) chặn.
         ...(route.account.venue === Venue.ondo
-          ? { venueOpts: { amendMaxBp: ONDO_AMEND_MAX_BP } }
+          ? {
+              venueOpts: {
+                amendMaxBp: ONDO_AMEND_MAX_BP,
+                postOnlyReduceOnly: false,
+                venueName: ONDO_NAME,
+              },
+            }
           : {}),
       },
       awaitingFirstAck: bot.state === BotState.starting,
@@ -5457,7 +5463,9 @@ export class Engine {
             const sent = toSend.find((o) => o.clOrdID === res.clOrdID);
             this.#d.log.warn(
               { botId: r.botId, clOrdID: res.clOrdID, code: res.code, message: res.message },
-              r.paper ? "paper order rejected (simulated)" : "order rejected by SoDEX",
+              r.paper
+                ? "paper order rejected (simulated)"
+                : `order rejected by ${exchangeName(r.account)}`,
             );
             if (!r.paper) await this.#logReject(r, res.code, res.message, sent, at);
             // Đếm trước khi báo chiến lược: bước chiến lược có thể gửi tiếp lệnh mới trong cùng lượt.
