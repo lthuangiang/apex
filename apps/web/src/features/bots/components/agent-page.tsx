@@ -580,6 +580,7 @@ export function AgentPage({ botId }: { botId?: string }) {
                       vm={d.volumeMaker}
                       botName={d.bot.name}
                       market={botMarket(d.bot, names, tf("multiMarket"))}
+                      ondo={ondoBot}
                     />
                   </div>
                 )}
@@ -1045,10 +1046,13 @@ function VolumeMakerCard({
   vm,
   botName,
   market,
+  ondo = false,
 }: {
   vm: NonNullable<BotDetail["volumeMaker"]>;
   botName: string;
   market: string;
+  /** Bot Ondo Perps: ô phí sàn ghi "Ondo Perps trading fee" (#678). */
+  ondo?: boolean;
 }) {
   const t = useTranslations("agent");
   const tc = useTranslations("createBot.strategies");
@@ -1118,7 +1122,7 @@ function VolumeMakerCard({
           <dd className="m-0 font-bold">{vm.selfTradeBlocked}</dd>
         </div>
       </dl>
-      <VmCostBreakdown vm={vm} />
+      <VmCostBreakdown vm={vm} ondo={ondo} />
     </section>
   );
 }

@@ -7,6 +7,7 @@ import type { AccountRef, OndoAccountRef } from "../src/gateway";
 import { NotSentError } from "../src/http-gateway";
 import {
   OndoGateway,
+  type OndoGatewayDeps,
   OndoLocalReject,
   OndoVenueRefusedError,
   toOndoOrder,
@@ -34,7 +35,7 @@ interface Call {
 }
 type Reply = { status?: number; json?: unknown } | { throws: Error };
 
-function setup(route: (c: Call) => Reply) {
+function setup(route: (c: Call) => Reply, extra: Partial<OndoGatewayDeps> = {}) {
   const calls: Call[] = [];
   const fetch: FetchLike = (input, init) => {
     const url = new URL(input);
@@ -72,6 +73,7 @@ function setup(route: (c: Call) => Reply) {
       used.push(a);
       return client;
     },
+    ...extra,
   });
   return { gw, calls, signer, used };
 }
@@ -235,6 +237,52 @@ describe("OndoGateway submit", () => {
     expect(calls).toHaveLength(1);
     const sent = (calls[0]?.body?.orders ?? []) as { clientOrderId: string }[];
     expect(sent.map((o) => o.clientOrderId)).toEqual(["c1", "c2", "c3"]);
+  });
+
+  it("matches added orders without a clientOrderId by market, side, price and size (Ondo spec)", async () => {
+    const noId = (o: Record<string, unknown>) => {
+      const x: Record<string, unknown> = { ...order(o) };
+      delete x.clientOrderId;
+      return x;
+    };
+    const { gw } = setup(() =>
+      ok({
+        addedOrders: [
+          noId({ orderId: "ask-1", side: "sell", price: "130.60", size: "2.00" }),
+          noId({ orderId: "bid-1", side: "buy", price: "130.50", size: "2" }),
+        ],
+        failedOrders: [],
+      }),
+    );
+    const res = await gw.submit(ACCOUNT, [
+      limit("c1"),
+      limit("c2", { side: "sell", price: "130.6" }),
+    ]);
+    expect(res).toEqual([
+      { clOrdID: "c1", outcome: "ok", orderId: "bid-1" },
+      { clOrdID: "c2", outcome: "ok", orderId: "ask-1" },
+    ]);
+  });
+
+  it("keeps unknown when two sent orders look the same and Ondo gives no clientOrderId", async () => {
+    const warns: string[] = [];
+    const noId = (o: Record<string, unknown>) => {
+      const x: Record<string, unknown> = { ...order(o) };
+      delete x.clientOrderId;
+      return x;
+    };
+    const { gw } = setup(() => ok({ addedOrders: [noId({ orderId: "x" })], failedOrders: [] }), {
+      warn: (_o: Record<string, unknown>, msg: string) => warns.push(msg),
+    });
+    const res = await gw.submit(ACCOUNT, [limit("c1"), limit("c2")]);
+    expect(res).toEqual([
+      { clOrdID: "c1", outcome: "unknown" },
+      { clOrdID: "c2", outcome: "unknown" },
+    ]);
+    expect(warns).toEqual([
+      "ondo batch place: order not in the result",
+      "ondo batch place: order not in the result",
+    ]);
   });
 
   it("splits more than 20 orders into batches of 20", async () => {

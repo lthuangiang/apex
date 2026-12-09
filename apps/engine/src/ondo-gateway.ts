@@ -65,6 +65,43 @@ export interface OndoGatewayDeps {
    * limit). Signer của client là `httpOndoSigner` với fencing theo lease shard của account (main.ts).
    */
   clientFor(account: OndoAccountRef): OndoRestClient;
+  /** Log cảnh báo khi kết quả ghi không rõ (lý do, số lệnh; không bao giờ có giá trị của response hay payload ký). */
+  warn?: (obj: Record<string, unknown>, msg: string) => void;
+}
+
+/**
+ * Ondo có thể trả `addedOrders` không kèm `clientOrderId` (ví dụ trong spec BatchAddOrderRes). Khi đó khớp lệnh đã thêm
+ * với lệnh đã gửi theo market + chiều + giá + khối lượng; chỉ nhận khi đúng một lệnh gửi (chưa khớp) trùng và đúng một
+ * lệnh trả về trùng, mơ hồ thì để `unknown` cho đối soát (quy tắc 1.7, không đoán).
+ */
+export function matchAddedOrders(
+  chunk: readonly OrderIntent[],
+  added: readonly {
+    orderId: string;
+    clientOrderId?: string | undefined;
+    market: string;
+    side: string;
+    price: string;
+    size: string;
+  }[],
+): Map<string, string> {
+  const out = new Map<string, string>();
+  const same = (o: OrderIntent, x: (typeof added)[number]) =>
+    o.market === x.market &&
+    o.side === x.side &&
+    o.price !== undefined &&
+    dec(o.price).eq(dec(x.price)) &&
+    dec(o.quantity).eq(dec(x.size));
+  for (const x of added) if (x.clientOrderId !== undefined) out.set(x.clientOrderId, x.orderId);
+  const loose = added.filter((x) => x.clientOrderId === undefined);
+  for (const x of loose) {
+    const sent = chunk.filter((o) => !out.has(o.clOrdID) && same(o, x));
+    const twins = loose.filter((y) => sent[0] !== undefined && same(sent[0], y));
+    const only = sent[0];
+    if (sent.length === 1 && twins.length === 1 && only !== undefined)
+      out.set(only.clOrdID, x.orderId);
+  }
+  return out;
 }
 
 function refuse(account: { venue: string }): void {
@@ -217,8 +254,13 @@ export class OndoGateway implements OndoGatewayApi {
           : { clOrdID: o.clOrdID, outcome: "rejected", code: p.code, message: null },
       );
     }
-    if (res.outcome === "unknown")
+    if (res.outcome === "unknown") {
+      this.deps.warn?.(
+        { reason: res.reason, status: res.status ?? null, orders: chunk.length },
+        "ondo batch place result unknown",
+      );
       return chunk.map((o): SubmitResult => ({ clOrdID: o.clOrdID, outcome: "unknown" }));
+    }
     if (res.outcome === "rejected") {
       const code = rejectCode(res);
       return chunk.map((o): SubmitResult => ({
@@ -228,11 +270,7 @@ export class OndoGateway implements OndoGatewayApi {
         message: null,
       }));
     }
-    const added = new Map(
-      (res.result.addedOrders ?? []).flatMap((x) =>
-        x.clientOrderId === undefined ? [] : [[x.clientOrderId, x.orderId] as const],
-      ),
-    );
+    const added = matchAddedOrders(chunk, res.result.addedOrders ?? []);
     const failed = new Map(
       (res.result.failedOrders ?? []).flatMap((x) => {
         const id = x.order?.clientOrderId;
@@ -251,6 +289,17 @@ export class OndoGateway implements OndoGatewayApi {
           message: null,
         };
       // Ondo không nói gì về lệnh này: không đoán, đối soát theo `client:<id>`.
+      this.deps.warn?.(
+        {
+          clOrdID: o.clOrdID,
+          added: res.result.addedOrders?.length ?? 0,
+          addedWithClientId: (res.result.addedOrders ?? []).filter(
+            (x) => x.clientOrderId !== undefined,
+          ).length,
+          failed: res.result.failedOrders?.length ?? 0,
+        },
+        "ondo batch place: order not in the result",
+      );
       return { clOrdID: o.clOrdID, outcome: "unknown" };
     });
   }
