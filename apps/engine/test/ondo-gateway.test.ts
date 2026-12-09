@@ -153,6 +153,22 @@ describe("toOndoOrder", () => {
   });
 });
 
+describe("toOndoOrder reduce-only (DEC-430)", () => {
+  it("never sends reduceOnly with post-only; keeps it on IOC limit and market", () => {
+    expect(toOndoOrder(limit("c", { reduceOnly: true }))).toMatchObject({
+      postOnly: true,
+      reduceOnly: false,
+    });
+    expect(toOndoOrder(limit("c", { reduceOnly: true, timeInForce: "IOC" }))).toMatchObject({
+      timeInForce: "IOC",
+      reduceOnly: true,
+    });
+    expect(
+      toOndoOrder({ ...limit("c"), type: "market", timeInForce: "IOC", reduceOnly: true }),
+    ).toMatchObject({ type: "market", reduceOnly: true });
+  });
+});
+
 describe("OndoGateway submit", () => {
   it("places one order and returns the Ondo order id", async () => {
     const { gw, calls } = setup(() => ok(order()));
