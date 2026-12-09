@@ -123,7 +123,11 @@ function tradeOf(f: OndoFill): OrderTrade {
   };
 }
 
-/** Lệnh thường → AddOrderReq. GTX = post-only (GTC + `postOnly`). Không bao giờ có `builderCode`. */
+/**
+ * Lệnh thường → AddOrderReq. GTX = post-only (GTC + `postOnly`). Không bao giờ có `builderCode`.
+ * Ondo không nhận post-only kèm `reduceOnly` (`reduce_only_invalid_tif`, DEC-430): lệnh GTX luôn gửi `reduceOnly: false`.
+ * Chiến lược đã đặt khối lượng lệnh đóng không quá vị thế; lệnh market / IOC vẫn giữ `reduceOnly`.
+ */
 export function toOndoOrder(o: OrderIntent): OndoPlaceOrder {
   if (o.type === "market")
     return {
@@ -142,7 +146,7 @@ export function toOndoOrder(o: OrderIntent): OndoPlaceOrder {
     size: o.quantity,
     timeInForce: o.timeInForce === "IOC" ? "IOC" : "GTC",
     ...(o.timeInForce === "GTX" ? { postOnly: true } : {}),
-    reduceOnly: o.reduceOnly,
+    reduceOnly: o.timeInForce === "GTX" ? false : o.reduceOnly,
     clientOrderId: o.clOrdID,
   };
 }
