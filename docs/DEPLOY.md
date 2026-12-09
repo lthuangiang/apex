@@ -743,7 +743,7 @@ Sau 24 giờ so `idx_tup_fetch` của `orders` trong `pg_stat_user_tables` và c
 | `md:mark:ondo:<market>` | `{"price","at"}` mark price | 60 s |
 | `md:book:ondo:<market>` | `{"s","b","a","E","at"}` giá mua / bán tốt nhất (cùng field tin `md.<market>.book`) | 60 s |
 | `md:depth:ondo:<market>` | `{"s","bids","asks","E","at"}` tối đa 20 mức mỗi phía | 60 s |
-| `md:instr:ondo:<market>` | `{"market","tickSize","sizeStep","minSize","maxLeverage","makerFee","takerFee","disabled","at"}`; `minSize` luôn `null` (Ondo không công bố); `makerFee` / `takerFee` là phí của market Ondo trả, tỷ lệ thô (`"0.0002"`), bot dùng để tính phí (DEC-431; khoá cũ thiếu hai field thì dùng 0,02% / 0,05%) | 15 phút |
+| `md:instr:ondo:<market>` | `{"market","tickSize","sizeStep","minSize","maxLeverage","makerFee","takerFee","disabled","at"}`; `minSize` luôn `null` (Ondo không công bố); `makerFee` / `takerFee` là phí Base của market Ondo trả, tỷ lệ thô (`"0.0002"`); bot trừ 5% referral khi tính phí (DEC-421 mục 6, DEC-431; khoá cũ thiếu hai field thì dùng 0,019% / 0,0475%) | 15 phút |
 | `md:feed:ondo:<market>` | `open` \| `closed` \| `unknown` theo `isClosed` của `GET /v1/perps/contracts`; vắng field / không có market / đọc lỗi = `unknown` | 3 phút |
 
 - **Log:** `ondo market data started` (`markets: "all"` hoặc danh sách), `ondo markets added` (chế độ `all`: số và tên market mới subscribe), `ondo market stream ready` (sau mỗi lần nối lại), `ondo market data stale` / `ondo market data resumed` (market không có tin WS quá 10 s), `ondo market not listed` (market trong `ONDO_MARKETS` mà Ondo không có), `ondo instruments read failed`, `ondo contracts read failed`, `ondo market data write failed` (tối đa mỗi phút một dòng).

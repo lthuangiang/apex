@@ -43,19 +43,23 @@ describe("ondoMarketRules", () => {
       stepSize: "0.001",
       minQuantity: "0.001",
       minNotional: "0",
-      makerFee: "0.0002",
-      takerFee: "0.0005",
+      makerFee: "0.00019",
+      takerFee: "0.000475",
       maxLeverage: 15,
     });
     expect(ondoMarketRules({ ...instr, makerFee: null, takerFee: null })).toMatchObject({
-      makerFee: "0.0002",
-      takerFee: "0.0005",
+      makerFee: "0.00019",
+      takerFee: "0.000475",
     });
   });
-  it("uses the market's own fees from Ondo (DEC-431)", () => {
-    expect(ondoMarketRules({ ...instr, makerFee: "0.00015", takerFee: "0.00035" })).toMatchObject({
-      makerFee: "0.00015",
-      takerFee: "0.00035",
+  it("uses the market's own Base fees from Ondo minus the 5% referral (DEC-421 item 6, DEC-431)", () => {
+    expect(ondoMarketRules({ ...instr, makerFee: "0.0002", takerFee: "0.0005" })).toMatchObject({
+      makerFee: "0.00019",
+      takerFee: "0.000475",
+    });
+    expect(ondoMarketRules({ ...instr, makerFee: "0.0001", takerFee: "0.0004" })).toMatchObject({
+      makerFee: "0.000095",
+      takerFee: "0.00038",
     });
   });
   it("keeps a real minSize", () => {

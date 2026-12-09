@@ -1,4 +1,10 @@
-import { dec, ONDO_FEE_PCT, type MdFeedState, type MdInstrumentValue } from "@drift/shared";
+import {
+  dec,
+  ONDO_FEE_PCT,
+  ONDO_REFERRAL_FACTOR,
+  type MdFeedState,
+  type MdInstrumentValue,
+} from "@drift/shared";
 
 import type { MarketRules } from "./types";
 
@@ -6,8 +12,8 @@ import type { MarketRules } from "./types";
 
 /**
  * Quy tắc market Ondo từ `md:instr:ondo:<SYM>` (marketdata, #676): tick và bước size của sàn; `minSize` null (API Ondo
- * không trả) = một bước size; không có min notional (0). Phí là phí của market Ondo trả (DEC-431), tỷ lệ thô; Ondo không
- * trả thì dùng `ONDO_FEE_PCT`.
+ * không trả) = một bước size; không có min notional (0). Phí là phí Base của market Ondo trả, trừ 5% referral (DEC-421
+ * mục 6, DEC-431), tỷ lệ thô; Ondo không trả thì dùng `ONDO_FEE_PCT` (đã trừ referral).
  * Market bị Ondo tắt (`disabled`) hoặc tick / bước size không dương thì trả undefined: chiến lược không đặt lệnh.
  */
 export function ondoMarketRules(instr: MdInstrumentValue): MarketRules | undefined {
@@ -29,9 +35,12 @@ export function ondoMarketRules(instr: MdInstrumentValue): MarketRules | undefin
   };
 }
 
-/** Phí của market (tỷ lệ thô) nếu sàn trả một số không âm; không thì mức mặc định (phần trăm) đổi ra tỷ lệ. */
+/**
+ * Phí Base của market trừ referral (tỷ lệ thô) nếu sàn trả một số không âm; không thì mức mặc định (phần trăm, đã trừ
+ * referral) đổi ra tỷ lệ.
+ */
 function feeOf(fee: string | null | undefined, fallbackPct: string): string {
-  if (fee != null && dec(fee).gte(0)) return dec(fee).toString();
+  if (fee != null && dec(fee).gte(0)) return dec(fee).times(ONDO_REFERRAL_FACTOR).toString();
   return dec(fallbackPct).div(100).toString();
 }
 
