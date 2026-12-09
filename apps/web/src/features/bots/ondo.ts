@@ -3,10 +3,13 @@ import {
   ondoKeyStateSchema,
   ondoMarketListSchema,
   type BotSummary,
+  type OndoMarket,
 } from "@drift/shared";
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
+
+import type { FormValues } from "./fields";
 
 // Bot Ondo Perps của role team (DEC-421, #678): query dùng chung cho form tạo bot, danh sách bot và Settings.
 
@@ -50,4 +53,24 @@ export function useOndoMarkets(enabled: boolean) {
     enabled,
     refetchInterval: 15_000,
   });
+}
+
+/**
+ * Chọn market Ondo (bảng market hoặc ô Contract): ghi market vào `key`, và đòn bẩy đang nhập lớn hơn max của market thì
+ * hạ về max đó (api cũng kiểm, DEC-423 mục 6). Market không có max (hoặc không đọc được) thì giữ nguyên đòn bẩy.
+ */
+export function ondoMarketPatch(
+  values: FormValues,
+  market: string,
+  markets: readonly OndoMarket[] | undefined,
+  key = "market",
+): FormValues {
+  const max = Math.floor(Number(markets?.find((m) => m.market === market)?.maxLeverage ?? ""));
+  const lev = Number(values.leverage);
+  return {
+    [key]: market,
+    ...(Number.isFinite(max) && max > 0 && Number.isFinite(lev) && lev > max
+      ? { leverage: String(max) }
+      : {}),
+  };
 }

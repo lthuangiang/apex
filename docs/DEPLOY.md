@@ -731,10 +731,10 @@ Sau 24 giờ so `idx_tup_fetch` của `orders` trong `pg_stat_user_tables` và c
 | Biến | Service | Ý nghĩa |
 |---|---|---|
 | `ONDO_ENABLED` | marketdata | **Mới cho marketdata (#676)**, cùng biến với api (2.29). Mặc định **`false`**: marketdata không mở kết nối nào tới Ondo |
-| `ONDO_MARKETS` | marketdata | **Mới (#676).** Market Ondo cần ghi, phân cách dấu phẩy (`DRAM-USD.P,MSTR-USD.P,SOXL-USD.P,NVDA-USD.P`). Trống (mặc định) = không ghi gì dù cờ bật. Sai dạng `XXX-USD.P` thì marketdata dừng lúc khởi động |
+| `ONDO_MARKETS` | marketdata | **Mới (#676), đổi nghĩa ở DEC-431.** Trống (mặc định) hoặc `all` (không phân biệt hoa thường) = **mọi market Ondo niêm yết** (khuyến nghị): marketdata đọc `GET /v1/markets` trước rồi subscribe toàn bộ, và mỗi lần đọc lại (5 phút) tự subscribe market mới niêm yết. Danh sách phân cách dấu phẩy (`DRAM-USD.P,NVDA-USD.P`) = chỉ ghi những market đó (giới hạn lại, như trước). Không trộn `all` với tên market. Sai dạng `XXX-USD.P` thì marketdata dừng lúc khởi động. **Lưu ý khi nâng cấp:** trước DEC-431, trống = không ghi gì; nay `ONDO_ENABLED=true` với `ONDO_MARKETS` trống là ghi mọi market |
 | `ONDO_REST_URL`, `ONDO_WS_URL` | marketdata | **Mới (#676), tuỳ chọn.** Trống = production `https://api.ondoperps.xyz` / `wss://api.ondoperps.xyz/ws` (DEC-421 mục 7: không dùng sandbox) |
 
-- **Làm gì:** chỉ bản leader của marketdata, chạy riêng với phần SoDEX (SoDEX khởi động lỗi không dừng Ondo). Chỉ endpoint public, không key, không lệnh: WS `depthBooksPerps` (20 mức), `tradesPerps`, `markPricesPerps`; REST `GET /v1/markets` mỗi 5 phút, `GET /v1/perps/contracts` mỗi phút, `GET /v1/perps/mark_prices` sau mỗi lần nối lại WS. Bucket hạn mức Redis `ondo:ip:<SODEX_EGRESS_KEY>:other` (một nửa mức tài liệu, `@drift/ondo`).
+- **Làm gì:** chỉ bản leader của marketdata, chạy riêng với phần SoDEX (SoDEX khởi động lỗi không dừng Ondo). Chỉ endpoint public, không key, không lệnh: WS `depthBooksPerps` (20 mức), `tradesPerps`, `markPricesPerps`, mỗi tin subscribe tối đa 25 market mỗi kênh (khoảng 100 market = 5 tin mỗi kênh); REST `GET /v1/markets` mỗi 5 phút, `GET /v1/perps/contracts` mỗi phút, `GET /v1/perps/mark_prices` sau mỗi lần nối lại WS. Bucket hạn mức Redis `ondo:ip:<SODEX_EGRESS_KEY>:other` (một nửa mức tài liệu, `@drift/ondo`).
 - **Khoá Redis** (luôn có `ondo`, không bao giờ đụng khoá SoDEX `md:last:<market>`):
 
 | Khoá | Giá trị | TTL |
@@ -743,11 +743,11 @@ Sau 24 giờ so `idx_tup_fetch` của `orders` trong `pg_stat_user_tables` và c
 | `md:mark:ondo:<market>` | `{"price","at"}` mark price | 60 s |
 | `md:book:ondo:<market>` | `{"s","b","a","E","at"}` giá mua / bán tốt nhất (cùng field tin `md.<market>.book`) | 60 s |
 | `md:depth:ondo:<market>` | `{"s","bids","asks","E","at"}` tối đa 20 mức mỗi phía | 60 s |
-| `md:instr:ondo:<market>` | `{"market","tickSize","sizeStep","minSize","maxLeverage","disabled","at"}`; `minSize` luôn `null` (Ondo không công bố) | 15 phút |
+| `md:instr:ondo:<market>` | `{"market","tickSize","sizeStep","minSize","maxLeverage","makerFee","takerFee","disabled","at"}`; `minSize` luôn `null` (Ondo không công bố); `makerFee` / `takerFee` là phí Base của market Ondo trả, tỷ lệ thô (`"0.0002"`); bot trừ 5% referral khi tính phí (DEC-421 mục 6, DEC-431; khoá cũ thiếu hai field thì dùng 0,019% / 0,0475%) | 15 phút |
 | `md:feed:ondo:<market>` | `open` \| `closed` \| `unknown` theo `isClosed` của `GET /v1/perps/contracts`; vắng field / không có market / đọc lỗi = `unknown` | 3 phút |
 
-- **Log:** `ondo market data started`, `ondo market stream ready` (sau mỗi lần nối lại), `ondo market data stale` / `ondo market data resumed` (market không có tin WS quá 10 s), `ondo market not listed` (market trong `ONDO_MARKETS` mà Ondo không có), `ondo instruments read failed`, `ondo contracts read failed`, `ondo market data write failed` (tối đa mỗi phút một dòng).
-- **Bật cho team:** đặt `ONDO_ENABLED=true` và `ONDO_MARKETS=...` trong `/opt/drift/.env`, rồi `cd /opt/drift && docker compose up -d marketdata`. Compose trên VPS thiếu các dòng `ONDO_*` trong khối `marketdata` thì thêm theo mẫu `deploy/server/docker-compose.yml`. Kiểm: `docker compose exec redis redis-cli --scan --pattern 'md:*:ondo:*'`. Tắt: `ONDO_ENABLED=false` rồi `up -d marketdata`; khoá tự hết hạn theo TTL. Không có migration, rollback chỉ đổi image.
+- **Log:** `ondo market data started` (`markets: "all"` hoặc danh sách), `ondo markets added` (chế độ `all`: số và tên market mới subscribe), `ondo market stream ready` (sau mỗi lần nối lại), `ondo market data stale` / `ondo market data resumed` (market không có tin WS quá 10 s), `ondo market not listed` (market trong `ONDO_MARKETS` mà Ondo không có), `ondo instruments read failed`, `ondo contracts read failed`, `ondo market data write failed` (tối đa mỗi phút một dòng).
+- **Bật cho team:** đặt `ONDO_ENABLED=true` trong `/opt/drift/.env` (để `ONDO_MARKETS` trống = mọi market; chỉ đặt danh sách khi muốn giới hạn), rồi `cd /opt/drift && docker compose up -d marketdata`. Compose trên VPS thiếu các dòng `ONDO_*` trong khối `marketdata` thì thêm theo mẫu `deploy/server/docker-compose.yml`. Kiểm: `docker compose exec redis redis-cli --scan --pattern 'md:*:ondo:*'`. Tắt: `ONDO_ENABLED=false` rồi `up -d marketdata`; khoá tự hết hạn theo TTL. Không có migration, rollback chỉ đổi image.
 
 ### 2.31 Engine chạy bot Ondo: migration `0071_ondo_orders`, index scheduler, `ONDO_ENABLED` cho engine (#675, DEC-422)
 
@@ -773,7 +773,7 @@ ALTER TABLE orders VALIDATE CONSTRAINT orders_ondo_account_id_ondo_accounts_id_f
 
 Không có migration, không có biến mới. Dùng chung `ONDO_ENABLED` (api 2.29, marketdata 2.30, engine 2.31) và `ONDO_MARKETS` (marketdata).
 
-- **`ONDO_MARKETS` phải chứa market của mọi bot Ondo.** Engine chỉ đọc dữ liệu thị trường Ondo từ Redis do marketdata ghi (`md:{instr,last,book,depth,candles,feed}:ondo:<SYM>`). Market không có trong `ONDO_MARKETS` thì api từ chối tạo bot ("Market not found on Ondo Perps."), còn bot đã có thì không có quy tắc market / giá nên không đặt lệnh.
+- **Market của bot Ondo phải nằm trong tập marketdata ghi.** Engine chỉ đọc dữ liệu thị trường Ondo từ Redis do marketdata ghi (`md:{instr,last,book,depth,candles,feed}:ondo:<SYM>`). Mặc định (`ONDO_MARKETS` trống / `all`, DEC-431) marketdata ghi mọi market Ondo niêm yết nên form tạo bot liệt kê đủ. Nếu đặt danh sách giới hạn thì market ngoài danh sách bị api từ chối tạo bot ("Market not found on Ondo Perps."), còn bot đã có thì không có quy tắc market / giá nên không đặt lệnh.
 - **Khoá mới `md:candles:ondo:<SYM>`** (nến 1 phút dựng từ trade, TTL 5 phút, tối đa 120 nến) cho Volume Builder. Sau khi marketdata khởi động, Volume Builder chờ đủ nến mới vào lượt đầu.
 - **Thứ tự bật:** marketdata (2.30) chạy trước, kiểm `redis-cli --scan --pattern 'md:*:ondo:*'` có `instr`, `book`, `last`, `feed` của market; rồi mới `cd /opt/drift && docker compose up -d api engine`. Api cũ hơn bản này không nhận `venue`, nên deploy api và engine cùng tag.
 - **Lỗi api mới:** `ONDO_NOT_CONNECTED` (409, chưa có key Ondo mainnet `active`), `ONDO_MARKET_TAKEN` (409, market đã có bot team khác). Reason code mới `WEEKLY_COST_CAP` (pause một bot Volume Builder Ondo).

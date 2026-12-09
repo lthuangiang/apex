@@ -12,7 +12,7 @@ import { useBotErrorText } from "../components/bot-errors";
 import { CheckList } from "../components/start-checks";
 import { VenueChip } from "../components/venue-chip";
 import { emptyValues, toConfig, FIELDS } from "../fields";
-import { showsVenueChip, showsVenuePicker } from "../ondo";
+import { ondoMarketPatch, showsVenueChip, showsVenuePicker } from "../ondo";
 
 // #678: phần thuần / nhỏ của giao diện bot Ondo: ai thấy ô chọn sàn và nhãn sàn, `venue` không vào config, câu chữ
 // Before it starts và lỗi API của Ondo.
@@ -107,5 +107,34 @@ describe("Ondo API errors (#678)", () => {
     expect(
       screen.getByText("Another team bot is already running on MSTR-USD.P. Pick another market."),
     ).toBeInTheDocument();
+  });
+});
+
+describe("ondoMarketPatch (DEC-431)", () => {
+  const market = (name: string, maxLeverage: string | null) => ({
+    market: name,
+    disabled: false,
+    maxLeverage,
+    spreadBps: null,
+    bidDepth: null,
+    askDepth: null,
+    takenBy: null,
+  });
+  const list = [market("NVDA-USD.P", "3"), market("XAU-USD.P", null)];
+
+  it("sets the market and lowers leverage above the market max", () => {
+    expect(ondoMarketPatch({ leverage: "8" }, "NVDA-USD.P", list)).toEqual({
+      market: "NVDA-USD.P",
+      leverage: "3",
+    });
+  });
+  it("keeps leverage at or below the max, or when the market has no max", () => {
+    expect(ondoMarketPatch({ leverage: "3" }, "NVDA-USD.P", list)).toEqual({
+      market: "NVDA-USD.P",
+    });
+    expect(ondoMarketPatch({ leverage: "8" }, "XAU-USD.P", list)).toEqual({ market: "XAU-USD.P" });
+    expect(ondoMarketPatch({ leverage: "" }, "NVDA-USD.P", list, "contract")).toEqual({
+      contract: "NVDA-USD.P",
+    });
   });
 });

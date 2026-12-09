@@ -234,7 +234,7 @@ services:
       <<: *app-env
       # Lưu thô bookTicker + trade theo giờ, giữ 48 giờ (DEC-228); chỉ bản leader ghi.
       MM_RAW_DIR: /home/node/mm-raw
-      # #676 / DEC-421: market Ondo ghi vào Redis md:*:ondo:* khi ONDO_ENABLED=true; trống = không ghi (DEPLOY 2.30).
+      # #676 / DEC-421: market Ondo ghi vào Redis md:*:ondo:* khi ONDO_ENABLED=true; trống / all = mọi market (DEC-431, DEPLOY 2.30).
       ONDO_MARKETS: ${ONDO_MARKETS:-}
       ONDO_REST_URL: ${ONDO_REST_URL:-}
       ONDO_WS_URL: ${ONDO_WS_URL:-}

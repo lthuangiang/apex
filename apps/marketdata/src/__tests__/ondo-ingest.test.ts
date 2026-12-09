@@ -23,9 +23,12 @@ import {
   feedStateOf,
   ONDO_CANDLES_TTL_MS,
   ONDO_FEED_TTL_MS,
+  ONDO_INSTRUMENTS_EVERY_MS,
   ONDO_INSTRUMENTS_TTL_MS,
   ONDO_PRICE_TTL_MS,
   ONDO_STALE_MS,
+  ONDO_SUBSCRIBE_CHUNK,
+  chunksOf,
   OndoIngest,
   type KvWriter,
 } from "../ondo-ingest";
@@ -94,7 +97,7 @@ const fixtureRoute: Route = (path) => {
   return { status: 404, json: { success: false, error_code: "not_found" } };
 };
 
-function setup(markets: string[], route: Route = fixtureRoute) {
+function setup(markets: string[] | "all", route: Route = fixtureRoute) {
   let now = Date.parse("2026-12-08T08:20:00Z");
   const kv = new MemoryKv();
   const { rest, paths } = restWith(route);
@@ -222,6 +225,8 @@ describe("OndoIngest: keys and shapes", () => {
       sizeStep: "0.01",
       minSize: null,
       maxLeverage: "15",
+      makerFee: "0.00015",
+      takerFee: "0.00035",
       disabled: false,
       at: t.now(),
     });
@@ -367,5 +372,117 @@ describe("OndoIngest: stale detection", () => {
     t.ingest.onMarkPrices([{ market: "NVDA-USD.P", markPrice: "2" }]);
     await flush();
     expect(t.warns.filter((w) => w.message === "ondo market data write failed")).toHaveLength(1);
+  });
+});
+
+// DEC-431: `ONDO_MARKETS` trống / `all` = mọi market Ondo niêm yết.
+describe("OndoIngest: every listed market", () => {
+  const pair = (market: string) => ({
+    market,
+    baseIncrement: "0.01",
+    quoteIncrement: "0.01",
+    marginInfo: [{ maxLeverage: "10" }],
+    makerFee: "0.0002",
+    takerFee: "0.0005",
+  });
+  const symbols = (n: number, from = 0) =>
+    Array.from({ length: n }, (_, i) => `M${String(from + i).padStart(3, "0")}-USD.P`);
+  /** `/v1/markets` trả `listed` (đổi được giữa các lần đọc). */
+  function listedRoute(listed: { markets: string[] }): Route {
+    return (path) => {
+      if (path === "/v1/markets")
+        return {
+          json: { success: true, result: { perps: { tradingPairs: listed.markets.map(pair) } } },
+        };
+      return fixtureRoute(path);
+    };
+  }
+
+  it("cuts lists into chunks", () => {
+    expect(chunksOf([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+    expect(chunksOf([], 25)).toEqual([]);
+  });
+
+  it("reads instruments first, then subscribes every listed market in chunks", async () => {
+    vi.useFakeTimers();
+    const listed = { markets: symbols(60) };
+    const t = setup("all", listedRoute(listed));
+    t.ingest.start();
+    // Chưa biết market nào: chưa subscribe gì.
+    expect(t.subs).toEqual([]);
+    expect(t.ws.started).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+
+    for (const channel of ["depthBooksPerps", "tradesPerps", "markPricesPerps"]) {
+      const subs = t.subs.filter((s) => s.channel === channel);
+      expect(subs.map((s) => s.markets.length)).toEqual([25, 25, 10]);
+      expect(subs.flatMap((s) => s.markets)).toEqual(listed.markets);
+    }
+    expect(t.subs.every((s) => s.markets.length <= ONDO_SUBSCRIBE_CHUNK)).toBe(true);
+    expect(t.ingest.markets()).toEqual(listed.markets);
+    expect(mdInstrumentValueSchema.parse(t.kv.json("md:instr:ondo:M059-USD.P"))).toMatchObject({
+      market: "M059-USD.P",
+      maxLeverage: "10",
+      makerFee: "0.0002",
+      takerFee: "0.0005",
+    });
+    // Feed đọc lại ngay cho market vừa thêm (không chờ nhịp 1 phút).
+    expect(t.kv.values.get("md:feed:ondo:M000-USD.P")?.value).toBe("unknown");
+    // Tin WS của market đã subscribe được ghi.
+    t.cb().onMarkPrices?.([{ market: "M007-USD.P", markPrice: "12.5" }]);
+    expect(t.kv.json("md:mark:ondo:M007-USD.P")).toEqual({ price: "12.5", at: t.now() });
+    t.ingest.stop();
+  });
+
+  it("subscribes only newly listed markets on a later instruments refresh", async () => {
+    vi.useFakeTimers();
+    const listed = { markets: symbols(3) };
+    const t = setup("all", listedRoute(listed));
+    t.ingest.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.subs).toHaveLength(3);
+
+    listed.markets = [...symbols(3), "NEW-USD.P"];
+    t.advance(ONDO_INSTRUMENTS_EVERY_MS);
+    await vi.advanceTimersByTimeAsync(ONDO_INSTRUMENTS_EVERY_MS);
+    const added = t.subs.slice(3);
+    expect(added.map((s) => [s.channel, s.markets])).toEqual([
+      ["depthBooksPerps", ["NEW-USD.P"]],
+      ["tradesPerps", ["NEW-USD.P"]],
+      ["markPricesPerps", ["NEW-USD.P"]],
+    ]);
+    expect(t.kv.values.has("md:instr:ondo:NEW-USD.P")).toBe(true);
+    t.ingest.stop();
+  });
+
+  it("gives a market listed later its own grace period before calling it stale", async () => {
+    vi.useFakeTimers();
+    const listed = { markets: symbols(1) };
+    const t = setup("all", listedRoute(listed));
+    t.ingest.start();
+    await vi.advanceTimersByTimeAsync(0);
+    t.advance(ONDO_STALE_MS + 1);
+    expect(t.ingest.staleMarkets()).toEqual(["M000-USD.P"]);
+
+    listed.markets = [...symbols(1), "NEW-USD.P"];
+    // Qua cache 60 s của `GET /v1/markets` trong OndoRestClient.
+    vi.setSystemTime(Date.now() + 61_000);
+    await t.ingest.refreshInstruments();
+    expect(t.ingest.staleMarkets()).toEqual(["M000-USD.P"]);
+    t.advance(ONDO_STALE_MS + 1);
+    expect(t.ingest.staleMarkets()).toEqual(["M000-USD.P", "NEW-USD.P"]);
+    t.ingest.stop();
+  });
+
+  it("keeps an explicit list restricted to those markets", async () => {
+    vi.useFakeTimers();
+    const t = setup(["M001-USD.P"], listedRoute({ markets: symbols(5) }));
+    t.ingest.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.subs.every((s) => s.markets.join(",") === "M001-USD.P")).toBe(true);
+    expect(t.subs).toHaveLength(3);
+    expect(t.ingest.markets()).toEqual(["M001-USD.P"]);
+    expect(t.kv.values.has("md:instr:ondo:M002-USD.P")).toBe(false);
+    t.ingest.stop();
   });
 });

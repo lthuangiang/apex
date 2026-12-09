@@ -163,8 +163,14 @@ export type SodexNetwork = (typeof SodexNetwork)[keyof typeof SodexNetwork];
 export const Venue = { sodex: "sodex", ondo: "ondo" } as const;
 export type Venue = (typeof Venue)[keyof typeof Venue];
 
-/** Phí Ondo Perps dùng để tính, phần trăm (DEC-421 mục 6: bảng Base trừ 5% referral). Không có builder fee. */
+/**
+ * Phí Ondo Perps mặc định, phần trăm, đã trừ referral (DEC-421 mục 6: bảng Base trừ 5% referral): chỉ dùng khi Ondo không
+ * trả `makerFee` / `takerFee` của market. Không có builder fee.
+ */
 export const ONDO_FEE_PCT = { maker: "0.019", taker: "0.0475" } as const;
+
+/** Phần còn lại sau referral 5% (DEC-421 mục 6), nhân vào phí Base của từng market (DEC-431). */
+export const ONDO_REFERRAL_FACTOR = "0.95";
 
 export const SuggestionContext = {
   onboarding: "onboarding",

@@ -129,32 +129,40 @@ export function OndoMarketList({
     );
   };
   if (markets.length === 0) return <p className="m-0 text-sm text-ink-2">{t("empty")}</p>;
+  // Ondo niêm yết khoảng 100 market (DEC-431): bảng / danh sách cuộn trong khung, tiêu đề cột dính trên cùng.
   return (
     <div data-testid="ondo-markets" className="flex flex-col gap-2">
-      <table className="hidden w-full border-collapse text-sm md:table">
-        <thead>
-          <tr className="text-left text-xs font-bold tracking-[0.04em] text-muted uppercase">
-            <th className="border-b border-border py-2 font-bold">{t("cols.market")}</th>
-            <th className="border-b border-border py-2 font-bold">{t("cols.spread")}</th>
-            <th className="border-b border-border py-2 text-right font-bold">{t("cols.depth")}</th>
-            <th className="border-b border-border py-2 text-right font-bold">
-              {t("cols.teamBot")}
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {markets.map((m) => (
-            <tr key={m.market} className="border-b border-border last:border-b-0">
-              <td className="py-1">{name(m)}</td>
-              <td className="py-1 tabular-nums">{spread(m)}</td>
-              <td className="py-1 text-right tabular-nums">{depth(m)}</td>
-              <td className="py-1 text-right">{taken(m)}</td>
+      <div
+        data-testid="ondo-markets-scroll"
+        className="hidden max-h-[420px] overflow-y-auto md:block"
+      >
+        <table className="w-full border-collapse text-sm">
+          <thead className="sticky top-0 bg-surface">
+            <tr className="text-left text-xs font-bold tracking-[0.04em] text-muted uppercase">
+              <th className="border-b border-border py-2 font-bold">{t("cols.market")}</th>
+              <th className="border-b border-border py-2 font-bold">{t("cols.spread")}</th>
+              <th className="border-b border-border py-2 text-right font-bold">
+                {t("cols.depth")}
+              </th>
+              <th className="border-b border-border py-2 text-right font-bold">
+                {t("cols.teamBot")}
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {markets.map((m) => (
+              <tr key={m.market} className="border-b border-border last:border-b-0">
+                <td className="py-1">{name(m)}</td>
+                <td className="py-1 tabular-nums">{spread(m)}</td>
+                <td className="py-1 text-right tabular-nums">{depth(m)}</td>
+                <td className="py-1 text-right">{taken(m)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {/* < 768 px: thẻ thay cho bảng (DESIGN.md, như danh sách bot ở Strategy Lab). */}
-      <ul className="m-0 flex list-none flex-col gap-2 p-0 md:hidden">
+      <ul className="m-0 flex max-h-[420px] list-none flex-col gap-2 overflow-y-auto p-0 md:hidden">
         {markets.map((m) => (
           <li
             key={m.market}

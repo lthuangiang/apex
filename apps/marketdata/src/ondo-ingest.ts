@@ -36,6 +36,10 @@ import { MinuteCandles } from "./ondo-candles";
 //   ngay với giờ trade; giữa hai trade, nhịp 2 s ghi lại giá đó với giờ của tin WS gần nhất của market, CHỈ khi market
 //   còn tin trong `staleMs`. Market im lặng thì không ghi lại, khoá hết hạn sau 60 s như SoDEX.
 // - REST chậm: thông số market mỗi 5 phút (`md:instr`), trạng thái nguồn giá ngoài mỗi phút (`md:feed`).
+// - Tập market (DEC-431): danh sách cố định từ `ONDO_MARKETS`, hoặc `"all"` = mọi market `GET /v1/markets` trả. Ở chế độ
+//   `all`, mỗi lần đọc thông số thấy market mới thì thêm vào tập và subscribe thêm (market bị gỡ khỏi danh sách thì giữ
+//   subscribe, chỉ báo "not listed" như chế độ danh sách). Subscribe theo từng cụm `ONDO_SUBSCRIBE_CHUNK` market mỗi
+//   kênh, vì chưa biết giới hạn của WS Ondo.
 // - `md:feed` chỉ dựa vào `isClosed` của `GET /v1/perps/contracts` (spec: "the underlying market is currently closed
 //   (e.g. outside trading hours for equities)"). Field này không bắt buộc trong spec: vắng, market không có trong danh
 //   sách, hoặc đọc lỗi → `unknown`. Không tự dựng lịch thị trường Mỹ (DEC-402).
@@ -57,6 +61,8 @@ export const ONDO_FEED_TTL_MS = 3 * ONDO_FEED_EVERY_MS;
 export const ONDO_CANDLES_TTL_MS = 5 * 60_000;
 /** Số mức mỗi phía của `md:depth`. */
 export const ONDO_DEPTH_LEVELS = 20;
+/** Số market tối đa trong một tin subscribe mỗi kênh (WS Ondo không công bố giới hạn; giữ nhỏ cho chắc). */
+export const ONDO_SUBSCRIBE_CHUNK = 25;
 
 /** Phần Redis cần dùng (ioredis `set(key, value, "PX", ms)`). */
 export interface KvWriter {
@@ -76,7 +82,8 @@ export interface OndoPublicWs {
 }
 
 export interface OndoIngestDeps {
-  markets: readonly string[];
+  /** Danh sách cố định, hoặc `"all"` = mọi market Ondo niêm yết (DEC-431). */
+  markets: readonly string[] | "all";
   rest: OndoPublicRest;
   openWs(callbacks: OndoWsCallbacks): OndoPublicWs;
   store: KvWriter;
@@ -91,6 +98,13 @@ export function feedStateOf(contract: OndoContract | undefined): MdFeedState {
   return contract.isClosed ? "closed" : "open";
 }
 
+/** Cắt danh sách thành từng cụm tối đa `size` phần tử. */
+export function chunksOf<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
 /** Giờ ISO của Ondo → ms; không đọc được thì dùng `fallback`. */
 function msOf(iso: string | undefined, fallback: number): number {
   if (iso === undefined) return fallback;
@@ -100,7 +114,11 @@ function msOf(iso: string | undefined, fallback: number): number {
 
 export class OndoIngest {
   readonly #d: OndoIngestDeps;
-  readonly #markets: ReadonlySet<string>;
+  /** Ghi mọi market Ondo niêm yết (DEC-431): tập market lớn dần theo `GET /v1/markets`. */
+  readonly #all: boolean;
+  readonly #markets: Set<string>;
+  /** Lúc market vào tập (chế độ `all`): market mới chưa có tin chỉ bị coi là cũ sau `ONDO_STALE_MS` kể từ đây. */
+  readonly #addedAt = new Map<string, number>();
   readonly #lastTrade = new Map<string, { price: string; at: number }>();
   /** Giờ (máy) của tin WS gần nhất theo market. */
   readonly #lastSeen = new Map<string, number>();
@@ -116,14 +134,19 @@ export class OndoIngest {
 
   constructor(deps: OndoIngestDeps) {
     this.#d = deps;
-    this.#markets = new Set(deps.markets);
+    this.#all = deps.markets === "all";
+    this.#markets = new Set(deps.markets === "all" ? [] : deps.markets);
     this.#startedAt = deps.now();
+  }
+
+  /** Market đang ghi (chế độ `all`: những market đã thấy trong `GET /v1/markets`). */
+  markets(): string[] {
+    return [...this.#markets];
   }
 
   start(): void {
     if (this.#ws !== null) return;
     this.#startedAt = this.#d.now();
-    const markets = [...this.#markets];
     const ws = this.#d.openWs({
       onBooks: (_channel, books) => {
         this.onBooks(books);
@@ -141,11 +164,10 @@ export class OndoIngest {
         this.#d.warn({ err: error.message }, "ondo market stream error");
       },
     });
-    ws.subscribe({ channel: "depthBooksPerps", markets, limit: ONDO_DEPTH_LEVELS });
-    ws.subscribe({ channel: "tradesPerps", markets, numPastTrades: 1 });
-    ws.subscribe({ channel: "markPricesPerps", markets });
-    ws.start();
     this.#ws = ws;
+    // Chế độ `all`: tập còn trống tới lần đọc thông số đầu tiên (ngay dưới đây), lần đó tự subscribe market thấy được.
+    this.#subscribe([...this.#markets]);
+    ws.start();
     const every = (ms: number, run: () => Promise<void> | void) => {
       void run();
       this.#timers.push(setInterval(() => void run(), ms));
@@ -157,7 +179,18 @@ export class OndoIngest {
         this.heartbeat();
       }, ONDO_HEARTBEAT_MS),
     );
-    this.#d.info({ markets }, "ondo market data started");
+    this.#d.info({ markets: this.#all ? "all" : [...this.#markets] }, "ondo market data started");
+  }
+
+  /** Subscribe ba kênh public cho `markets`, từng cụm `ONDO_SUBSCRIBE_CHUNK` (chưa mở WS thì `start()` sẽ làm). */
+  #subscribe(markets: readonly string[]): void {
+    const ws = this.#ws;
+    if (ws === null) return;
+    for (const chunk of chunksOf(markets, ONDO_SUBSCRIBE_CHUNK)) {
+      ws.subscribe({ channel: "depthBooksPerps", markets: chunk, limit: ONDO_DEPTH_LEVELS });
+      ws.subscribe({ channel: "tradesPerps", markets: chunk, numPastTrades: 1 });
+      ws.subscribe({ channel: "markPricesPerps", markets: chunk });
+    }
   }
 
   stop(): void {
@@ -248,7 +281,10 @@ export class OndoIngest {
   }
 
   #isStale(market: string, now: number): boolean {
-    const seen = this.#lastSeen.get(market) ?? this.#startedAt;
+    const added = this.#addedAt.get(market);
+    const seen =
+      this.#lastSeen.get(market) ??
+      (added === undefined ? this.#startedAt : Math.max(added, this.#startedAt));
     return isMarketDataStale(seen, now, ONDO_STALE_MS);
   }
 
@@ -279,6 +315,7 @@ export class OndoIngest {
     }
     const at = this.#d.now();
     const byMarket = new Map(instruments.map((i) => [i.market, i]));
+    if (this.#all) this.#addListed([...byMarket.keys()], at);
     for (const market of this.#markets) {
       const i = byMarket.get(market);
       if (i === undefined) {
@@ -295,11 +332,27 @@ export class OndoIngest {
         sizeStep: i.sizeStep,
         minSize: i.minSize,
         maxLeverage: i.maxLeverage,
+        makerFee: i.makerFee,
+        takerFee: i.takerFee,
         disabled: i.disabled,
         at,
       };
       this.#put(MarketDataKind.instr, market, value, ONDO_INSTRUMENTS_TTL_MS);
     }
+  }
+
+  /** Chế độ `all`: thêm market mới niêm yết vào tập, subscribe và đọc ngay trạng thái nguồn giá của chúng. */
+  #addListed(listed: readonly string[], at: number): void {
+    const added = listed.filter((m) => !this.#markets.has(m));
+    if (added.length === 0) return;
+    for (const m of added) {
+      this.#markets.add(m);
+      this.#addedAt.set(m, at);
+    }
+    this.#d.info({ count: added.length, markets: added }, "ondo markets added");
+    this.#subscribe(added);
+    // Lần đọc feed đầu tiên có thể chạy trước khi biết market nào; không chờ tới nhịp kế tiếp (1 phút).
+    if (this.#ws !== null) void this.refreshFeed();
   }
 
   async refreshFeed(): Promise<void> {

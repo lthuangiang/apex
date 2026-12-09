@@ -4,11 +4,11 @@ import { describe, expect, it } from "vitest";
 import { loadOndoMarketdataConfig, ondoIngestEnabled } from "../ondo-config";
 
 describe("Ondo marketdata config", () => {
-  it("is off by default, with no markets and the production URLs", () => {
+  it("is off by default, with every market and the production URLs", () => {
     const config = loadOndoMarketdataConfig({});
     expect(config).toEqual({
       ONDO_ENABLED: false,
-      ONDO_MARKETS: [],
+      ONDO_MARKETS: "all",
       ONDO_REST_URL: ONDO_PROD.restUrl,
       ONDO_WS_URL: ONDO_PROD.wsUrl,
     });
@@ -20,10 +20,16 @@ describe("Ondo marketdata config", () => {
     expect(ondoIngestEnabled(config)).toBe(false);
   });
 
-  it("runs nothing with the flag on but an empty market list", () => {
-    const config = loadOndoMarketdataConfig({ ONDO_ENABLED: "true", ONDO_MARKETS: " , " });
-    expect(config.ONDO_MARKETS).toEqual([]);
-    expect(ondoIngestEnabled(config)).toBe(false);
+  it("reads an empty list or `all` as every listed market (DEC-431)", () => {
+    for (const raw of [undefined, "", " , ", "all", "ALL", " All "]) {
+      const config = loadOndoMarketdataConfig({ ONDO_ENABLED: "true", ONDO_MARKETS: raw });
+      expect(config.ONDO_MARKETS).toBe("all");
+      expect(ondoIngestEnabled(config)).toBe(true);
+    }
+  });
+
+  it("does not mix `all` with market names", () => {
+    expect(() => loadOndoMarketdataConfig({ ONDO_MARKETS: "all,NVDA-USD.P" })).toThrow();
   });
 
   it("parses a comma list, trims and de-duplicates", () => {

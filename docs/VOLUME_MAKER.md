@@ -183,6 +183,6 @@ Nguồn: [SoPoints Layer 1 Season](https://sodex.com/documentation/sopoints/laye
 ### 17.8 Market Making trên Ondo Perps (team, DEC-421, DEC-423)
 
 - Chỉ role team, sau `ONDO_ENABLED`; mỗi market Ondo chỉ một bot team đang chạy / pause (`ONDO_MARKET_TAKEN`). Không builder fee.
-- Quy tắc market (tick, bước size, min size) từ `md:instr:ondo:<SYM>`; phí maker 0,019% / taker 0,0475%. Market dạng `NVDA-USD.P`.
+- Quy tắc market (tick, bước size, min size) từ `md:instr:ondo:<SYM>`; phí maker / taker = phí Base của từng market Ondo trả (`makerFee` / `takerFee` của `GET /v1/markets`, lúc chốt là 0,02% / 0,05%) trừ 5% referral (DEC-421 mục 6), tức 0,019% / 0,0475%; thiếu thì dùng 0,019% / 0,0475% (DEC-431). Market dạng `NVDA-USD.P`.
 - Hai phía post-only như trên SoDEX. Lệnh đóng gửi post-only không kèm reduce-only vì Ondo không nhận hai cờ cùng lúc (`reduce_only_invalid_tif`, DEC-428); khối lượng vẫn chặn theo vị thế. Giá mới lệch lệnh đang nằm sổ ≤ 10 bp của giá giữa thì sửa giá (`amend`); lệch hơn, hoặc `amend` không thành, thì huỷ rồi đặt lại. Cùng giá thì giữ lệnh.
 - **DEC-425 (thay phần rút báo giá của DEC-423):** bot Ondo báo giá 24/7, kể cả khi nguồn giá ngoài (`md:feed`) `closed` / không rõ và quanh lúc mở lại. Rủi ro gap do trần chi phí của bot chặn (`costBudget` = phí + lỗ đã chốt + lỗ chưa chốt; chạm 100% thì dừng `BUDGET_DONE`). Lúc gap, lỗ có thể vượt trần trước khi bot kịp dừng. Logic `feedGate` vẫn còn trong chiến lược nhưng engine không bật.
