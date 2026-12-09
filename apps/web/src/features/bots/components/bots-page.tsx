@@ -143,7 +143,9 @@ export function useStateLabel() {
   const waiting = useWaitingText();
   return (
     b: Pick<BotSummary, "state" | "reasonCode" | "needsAttention"> &
-      Partial<Pick<BotSummary, "waiting" | "strategy" | "stopDetail" | "mode" | "selling">>,
+      Partial<
+        Pick<BotSummary, "waiting" | "strategy" | "stopDetail" | "mode" | "selling" | "venue">
+      >,
     /** Config / khối lượng của bot khi nơi gọi có, để nhãn lý do dừng cụ thể hơn (stop-reason.ts). */
     extra?: Pick<StopReasonInput, "config" | "volume">,
   ) => ({

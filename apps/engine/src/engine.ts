@@ -8374,8 +8374,7 @@ export class Engine {
         !r.paper &&
         r.engines.includes("perps") &&
         (r.account.venue === Venue.sodex ||
-          (r.account.venue === Venue.ondo &&
-            this.#d.ondo !== null &&
+          (this.#d.ondo !== null &&
             (r.strategy === Strategy.volumeMaker || r.strategy === Strategy.volumeFarm))),
     );
     const due = [...new Set(runners.map((r) => r.account.id))].filter(
