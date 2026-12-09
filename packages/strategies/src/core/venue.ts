@@ -6,7 +6,8 @@ import type { MarketRules } from "./types";
 
 /**
  * Quy tắc market Ondo từ `md:instr:ondo:<SYM>` (marketdata, #676): tick và bước size của sàn; `minSize` null (API Ondo
- * không trả) = một bước size; không có min notional (0). Phí là mức team dùng để tính (DEC-421 mục 6), tỷ lệ thô.
+ * không trả) = một bước size; không có min notional (0). Phí là phí của market Ondo trả (DEC-431), tỷ lệ thô; Ondo không
+ * trả thì dùng `ONDO_FEE_PCT`.
  * Market bị Ondo tắt (`disabled`) hoặc tick / bước size không dương thì trả undefined: chiến lược không đặt lệnh.
  */
 export function ondoMarketRules(instr: MdInstrumentValue): MarketRules | undefined {
@@ -20,12 +21,18 @@ export function ondoMarketRules(instr: MdInstrumentValue): MarketRules | undefin
     stepSize: instr.sizeStep,
     minQuantity,
     minNotional: "0",
-    makerFee: dec(ONDO_FEE_PCT.maker).div(100).toString(),
-    takerFee: dec(ONDO_FEE_PCT.taker).div(100).toString(),
+    makerFee: feeOf(instr.makerFee, ONDO_FEE_PCT.maker),
+    takerFee: feeOf(instr.takerFee, ONDO_FEE_PCT.taker),
     ...(maxLeverage !== null && Number.isFinite(maxLeverage) && maxLeverage >= 1
       ? { maxLeverage }
       : {}),
   };
+}
+
+/** Phí của market (tỷ lệ thô) nếu sàn trả một số không âm; không thì mức mặc định (phần trăm) đổi ra tỷ lệ. */
+function feeOf(fee: string | null | undefined, fallbackPct: string): string {
+  if (fee != null && dec(fee).gte(0)) return dec(fee).toString();
+  return dec(fallbackPct).div(100).toString();
 }
 
 /**

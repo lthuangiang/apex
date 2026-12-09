@@ -62,7 +62,8 @@ export type MdDepthValue = z.infer<typeof mdDepthValueSchema>;
 
 /**
  * `md:instr:<venue>:<market>`. `minSize` / `maxLeverage` null = sàn không cung cấp (không suy ra, quy tắc 1.8).
- * `at`: lần cuối đọc được từ sàn.
+ * `makerFee` / `takerFee`: phí của market theo sàn, tỷ lệ thô (Ondo `"0.0002"` = 0,02%); vắng (khoá ghi trước DEC-431)
+ * hoặc null = sàn không trả, người đọc dùng mức mặc định. `at`: lần cuối đọc được từ sàn.
  */
 export const mdInstrumentValueSchema = z.object({
   market: z.string(),
@@ -70,6 +71,8 @@ export const mdInstrumentValueSchema = z.object({
   sizeStep: decimalStringSchema,
   minSize: decimalStringSchema.nullable(),
   maxLeverage: decimalStringSchema.nullable(),
+  makerFee: decimalStringSchema.nullable().optional(),
+  takerFee: decimalStringSchema.nullable().optional(),
   disabled: z.boolean(),
   at: z.number().int(),
 });

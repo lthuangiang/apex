@@ -6799,8 +6799,11 @@ export class Engine {
     builderRate: number,
     taker = false,
   ): string {
-    // Ondo Perps (DEC-421 mục 6): phí cố định của bảng Base, không builder fee; quy tắc 4–5 chỉ áp cho SoDEX.
-    if (route.account.venue === Venue.ondo)
+    // Ondo Perps: phí của market từ `md:instr` (DEC-431, `ondoMarketRules`), thiếu quy tắc thì mức mặc định; không
+    // builder fee, quy tắc 4–5 chỉ áp cho SoDEX.
+    if (route.account.venue === Venue.ondo) {
+      const marketFee = taker ? rules[bot.market]?.takerFee : rules[bot.market]?.makerFee;
+      if (marketFee !== undefined) return marketFee;
       return (
         taker
           ? oneWayTakerFeeFraction({
@@ -6810,6 +6813,7 @@ export class Engine {
             })
           : oneWayFeeFraction({ engine: "perps", makerPct: ONDO_FEE_PCT.maker, builderRate: 0 })
       ).toString();
+    }
     const own =
       !route.paper &&
       this.#d.builderId !== undefined &&

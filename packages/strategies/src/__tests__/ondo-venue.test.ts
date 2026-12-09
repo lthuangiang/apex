@@ -37,15 +37,25 @@ const instr = {
 };
 
 describe("ondoMarketRules", () => {
-  it("uses Ondo tick and size step; minSize null means one step; Ondo team fees", () => {
+  it("uses Ondo tick and size step; minSize null means one step; default fees without market fees", () => {
     expect(ondoMarketRules(instr)).toEqual({
       tickSize: "0.01",
       stepSize: "0.001",
       minQuantity: "0.001",
       minNotional: "0",
-      makerFee: "0.00019",
-      takerFee: "0.000475",
+      makerFee: "0.0002",
+      takerFee: "0.0005",
       maxLeverage: 15,
+    });
+    expect(ondoMarketRules({ ...instr, makerFee: null, takerFee: null })).toMatchObject({
+      makerFee: "0.0002",
+      takerFee: "0.0005",
+    });
+  });
+  it("uses the market's own fees from Ondo (DEC-431)", () => {
+    expect(ondoMarketRules({ ...instr, makerFee: "0.00015", takerFee: "0.00035" })).toMatchObject({
+      makerFee: "0.00015",
+      takerFee: "0.00035",
     });
   });
   it("keeps a real minSize", () => {

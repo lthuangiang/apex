@@ -43,7 +43,7 @@ import {
   type FormValues,
 } from "../fields";
 import { defaultBotName } from "../form-layout";
-import { showsVenuePicker, useOndoMainnetKey, useOndoMarkets } from "../ondo";
+import { ondoMarketPatch, showsVenuePicker, useOndoMainnetKey, useOndoMarkets } from "../ondo";
 import { liveHints, previewModel, priceMarketOf, unitsOf } from "../preview";
 
 import { AiPanel, useAiParameters } from "./ai-params";
@@ -417,15 +417,7 @@ export function CreateBot({
   // Chọn market Ondo: đòn bẩy không quá max của market (api cũng kiểm, DEC-423 mục 6).
   const pickOndo = (market: string) => {
     setTouched(true);
-    const max = Math.floor(Number(ondoList?.find((m) => m.market === market)?.maxLeverage ?? ""));
-    const lev = Number(values.leverage);
-    update({
-      ...values,
-      market,
-      ...(Number.isFinite(max) && max > 0 && Number.isFinite(lev) && lev > max
-        ? { leverage: String(max) }
-        : {}),
-    });
+    update({ ...values, ...ondoMarketPatch(values, market, ondoList) });
   };
   const ondoMarketsNode =
     ondoList === undefined ? null : (

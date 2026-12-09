@@ -74,6 +74,15 @@ vi.mock("@/lib/api", () => ({
             askDepth: null,
             takenBy: { botId: "b1", mine: false, name: null },
           },
+          {
+            market: "NVDA-USD.P",
+            disabled: false,
+            maxLeverage: "3",
+            spreadBps: "2",
+            bidDepth: "50000",
+            askDepth: "50000",
+            takenBy: null,
+          },
         ],
       });
     return new Promise(() => undefined);
@@ -207,6 +216,49 @@ describe("Create bot on Ondo Perps for team (#678)", () => {
     await pickOndo();
     const link = await screen.findByRole("link", { name: /Open Settings › Ondo Perps/ });
     expect(link).toHaveAttribute("href", "/settings?tab=ondo");
+  });
+});
+
+// DEC-431: chọn market ở ô Contract cũng hạ đòn bẩy về max của market, giống bấm dòng trong bảng.
+describe("Ondo market pick clamps leverage (DEC-431)", () => {
+  const leverageInput = () => screen.getByRole("textbox", { name: /Leverage/ });
+  const setLeverage = async (v: string) => {
+    await userEvent.clear(leverageInput());
+    await userEvent.type(leverageInput(), v);
+  };
+
+  it("from the Contract select", async () => {
+    page.ondoTeam = true;
+    page.keys = [KEY];
+    show("volume_maker");
+    await pickOndo();
+    await screen.findByTestId("ondo-markets");
+    await setLeverage("8");
+    const select = screen.getByRole("combobox", { name: /Contract|Market/ });
+    await userEvent.selectOptions(select, "NVDA-USD.P");
+    expect(select).toHaveValue("NVDA-USD.P");
+    expect(leverageInput()).toHaveValue("3");
+    // Đòn bẩy dưới max thì giữ nguyên.
+    await setLeverage("2");
+    await userEvent.selectOptions(select, "DRAM-USD.P");
+    expect(leverageInput()).toHaveValue("2");
+  });
+
+  it("from the market table, inside a scroll box for long lists", async () => {
+    page.ondoTeam = true;
+    page.keys = [KEY];
+    show("volume_maker");
+    await pickOndo();
+    const table = await screen.findByTestId("ondo-markets");
+    expect(within(table).getByTestId("ondo-markets-scroll")).toHaveClass(
+      "max-h-[420px]",
+      "overflow-y-auto",
+    );
+    await setLeverage("8");
+    const [nvda] = within(table).getAllByRole("button", { name: "Use NVDA-USD.P" });
+    if (nvda === undefined) throw new Error("no NVDA-USD.P row");
+    await userEvent.click(nvda);
+    expect(leverageInput()).toHaveValue("3");
   });
 });
 

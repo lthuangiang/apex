@@ -25,6 +25,7 @@ import {
   type FormValues,
 } from "../fields";
 import { advancedSummary, fallbackQuote, sectionOf, SECTIONS, type Section } from "../form-layout";
+import { ondoMarketPatch } from "../ondo";
 import { unitsOf } from "../preview";
 
 import { AmountLines } from "./amount-lines";
@@ -95,12 +96,13 @@ export function BotForm({
   // Luôn đóng mỗi lần vào form (người dùng yêu cầu 2026-11-17); chỉ tự mở khi có lỗi bên trong.
   const [open, setOpen] = useState(false);
 
-  const set = (key: string, v: string | boolean | AssetRow[]) => {
+  /** `extra`: field khác đổi cùng lúc (ví dụ đòn bẩy hạ theo max của market Ondo). */
+  const set = (key: string, v: string | boolean | AssetRow[], extra: FormValues = {}) => {
     const spec = FIELDS[strategy].find((f) => f.key === key);
     const cleared = Object.fromEntries(
       (v === values[key] ? [] : (spec?.clears ?? [])).map((k) => [k, ""]),
     );
-    onChange({ ...values, ...cleared, [key]: v });
+    onChange({ ...values, ...cleared, ...extra, [key]: v });
   };
 
   const shown = FIELDS[strategy].filter(
@@ -288,7 +290,12 @@ export function BotForm({
               value={listed ? current : ""}
               disabled={disabled}
               onChange={(e) => {
-                set(f.key, e.target.value);
+                // Cùng quy tắc với bảng market Ondo (create-bot `pickOndo`): đòn bẩy không quá max của market.
+                set(
+                  f.key,
+                  e.target.value,
+                  ondoMarketPatch(values, e.target.value, ondoMarkets, f.key),
+                );
               }}
             >
               <option value="" disabled>
