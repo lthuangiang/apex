@@ -33,6 +33,7 @@ import { ArbAssetPicker, RebalanceAssets } from "./asset-pickers";
 import { HowItWorks } from "./how-it-works";
 import { LossCaps } from "./loss-caps";
 import { MarketPicker } from "./market-picker";
+import { OndoMarketPicker } from "./ondo-market-picker";
 
 // Form tham số bot theo bố cục UI_REVIEW G2/G3 (DEC-68): Market → Amount → Strategy → Risk → Advanced
 // settings (luôn đóng khi vào form, tự mở khi có lỗi bên trong). Lỗi field lấy nguyên văn từ server (zod
@@ -279,44 +280,19 @@ export function BotForm({
       );
     }
     if (f.type.kind === "market" && ondoMarkets !== undefined) {
-      const current = typeof v === "string" ? v : "";
-      const listed = ondoMarkets.some((m) => m.market === current);
       return (
         <Field {...common}>
           {(p) => (
-            <select
-              {...p}
-              className={inputClassName}
-              value={listed ? current : ""}
+            <OndoMarketPicker
+              markets={ondoMarkets}
+              value={typeof v === "string" ? v : ""}
               disabled={disabled}
-              onChange={(e) => {
+              inputProps={p}
+              onChange={(market) => {
                 // Cùng quy tắc với bảng market Ondo (create-bot `pickOndo`): đòn bẩy không quá max của market.
-                set(
-                  f.key,
-                  e.target.value,
-                  ondoMarketPatch(values, e.target.value, ondoMarkets, f.key),
-                );
+                set(f.key, market, ondoMarketPatch(values, market, ondoMarkets, f.key));
               }}
-            >
-              <option value="" disabled>
-                {t("ondoMarkets.choose")}
-              </option>
-              {ondoMarkets.map((m) => (
-                <option
-                  key={m.market}
-                  value={m.market}
-                  disabled={m.market !== current && (m.disabled || m.takenBy !== null)}
-                >
-                  {m.takenBy === null
-                    ? m.market
-                    : `${m.market} · ${
-                        m.takenBy.mine
-                          ? t("ondoMarkets.takenMine", { name: m.takenBy.name ?? "" })
-                          : t("ondoMarkets.takenTeammate")
-                      }`}
-                </option>
-              ))}
-            </select>
+            />
           )}
         </Field>
       );
