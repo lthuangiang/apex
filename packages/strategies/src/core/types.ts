@@ -374,8 +374,17 @@ export interface StepContext {
    * - `amendMaxBp`: Market Making được sửa giá lệnh đang nằm sổ (`amend`) khi giá mới cách giá cũ không quá ngần này bp
    *   của giá giữa; xa hơn thì huỷ rồi đặt lại.
    * - `feedGate`: rút báo giá khi nguồn giá ngoài đóng / không rõ và ngay sau khi mở lại (`ONDO_FEED_WINDOW`).
+   * - `postOnlyReduceOnly`: `false` = sàn không nhận lệnh post-only kèm reduce-only (Ondo trả `reduce_only_invalid_tif`).
+   *   Market Making gửi lệnh đóng chỉ post-only ngay từ đầu, khối lượng vẫn chặn theo vị thế (như sau
+   *   `VM_CLOSE_REJECTS_FALLBACK`). Lệnh market / IOC reduce-only không đổi.
+   * - `venueName`: tên sàn trong câu Decisions ("Ondo Perps"). Thiếu = "SoDEX".
    */
-  venueOpts?: { amendMaxBp?: number; feedGate?: boolean };
+  venueOpts?: {
+    amendMaxBp?: number;
+    feedGate?: boolean;
+    postOnlyReduceOnly?: boolean;
+    venueName?: string;
+  };
 }
 
 /**

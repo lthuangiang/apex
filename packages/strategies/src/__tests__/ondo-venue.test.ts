@@ -227,6 +227,83 @@ describe("Market Making on Ondo", () => {
     expect(third.filter((a) => a.type === "cancel").length).toBe(2);
   });
 
+  it("sends close orders post-only without reduce-only when the venue refuses both (Ondo)", () => {
+    const c = vmCfg();
+    const events: StrategyEvent[] = [
+      { type: "tick", at: 0, market: M, price: "180.00" },
+      book(3_000, "179.98", "180.02"),
+      {
+        type: "fill",
+        at: 3_500,
+        clOrdID: vmId("vm:1:bid"),
+        price: "179.99",
+        quantity: "0.111",
+        fee: "0.004",
+      },
+      book(6_100, "179.98", "180.02"),
+      // Huỷ rồi mới đặt (DEC-257): lệnh đóng đi ra khi sàn xác nhận lệnh bán cũ đã huỷ.
+      { type: "orderDone", at: 6_200, clOrdID: vmId("vm:1:ask") },
+      { type: "orderDone", at: 6_300, clOrdID: vmId("vm:1:bid") },
+      book(9_200, "179.98", "180.02"),
+    ];
+    const rcIds = new Set([1, 2, 3, 4, 5].map((n) => vmId(`vm:${String(n)}:rc`)));
+    const closesOf = (all: StrategyAction[][]) =>
+      all
+        .flat()
+        .flatMap((a) => (a.type === "place" && a.order.side === "sell" ? [a.order] : []))
+        .filter((o) => rcIds.has(o.clOrdID));
+    const noReduce: StepContext = {
+      ...ondoCtx,
+      venueOpts: { ...ondoCtx.venueOpts, postOnlyReduceOnly: false },
+    };
+    const ondo = vmRun(c, events, noReduce);
+    const closes = closesOf(ondo.all);
+    expect(closes.length).toBeGreaterThan(0);
+    expect(closes.every((o) => o.timeInForce === "GTX" && !o.reduceOnly)).toBe(true);
+    expect(ondo.s.closeReduceOnly).toBe(false);
+    // Không có dòng "Close orders sent post-only": không chờ bị từ chối.
+    expect(
+      ondo.all.flat().some((a) => a.type === "log" && a.decision === "Close orders sent post-only"),
+    ).toBe(false);
+    // SoDEX giữ reduce-only trên lệnh đóng: xem "keeps the Max open position cap on the live-book path" (volume-maker.test).
+  });
+
+  it("names the venue in the Waiting line", () => {
+    const c = vmCfg();
+    const named: StepContext = {
+      ...ondoCtx,
+      venueOpts: { ...ondoCtx.venueOpts, venueName: "Ondo Perps" },
+    };
+    const { all } = vmRun(
+      c,
+      [
+        { type: "tick", at: 0, market: M, price: "180.00" },
+        book(3_000, "179.98", "180.02"),
+        {
+          type: "fill",
+          at: 3_500,
+          clOrdID: vmId("vm:1:bid"),
+          price: "179.99",
+          quantity: "0.111",
+          fee: "0.004",
+        },
+        {
+          ...book(9_000, "179.98", "180.02"),
+          market: {
+            ...(book(9_000, "179.98", "180.02") as { market: object }).market,
+            bookAt: 1_000,
+          },
+        } as StrategyEvent,
+      ],
+      named,
+    );
+    const waits = all
+      .flat()
+      .flatMap((a) => (a.type === "log" && a.decision === "Waiting" ? [a.why] : []));
+    for (const w of waits)
+      expect(w).toBe("Waiting for a fresh Ondo Perps price before placing a post-only order.");
+  });
+
   it("never amends on SoDEX (no venue options)", () => {
     const c = vmCfg();
     const { all } = vmRun(
