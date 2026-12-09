@@ -4,6 +4,7 @@ import { errorResponseSchema, startChecksSchema, type MdInstrumentValue } from "
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { assertNoWeeklyCap } from "../src/modules/bots/ondo";
+import { botMarks } from "../src/modules/bots/service";
 
 import { signIn, startTestEnv, TestClient, type TestEnv } from "./helpers";
 
@@ -409,5 +410,24 @@ describe("assertNoWeeklyCap (#677)", () => {
     expect(() => {
       assertNoWeeklyCap("volume_maker", { weeklyCostCap: "10" });
     }).not.toThrow();
+  });
+});
+
+describe("botMarks (#678)", () => {
+  it("reads an Ondo bot's price from the Ondo key and a SoDEX bot's from the SoDEX key", async () => {
+    const asked: string[][] = [];
+    const store: Record<string, string> = { "ondo:SOXL-USD.P": "31.2", "BTC-USD": "90000" };
+    const prices = (ms: readonly string[]) => {
+      asked.push([...ms]);
+      return Promise.resolve(
+        Object.fromEntries(ms.flatMap((m) => (store[m] === undefined ? [] : [[m, store[m]]]))),
+      );
+    };
+    const marks = await botMarks(prices, [
+      { venue: "ondo", markets: ["SOXL-USD.P"] },
+      { venue: "sodex", markets: ["BTC-USD"] },
+    ]);
+    expect(asked).toEqual([["ondo:SOXL-USD.P", "BTC-USD"]]);
+    expect(marks).toEqual({ "SOXL-USD.P": "31.2", "BTC-USD": "90000" });
   });
 });

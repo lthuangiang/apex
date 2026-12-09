@@ -308,7 +308,12 @@ const ondo: OndoEngineDeps | undefined =
   ondoStreams === undefined
     ? undefined
     : {
-        gateway: new OndoGateway({ clientFor: (account) => ondoClientOf(account).rest }),
+        gateway: new OndoGateway({
+          clientFor: (account) => ondoClientOf(account).rest,
+          warn: (obj, msg) => {
+            log.warn(obj, msg);
+          },
+        }),
         streams: ondoStreams,
         // Dữ liệu thị trường Ondo marketdata ghi Redis (DEC-423): rules, giá, sổ, nến, nguồn giá ngoài.
         market: redisOndoMarket(redis),

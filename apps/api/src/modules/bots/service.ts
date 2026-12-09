@@ -704,6 +704,21 @@ export function holdOf(strategy: string, state: unknown, botState: BotState): Bo
   };
 }
 
+/**
+ * Giá của nhiều bot, mỗi bot theo sàn của nó: bot Ondo đọc `md:last:ondo:<market>` (marketdata ghi theo sàn, DEC-423),
+ * bot SoDEX đọc `md:last:<market>` như cũ. Kết quả theo tên market (market Ondo `*-USD.P` không trùng tên SoDEX).
+ */
+export async function botMarks(
+  prices: BotDeps["prices"],
+  bots: readonly { venue: string; markets: readonly string[] }[],
+): Promise<Record<string, string>> {
+  const key = (venue: string, m: string) => (venue === Venue.ondo ? `ondo:${m}` : m);
+  const raw = await prices(bots.flatMap((b) => b.markets.map((m) => key(b.venue, m))));
+  return Object.fromEntries(
+    Object.entries(raw).map(([k, v]) => [k.startsWith("ondo:") ? k.slice(5) : k, v]),
+  );
+}
+
 /** Market cần giá để tính lãi của bot: `bots.market`, cộng mọi market của bot copy (DEC-163). */
 export function priceMarketsOf(market: string, strategy: string, config: unknown): string[] {
   if (strategy !== Strategy.copyTrade || config === null || typeof config !== "object")
@@ -917,9 +932,13 @@ export async function listBots(
       and(eq(bots.userId, userId), withArchived ? undefined : sql`${bots.state} <> 'archived'`),
     )
     .orderBy(desc(bots.updatedAt));
-  const marks: Record<string, string> = await deps
-    .prices(rows.flatMap((r) => priceMarketsOf(r.bot.market, r.bot.strategy, r.config)))
-    .catch(() => ({}));
+  const marks: Record<string, string> = await botMarks(
+    deps.prices,
+    rows.map((r) => ({
+      venue: r.bot.venue,
+      markets: priceMarketsOf(r.bot.market, r.bot.strategy, r.config),
+    })),
+  ).catch(() => ({}));
   const details = await stopDetailsOf(
     deps.db,
     rows.map((r) => r.bot),
@@ -1231,9 +1250,9 @@ export async function botDetail(deps: BotDeps, userId: string, botId: string): P
       ),
     );
   const active = versions.find((v) => v.id === b.activeVersionId);
-  const marks: Record<string, string> = await deps
-    .prices(priceMarketsOf(b.market, b.strategy, active?.config ?? null))
-    .catch(() => ({}));
+  const marks: Record<string, string> = await botMarks(deps.prices, [
+    { venue: b.venue, markets: priceMarketsOf(b.market, b.strategy, active?.config ?? null) },
+  ]).catch(() => ({}));
   const pos = positionOf(
     b.strategy,
     runtime?.state ?? null,
