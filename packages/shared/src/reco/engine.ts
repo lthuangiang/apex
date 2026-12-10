@@ -1,4 +1,5 @@
 import type { AccountMetrics, HoldingBucket } from "../analysis/account";
+import { HIDDEN_STRATEGIES } from "../api/bots";
 import { DRIFT_BUILDER_FEE_RATE, roundTripFeePct } from "../fees";
 import { formatDecimal } from "../format";
 import { Decimal, dec, toDecimalString, type DecimalInput } from "../money";
@@ -239,11 +240,14 @@ export function recommend(input: RecoInput, timeZone: string): RecoPlan {
 
   const candidates: Candidate[] = [];
   const excludedByDrop = new Set<string>();
+  // Chiến lược ẩn khỏi UI (DEC-TBD-hide-strategies, #708) không bao giờ là ứng viên; không có thì empty state như cũ.
+  const hidden: readonly string[] = input.hidden ?? HIDDEN_STRATEGIES;
   const consider = (
     strategy: RecoStrategy,
     market: RecoMarket,
     extra: Partial<ParamContext> = {},
   ) => {
+    if (hidden.includes(strategy)) return;
     const ctx: ParamContext = {
       market,
       capital: goals.capital,
