@@ -10,6 +10,7 @@ import {
   UserRole,
   Venue,
   dec,
+  hedgeMarkets,
   type MdInstrumentValue,
   type StartChecks,
 } from "@drift/shared";
@@ -38,8 +39,40 @@ export interface OndoBotDeps {
   lastPrice: (market: string) => Promise<{ price: string; at: number } | null>;
 }
 
-/** Chiến lược chạy được trên Ondo (DEC-421 mục 4). */
-export const ONDO_STRATEGIES: readonly string[] = [Strategy.volumeMaker, Strategy.volumeFarm];
+/**
+ * Chiến lược chạy được trên Ondo (DEC-421 mục 4). Hedge `one_exchange` (#715) thêm ở đây; công tắc `HEDGE_ENABLED` + role
+ * team vẫn kiểm ở `assertStrategyAvailable`.
+ */
+export const ONDO_STRATEGIES: readonly string[] = [
+  Strategy.volumeMaker,
+  Strategy.volumeFarm,
+  Strategy.hedge,
+];
+
+/** Mọi market Ondo bot giữ: Hedge (#715) cả hai leg, chiến lược khác `bots.market`. */
+export function ondoMarketsOf(strategy: string, market: string, config: unknown): string[] {
+  if (strategy !== Strategy.hedge || config === null || typeof config !== "object") return [market];
+  const c = config as { marketA?: unknown; marketB?: unknown };
+  const out = hedgeMarkets({
+    marketA: typeof c.marketA === "string" ? c.marketA : market,
+    marketB: typeof c.marketB === "string" ? c.marketB : undefined,
+  }).filter((m) => m.length > 0);
+  return out.length === 0 ? [market] : out;
+}
+
+/** Market Ondo của một bot đã lưu (đọc config của version đang dùng với Hedge). */
+export async function ondoBotMarkets(
+  db: Db | DbTx,
+  b: Pick<typeof bots.$inferSelect, "strategy" | "market" | "activeVersionId">,
+): Promise<string[]> {
+  if (b.strategy !== Strategy.hedge) return [b.market];
+  const [v] = await db
+    .select({ config: botVersions.config })
+    .from(botVersions)
+    .where(eq(botVersions.id, b.activeVersionId ?? ""))
+    .limit(1);
+  return ondoMarketsOf(b.strategy, b.market, v?.config);
+}
 
 /** State giữ market: bot Ondo khác ở các state này thì market coi như đã có chủ (như `LIVE_STATES` của copy). */
 const HOLDING_STATES = [
@@ -125,13 +158,23 @@ export async function assertOndoConfig(
   config: Record<string, unknown>,
 ): Promise<void> {
   assertOndoStrategy(strategy);
-  const market = requirementOf(strategy, config).market;
-  const instr = await ondo.instrument(market).catch(() => null);
-  if (instr === null || instr.disabled || ondoMarketRules(instr) === undefined)
-    throw invalid({ market: ["Market not found on Ondo Perps."] });
+  // Hedge (#715): cả hai market (lỗi ở ô `marketA` / `marketB`), đòn bẩy không quá mức nhỏ hơn của hai leg (S14).
+  const fields: [string, string][] =
+    strategy === Strategy.hedge
+      ? ondoMarketsOf(strategy, requirementOf(strategy, config).market, config).map((m, i) => [
+          i === 0 ? "marketA" : "marketB",
+          m,
+        ])
+      : [["market", requirementOf(strategy, config).market]];
+  let max = Number.POSITIVE_INFINITY;
+  for (const [field, market] of fields) {
+    const instr = await ondo.instrument(market).catch(() => null);
+    if (instr === null || instr.disabled || ondoMarketRules(instr) === undefined)
+      throw invalid({ [field]: ["Market not found on Ondo Perps."] });
+    max = Math.min(max, instr.maxLeverage === null ? 0 : Math.floor(Number(instr.maxLeverage)));
+  }
   const fieldErrors: Record<string, string[]> = {};
   if (typeof config.leverage === "number") {
-    const max = instr.maxLeverage === null ? 0 : Math.floor(Number(instr.maxLeverage));
     const issue = leverageCapIssue(config.leverage, Number.POSITIVE_INFINITY, max);
     if (issue !== null) fieldErrors.leverage = [issue];
   }
@@ -144,38 +187,52 @@ export function assertNoWeeklyCap(strategy: string, config: Record<string, unkno
     throw invalid({ weeklyCostCap: ["Only for Ondo Perps."] });
 }
 
-/** Khoá theo market Ondo trong transaction, để hai lần Start / Resume cùng market không cùng qua kiểm tra. */
-export async function lockOndoMarket(tx: DbTx, market: string): Promise<void> {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`ondo_market:${market}`}))`);
+/**
+ * Khoá theo market Ondo trong transaction, để hai lần Start / Resume cùng market không cùng qua kiểm tra. Nhiều market
+ * (Hedge, #715): khoá theo thứ tự tên để hai transaction không chờ nhau vòng tròn.
+ */
+export async function lockOndoMarket(tx: DbTx, market: string | readonly string[]): Promise<void> {
+  const list = [...new Set(typeof market === "string" ? [market] : market)].sort();
+  for (const m of list)
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`ondo_market:${m}`}))`);
 }
 
 /**
  * Mỗi market Ondo chỉ một bot team đang chạy / pause (DEC-421 mục 4: Ondo cấm self-trading, các tài khoản team không được
- * khớp chéo nhau). Xét bot Ondo của mọi user, bỏ chính bot `selfId`. 409 `ONDO_MARKET_TAKEN`.
+ * khớp chéo nhau). Xét bot Ondo của mọi user, bỏ chính bot `selfId`. 409 `ONDO_MARKET_TAKEN`. Hedge (#715) giữ cả hai leg:
+ * market của bot mới không được trùng leg nào của bot Hedge khác, và ngược lại.
  */
 export async function assertOndoMarketFree(
   db: Db | DbTx,
-  market: string,
+  market: string | readonly string[],
   selfId: string | null,
 ): Promise<void> {
-  const [other] = await db
-    .select({ id: bots.id })
+  const mine = typeof market === "string" ? [market] : [...market];
+  const others = await db
+    .select({
+      id: bots.id,
+      strategy: bots.strategy,
+      market: bots.market,
+      config: botVersions.config,
+    })
     .from(bots)
+    .leftJoin(botVersions, eq(botVersions.id, bots.activeVersionId))
     .where(
       and(
         eq(bots.venue, Venue.ondo),
-        eq(bots.market, market),
         inArray(bots.state, HOLDING_STATES),
         ...(selfId === null ? [] : [ne(bots.id, selfId)]),
       ),
-    )
-    .limit(1);
-  if (other !== undefined)
-    throw new AppError(
-      ErrorCode.ondoMarketTaken,
-      "Another team bot is already running on this Ondo market.",
-      { market, botId: other.id },
     );
+  for (const o of others) {
+    const clash = ondoMarketsOf(o.strategy, o.market, o.config).find((m) => mine.includes(m));
+    if (clash !== undefined)
+      throw new AppError(
+        ErrorCode.ondoMarketTaken,
+        "Another team bot is already running on this Ondo market.",
+        { market: clash, botId: o.id },
+      );
+  }
 }
 
 /**
@@ -186,12 +243,15 @@ export async function assertOndoRunnable(
   db: Db | DbTx,
   ondo: OndoBotDeps | undefined,
   userId: string,
-  b: Pick<typeof bots.$inferSelect, "id" | "market" | "ondoAccountId">,
+  b: Pick<
+    typeof bots.$inferSelect,
+    "id" | "market" | "ondoAccountId" | "strategy" | "activeVersionId"
+  >,
 ): Promise<void> {
   await assertOndoAvailable(db, ondo, userId);
   if (!(await ondoAccountActive(db, b.ondoAccountId)))
     throw new AppError(ErrorCode.ondoNotConnected, "Connect your Ondo Perps key first.");
-  await assertOndoMarketFree(db, b.market, b.id);
+  await assertOndoMarketFree(db, await ondoBotMarkets(db, b), b.id);
 }
 
 /**
@@ -232,27 +292,36 @@ export async function ondoStartChecks(
   config: Record<string, unknown>,
   now: number,
 ): Promise<StartChecks> {
-  const market = requirementOf(b.strategy, config).market;
+  // Hedge (#715): một phần phải đạt min size ở cả hai market, giá của cả hai còn mới (như checks của Hedge SoDEX).
+  const markets = ondoMarketsOf(b.strategy, requirementOf(b.strategy, config).market, config);
   const keyOk = await ondoAccountActive(db, b.ondoAccountId);
-  const [instr, last] =
-    ondo === undefined
-      ? [null, null]
-      : await Promise.all([
-          ondo.instrument(market).catch(() => null),
-          ondo.lastPrice(market).catch(() => null),
-        ]);
-  const rules = instr === null || instr.disabled ? undefined : ondoMarketRules(instr);
-  let minOk = false;
+  let minOk = true;
   let minData: Record<string, string | null> | undefined;
-  if (rules !== undefined && last !== null) {
-    minOk = meetsMinSize(b.strategy, config, rules, last.price);
-    if (!minOk) {
-      const d = minSizeDetail(b.strategy, config, rules, last.price);
+  let last: { price: string; at: number } | null = null;
+  let fresh = true;
+  for (const market of markets) {
+    const [instr, l] =
+      ondo === undefined
+        ? [null, null]
+        : await Promise.all([
+            ondo.instrument(market).catch(() => null),
+            ondo.lastPrice(market).catch(() => null),
+          ]);
+    if (last === null || (l !== null && l.at < last.at)) last = l ?? last;
+    if (l === null || now - l.at > ONDO_PRICE_FRESH_MS) fresh = false;
+    const rules = instr === null || instr.disabled ? undefined : ondoMarketRules(instr);
+    const ok =
+      rules !== undefined && l !== null && meetsMinSize(b.strategy, config, rules, l.price);
+    if (ok || !minOk) continue;
+    minOk = false;
+    if (rules !== undefined && l !== null) {
+      const d = minSizeDetail(b.strategy, config, rules, l.price);
       minData = {
         smallest: d.smallest,
         required: d.required,
         capitalField: d.capitalField,
         suggestedCapital: d.suggestedCapital,
+        ...(markets.length > 1 ? { market } : {}),
       };
     }
   }
@@ -267,7 +336,8 @@ export async function ondoStartChecks(
     { key: CheckKey.riskLimits, ok: true, detail: null },
     {
       key: CheckKey.freshPrice,
-      ok: last !== null && now - last.at <= ONDO_PRICE_FRESH_MS,
+      // Nhiều market (Hedge): mọi market có giá mới; `detail` là lúc của giá cũ nhất.
+      ok: last !== null && fresh,
       detail: last === null ? null : new Date(last.at).toISOString(),
     },
   ];

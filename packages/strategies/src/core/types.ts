@@ -51,8 +51,10 @@ export interface OrderIntent {
   /**
    * Stop loss gốc của SoDEX trên vị thế (DEC-118, chỉ Perps): `type` market + IOC + reduce-only, kích hoạt theo
    * mark price ở `price`, đóng toàn bộ vị thế lúc kích hoạt (gửi không kèm quantity; `quantity` chỉ để ghi sổ).
+   * `kind: "tp"` (#715): take profit gốc của sàn trên vị thế (Ondo Set Stop Order `takeProfit`), cùng cách gửi; thiếu =
+   * stop loss.
    */
-  stop?: { price: string };
+  stop?: { price: string; kind?: "sl" | "tp" };
 }
 
 export type StrategyEvent =
@@ -384,6 +386,11 @@ export interface StepContext {
     feedGate?: boolean;
     postOnlyReduceOnly?: boolean;
     venueName?: string;
+    /**
+     * Sàn có take profit gốc trên vị thế (Ondo, #715): Hedge đặt TP bằng `stop: { kind: "tp" }` (đóng cả vị thế lúc kích
+     * hoạt, dời giá bằng `modifyStop`) thay cho lệnh limit reduce-only.
+     */
+    nativeTakeProfit?: boolean;
   };
 }
 
