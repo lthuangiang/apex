@@ -106,7 +106,8 @@ describe("Strategy Lab", () => {
     const cards = screen
       .getAllByRole("heading", { level: 2 })
       .map((h) => h.closest("li") as HTMLElement);
-    expect(cards.length).toBe(10);
+    // 7 chiến lược ẩn khỏi UI (DEC-434, #708): còn Market Making, Volume Builder, Spot Grid.
+    expect(cards.length).toBe(3);
     for (const c of cards) expect(within(c).getByText(/^Builder fee /)).toBeInTheDocument();
     // Market Making: mặc định 0.003% kèm bảng 3 bậc (docs/mockups/mm-fee-tiers 2a).
     const [mmCard] = cards;
@@ -256,11 +257,9 @@ describe("US Market (DEC-402, #591)", () => {
       "My bots",
       "Strategy catalog",
     ]);
-    expect(cardOf("Futures Grid").getByText("Trades ANT-USD")).toBeInTheDocument();
-    expect(cardOf("Futures DCA").getByText("Trades ANT-USD")).toBeInTheDocument();
-    expect(cardOf("Spot DCA").getByText("Trades vANT")).toBeInTheDocument();
+    // Futures Grid / Futures DCA / Spot DCA ẩn khỏi UI (DEC-434, #708): chỉ còn chip của Spot Grid.
     expect(cardOf("Spot Grid").getByText("Trades vANT")).toBeInTheDocument();
-    expect(cardOf("Funding Arbitrage").queryByText(/^Trades /)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/^Trades /)).toHaveLength(1);
   });
 
   it("hides the banner and the Trades chips when the switch is off", async () => {
@@ -276,7 +275,7 @@ describe("US Market (DEC-402, #591)", () => {
     show();
     await screen.findAllByText(/^SoPoints are SoDEX’s rewards/);
     expect(cardOf("Spot Grid").getByText("Builder fee 0.01% on sells")).toBeInTheDocument();
-    expect(cardOf("Futures Grid").getByText("Builder fee 0.01%")).toBeInTheDocument();
+    expect(cardOf("Volume Builder").getByText(/^Builder fee [\d.]+%$/)).toBeInTheDocument();
   });
 });
 
