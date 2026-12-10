@@ -78,6 +78,18 @@ describe("Before it starts on Ondo (#678)", () => {
     expect(screen.queryByText(/SoDEX/)).toBeNull();
   });
 
+  it("Hedge on Ondo (#734): Ondo key label, Hedge labels for the rest", () => {
+    intl(<CheckList checks={checks} engine="Ondo Perps" venue="ondo" variant="hedge" />);
+    expect(screen.getByText("Ondo Perps API key")).toBeInTheDocument();
+    expect(screen.getByText("Slice size")).toBeInTheDocument();
+    expect(screen.queryByText(/SoDEX/)).toBeNull();
+  });
+
+  it("Hedge on SoDEX keeps the SoDEX key label", () => {
+    intl(<CheckList checks={checks} engine="SoDEX Perps" variant="hedge" />);
+    expect(screen.getByText("SoDEX API key")).toBeInTheDocument();
+  });
+
   it("keeps the SoDEX copy for SoDEX bots", () => {
     intl(<CheckList checks={checks} engine="Perps" />);
     expect(screen.getByText("DeskLabs API key")).toBeInTheDocument();
