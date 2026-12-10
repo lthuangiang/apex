@@ -9,6 +9,8 @@ import { z } from "zod";
 
 import { api } from "@/lib/api";
 
+import { visiblePlan } from "../visible";
+
 import { SuggestionCard } from "./recommended";
 
 // Desk AI › tạo bot qua chat (artboard B-NewBot, DEC-164 vòng "tạo bot"): 3 câu hỏi của Recommended dạng nút chọn nhanh
@@ -100,7 +102,8 @@ export function NewBotChat() {
     staleTime: 60_000,
     retry: false,
   });
-  const p: PlanView | undefined = plan.data;
+  // Bỏ đề xuất của chiến lược ẩn khỏi UI (DEC-TBD-hide-strategies, #708).
+  const p: PlanView | undefined = visiblePlan(plan.data);
   const restart = () => {
     setGoal(null);
     setLoss(null);

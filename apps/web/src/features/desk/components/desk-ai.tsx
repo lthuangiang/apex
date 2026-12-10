@@ -3,6 +3,7 @@
 import {
   deskAiAskViewSchema,
   deskAiBriefViewSchema,
+  isHiddenStrategy,
   type DeskAiAnswer,
   type DeskAiAskView,
 } from "@drift/shared";
@@ -90,6 +91,8 @@ const STRATEGY_LINES = [
   "rebalancing",
   "funding_arb",
 ] as const;
+/** Bỏ chiến lược ẩn khỏi UI (DEC-TBD-hide-strategies, #708). */
+const VISIBLE_STRATEGY_LINES = STRATEGY_LINES.filter((k) => !isHiddenStrategy(k));
 
 /** Câu mẫu "chiến lược nào hợp thị trường nào": mỗi chiến lược một dòng, không chọn hộ, không hứa lãi. */
 function StrategiesAnswer() {
@@ -100,7 +103,7 @@ function StrategiesAnswer() {
     <div className="flex flex-col gap-2 text-sm text-ink">
       <p className="m-0">{t("strategies")}</p>
       <ul className="m-0 flex list-none flex-col gap-1 p-0">
-        {STRATEGY_LINES.map((k) => (
+        {VISIBLE_STRATEGY_LINES.map((k) => (
           <li key={k}>{t("strategyLine", { name: tn(`${k}.name`), best: tb(`${k}.best`) })}</li>
         ))}
       </ul>
