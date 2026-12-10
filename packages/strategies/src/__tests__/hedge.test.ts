@@ -90,6 +90,8 @@ const cancels = (a: readonly StrategyAction[]) =>
   a.flatMap((x) => (x.type === "cancel" ? [x.clOrdID] : []));
 const logs = (a: readonly StrategyAction[]) =>
   a.flatMap((x) => (x.type === "log" ? [`${x.decision} | ${x.why}`] : []));
+/** Tag không kèm bộ đếm lệnh `:n<seq>` (bộ đếm kiểm riêng). */
+const bare = (t: string) => t.replace(/:n\d+$/, "");
 const byTag = (a: readonly StrategyAction[], part: string) => {
   const o = places(a).find((p) => p.tag.includes(part));
   if (o === undefined) throw new Error(`no order with ${part}`);
@@ -105,6 +107,8 @@ function entered(c = cfg(), at = 0): { run: Run; sl: OrderIntent[]; tp: OrderInt
   const s2 = run.fill(byTag(a1, "in1:B"), at + 3);
   run.fill(byTag(s2, "in2:A"), at + 4);
   run.fill(byTag(s2, "in2:B"), at + 5);
+  // TP của phần 1 được huỷ trước; TP mới cho cả vị thế đặt khi huỷ đã được xác nhận.
+  run.settle(at + 6);
   const all = run.actions;
   return {
     run,
@@ -278,7 +282,7 @@ describe("hedge round", () => {
     expect(
       p.map(
         (o) =>
-          `${o.tag} ${o.side} ${o.type} ${o.price ?? ""} ${o.quantity} ${String(o.reduceOnly)}`,
+          `${bare(o.tag)} ${o.side} ${o.type} ${o.price ?? ""} ${o.quantity} ${String(o.reduceOnly)}`,
       ),
     ).toEqual(["hg:1:in1:A:t1 buy limit 100 2 false", "hg:1:in1:B:t1 sell limit 50 4 false"]);
     const again = new Run(cfg());
@@ -351,8 +355,11 @@ describe("hedge round", () => {
       },
     ]);
     expect(cancels(last)).toEqual(oldTp);
+    // Không đặt TP mới khi TP cũ chưa huỷ xong (không bao giờ hai TP cùng lúc).
+    expect(places(last).filter((o) => o.tag.endsWith(":tp"))).toEqual([]);
+    const fresh = run.settle(6);
     expect(
-      places(last)
+      places(fresh)
         .filter((o) => o.tag.endsWith(":tp"))
         .map((o) => `${o.price ?? ""} ${o.quantity}`),
     ).toEqual(["104.03 4", "48.5 8"]);
@@ -372,7 +379,9 @@ describe("hedge round", () => {
     expect(cancels(exit)).toEqual(tps);
     const out1 = places(exit);
     expect(
-      out1.map((o) => `${o.tag} ${o.side} ${o.price ?? ""} ${o.quantity} ${String(o.reduceOnly)}`),
+      out1.map(
+        (o) => `${bare(o.tag)} ${o.side} ${o.price ?? ""} ${o.quantity} ${String(o.reduceOnly)}`,
+      ),
     ).toEqual(["hg:1:out1:A:t1 sell 100 2 true", "hg:1:out1:B:t1 buy 50 4 true"]);
     run.fill(must(out1[0]), until + 1);
     const out2 = run.fill(must(out1[1]), until + 2);
@@ -412,7 +421,7 @@ describe("hedge fill retries", () => {
       "Slice 1: try 2 of 3 | BTC-USD long 200 filled. ETH-USD short not filled yet.",
     ]);
     const p = places(t2);
-    expect(p.map((o) => o.tag)).toEqual(["hg:1:in1:B:t2"]);
+    expect(p.map((o) => bare(o.tag))).toEqual(["hg:1:in1:B:t2"]);
     expect(p[0]?.clOrdID).not.toBe(B.clOrdID);
   });
 
@@ -424,7 +433,7 @@ describe("hedge fill retries", () => {
     run.fill(byTag(a, "in1:B"), 2, "1.5", "50");
     run.timer(10_000);
     const t2 = run.done(byTag(a, "in1:B").clOrdID, 10_001);
-    expect(places(t2).map((o) => `${o.tag} ${o.quantity}`)).toEqual(["hg:1:in1:B:t2 2.5"]);
+    expect(places(t2).map((o) => `${bare(o.tag)} ${o.quantity}`)).toEqual(["hg:1:in1:B:t2 2.5"]);
   });
 
   it("closes the filled leg when the other never fills, then ends the round", () => {
@@ -493,7 +502,7 @@ describe("hedge fill retries", () => {
     expect(logs(u)[0]).toBe(
       "Closing slice 1 not filled after 1 tries | Closing both legs at market.",
     );
-    expect(places(u).map((o) => `${o.tag} ${o.type} ${o.quantity}`)).toEqual([
+    expect(places(u).map((o) => `${bare(o.tag)} ${o.type} ${o.quantity}`)).toEqual([
       "hg:1:close:A:0 market 4",
       "hg:1:close:B:0 market 8",
     ]);
@@ -512,7 +521,7 @@ describe("hedge fill retries", () => {
       code: "X",
     });
     expect(logs(r)[0]).toBe("Order refused | SoDEX refused the order on ETH-USD (X).");
-    expect(places(r).map((o) => o.tag)).toEqual(["hg:1:in1:B:t2"]);
+    expect(places(r).map((o) => bare(o.tag))).toEqual(["hg:1:in1:B:t2"]);
   });
 });
 
@@ -524,7 +533,7 @@ describe("hedge exits and guards", () => {
     expect(logs(u)[0]).toBe(
       "Round 1: stop loss filled on BTC-USD long | Closed the ETH-USD short right away.",
     );
-    expect(places(u).map((o) => `${o.tag} ${o.side} ${o.type} ${o.quantity}`)).toEqual([
+    expect(places(u).map((o) => `${bare(o.tag)} ${o.side} ${o.type} ${o.quantity}`)).toEqual([
       "hg:1:close:B:0 buy market 8",
     ]);
     // Huỷ TP của cả 2 leg và SL của leg kia.
@@ -543,7 +552,7 @@ describe("hedge exits and guards", () => {
     expect(logs(u)[0]).toBe(
       "Round 1: take profit filled on ETH-USD short | Closed the BTC-USD long right away.",
     );
-    expect(places(u).map((o) => `${o.tag} ${o.quantity}`)).toEqual([
+    expect(places(u).map((o) => `${bare(o.tag)} ${o.quantity}`)).toEqual([
       "hg:1:close:A:0 4",
       "hg:1:close:B:0 5",
     ]);
@@ -553,9 +562,9 @@ describe("hedge exits and guards", () => {
     const { run } = entered();
     const u = run.step({ type: "tick", at: 100, market: "BTC-USD", price: "90" });
     expect(logs(u)[0]).toBe(
-      "Closed both legs: low margin | The BTC-USD long got within 40% of its liquidation price. The bot closed both legs. Add funds on SoDEX yourself if you want to run again.",
+      "Closed both legs: low margin. | The BTC-USD long got within 40% of its liquidation price. The bot closed both legs. Add funds on SoDEX yourself if you want to run again.",
     );
-    expect(places(u).map((o) => o.tag)).toEqual(["hg:1:close:A:0", "hg:1:close:B:0"]);
+    expect(places(u).map((o) => bare(o.tag))).toEqual(["hg:1:close:A:0", "hg:1:close:B:0"]);
     run.fill(byTag(u, "close:A"), 101, "4", "90");
     const last = run.fill(byTag(u, "close:B"), 102, "8", "50");
     expect(last).toEqual([]);
@@ -644,7 +653,7 @@ describe("hedge leg mismatch", () => {
     expect(sync(run, 100, "4", "-6")).toEqual([]);
     const p = sync(run, 200, "4", "-6");
     expect(logs(p)).toEqual([
-      "Paused: legs don't match | SoDEX shows BTC-USD 400 long, ETH-USD 300 short. The bot stopped new slices and needs you to check.",
+      "Paused: legs don’t match. | SoDEX shows BTC-USD 400 long, ETH-USD 300 short. The bot stopped new slices and needs you to check. Withdraw or transfer: never.",
     ]);
     expect(p.at(-1)).toEqual({ type: "pause", reason: ReasonCode.hedgeLegsMismatch });
     expect(cancels(p)).toEqual([]);
@@ -689,7 +698,7 @@ describe("hedge leg mismatch", () => {
     sync(run, 100, "4", "-6");
     sync(run, 200, "4", "-6");
     const u = run.fill(must(sl[1]), 300, "8", "51.5");
-    expect(places(u).map((o) => o.tag)).toEqual(["hg:1:close:A:0"]);
+    expect(places(u).map((o) => bare(o.tag))).toEqual(["hg:1:close:A:0"]);
     run.fill(byTag(u, "close:A"), 301, "4", "100");
     const tail = run.settle(302);
     expect(tail.at(-1)).toEqual({ type: "flag", needsAttention: true });
@@ -713,7 +722,7 @@ describe("hedge rejects, resume, versions", () => {
     expect(logs(r)[0]).toBe(
       "Order refused: not enough margin | SoDEX refused the order on ETH-USD (INSUFFICIENT_MARGIN).",
     );
-    expect(places(r).map((o) => o.tag)).toEqual(["hg:1:close:A:0"]);
+    expect(places(r).map((o) => bare(o.tag))).toEqual(["hg:1:close:A:0"]);
     const end = run.fill(byTag(r, "close:A"), 3, "2", "100");
     expect(end.at(-1)).toEqual({ type: "pause", reason: ReasonCode.insufficientBalance });
   });
@@ -763,22 +772,26 @@ describe("hedge rejects, resume, versions", () => {
       at: 1_000,
       prices: { "BTC-USD": "100", "ETH-USD": "50" },
     });
+    // Huỷ SL / TP cũ trước; chưa đặt bản mới khi huỷ chưa được xác nhận.
+    expect(cancels(r).length).toBeGreaterThanOrEqual(4);
+    expect(places(r).filter((o) => o.tag.endsWith(":sl") || o.tag.endsWith(":tp"))).toEqual([]);
+    expect(run.state.phase).toBe("holding");
+    const fresh = run.settle(1_001);
     expect(
-      places(r)
+      places(fresh)
         .filter((o) => o.tag.endsWith(":sl"))
         .map((o) => o.market),
     ).toEqual(["BTC-USD", "ETH-USD"]);
     expect(
-      places(r)
+      places(fresh)
         .filter((o) => o.tag.endsWith(":tp"))
         .map((o) => o.quantity),
     ).toEqual(["4", "8"]);
-    expect(cancels(r).length).toBeGreaterThanOrEqual(4);
-    expect(run.state.phase).toBe("holding");
   });
 
   it("resumes flat into idle", () => {
-    const run = new Run(cfg({ mode: "two_exchanges", marketB: undefined }));
+    // Schema chặn two_exchanges tới giai đoạn 3; chiến lược vẫn tự pause nếu config như vậy lọt vào.
+    const run = new Run({ ...cfg(), mode: "two_exchanges", marketB: undefined });
     run.prices(0, "100", "50");
     const r = run.timer(1);
     expect(logs(r)).toEqual(["Paused | Two exchanges mode is not available yet."]);
@@ -875,3 +888,71 @@ function sync2(run: Run): void {
     });
   }
 }
+
+describe("hedge review fixes (#718)", () => {
+  it("keeps stop loss and take profit when the next entry slice is below the minimum", () => {
+    // ETH tối thiểu 1.5: phần 2 (50 USDC = 1 ETH) không đạt → pause, SL / TP vừa đặt sau phần 1 ở lại trên sàn.
+    const context: StepContext = {
+      ...ctx,
+      rules: { "BTC-USD": rules, "ETH-USD": { ...rules, minQuantity: "1.5" } },
+    };
+    const run = new Run(cfg({ sizeUsdc: "250", sliceUsdc: "200" }), initialHedgeState(), context);
+    run.prices(0, "100", "50");
+    const a = run.timer(1);
+    run.fill(byTag(a, "in1:A"), 2);
+    const r = run.fill(byTag(a, "in1:B"), 3);
+    expect(r).toContainEqual({ type: "pause", reason: ReasonCode.orderRejected });
+    const prot = places(r).filter((o) => o.tag.endsWith(":sl") || o.tag.endsWith(":tp"));
+    expect(prot).toHaveLength(4);
+    for (const o of prot) expect(cancels(r)).not.toContain(o.clOrdID);
+    expect(run.state.prot.A.slId).not.toBeNull();
+  });
+
+  it("never reuses an order id after a Resume in the same round", () => {
+    const { run } = entered();
+    sync2(run);
+    expect(run.state.phase).toBe("halted");
+    // SL leg A khớp lúc pause → đóng leg B; lệnh đóng không khớp 3 lần → pause.
+    const slA = must(run.state.prot.A.slId);
+    run.step({ type: "fill", at: 300, clOrdID: slA, price: "97", quantity: "4", fee: "0" });
+    for (let i = 0; i < 4 && run.state.phase === "unwinding"; i += 1) {
+      const live = Object.entries(run.state.orders)
+        .filter(([, o]) => !o.ended)
+        .map(([id]) => id);
+      for (const id of live) run.done(id, 301 + i);
+    }
+    expect(run.state.phase).toBe("halted");
+    run.step({ type: "resumed", at: 400, prices: { "BTC-USD": "100", "ETH-USD": "50" } });
+    run.settle(401);
+    // TP leg B khớp một phần → đóng phần còn lại của leg B bằng lệnh đóng mới.
+    const tpB = must(run.state.prot.B.tpId);
+    const hit = run.step({
+      type: "fill",
+      at: 402,
+      clOrdID: tpB,
+      price: "48.5",
+      quantity: "3",
+      fee: "0",
+    });
+    expect(places(hit).filter((o) => o.tag.includes(":close:B:"))).toHaveLength(1);
+    const ids = places(run.actions).map((o) => o.clOrdID);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("caps a stop loss fill by the ledger position, not the qty it was placed with", () => {
+    const { run } = entered();
+    const sl = must(run.state.prot.A.slId);
+    // SL đặt cho phần 1 (2 BTC) nhưng sàn đóng cả vị thế 4 BTC.
+    run.step({ type: "fill", at: 50, clOrdID: sl, price: "97", quantity: "4", fee: "0" });
+    expect(run.state.ledgers.A.position).toBe("0");
+  });
+
+  it("flags Needs attention when a take profit is refused, and does not re-place it in this round", () => {
+    const { run } = entered();
+    const tp = must(run.state.prot.A.tpId);
+    const r = run.step({ type: "orderReject", at: 60, clOrdID: tp, code: "X" });
+    expect(r).toContainEqual({ type: "flag", needsAttention: true });
+    const t = run.timer(61);
+    expect(places(t).filter((o) => o.tag.endsWith(":tp"))).toEqual([]);
+  });
+});

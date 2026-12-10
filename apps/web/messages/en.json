@@ -4173,7 +4173,7 @@
     "API_KEY_EXPIRED": "Paused: DeskLabs API key expired",
     "API_KEY_DELETED": "Paused: DeskLabs API key deleted",
     "WEEKLY_COST_CAP": "Paused: weekly cost cap reached",
-    "HEDGE_LEGS_MISMATCH": "Paused: legs don’t match",
+    "HEDGE_LEGS_MISMATCH": "Paused: legs don’t match.",
     "RISK_DAILY_LOSS": "Paused: daily loss limit reached",
     "RISK_DRAWDOWN": "Paused: drawdown limit reached",
     "BOT_MAX_LOSS": "Paused: max loss for this bot reached",

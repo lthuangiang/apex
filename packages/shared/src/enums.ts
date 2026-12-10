@@ -85,7 +85,7 @@ export const ReasonCode = {
   weeklyCostCap: "WEEKLY_COST_CAP",
   /**
    * Bot Hedge (DEC-433): hai leg lệch khối lượng ngoài phần đang vào. Bot thôi vào phần mới, giữ SL / TP trên sàn, cần
-   * người dùng xem rồi Resume. **[confirm] tên mã** (S14): tên đề xuất, chờ PM duyệt.
+   * người dùng xem rồi Resume. Tên mã PM đã duyệt (DEC-434).
    */
   hedgeLegsMismatch: "HEDGE_LEGS_MISMATCH",
 } as const;
