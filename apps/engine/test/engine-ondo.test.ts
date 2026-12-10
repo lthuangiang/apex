@@ -51,6 +51,8 @@ const keep = (_obj: unknown, msg?: string) => {
 };
 const log = { info: keep, warn: keep, error: () => undefined };
 const MARKET = "NVDA-USD.P";
+/** Leg B của bot Hedge trên Ondo (#715). */
+const MARKET_B = "AAPL-USD.P";
 
 /** Gateway giả chung cho hai sàn: nhớ lệnh nhận được và account của mỗi lời gọi. */
 class Recorder<A extends { id: string; venue: string }> {
@@ -213,7 +215,7 @@ class FakeOndoMarket implements OndoMarketReader {
   lastPrice: { price: string; at: number } | null = null;
   top: { bid: string; ask: string; at: number } | null = null;
   rules(market: string) {
-    return Promise.resolve(market === MARKET ? rules : undefined);
+    return Promise.resolve(market === MARKET || market === MARKET_B ? rules : undefined);
   }
   last() {
     return Promise.resolve(this.lastPrice);
@@ -289,7 +291,7 @@ function makeEngine(
     leaseTtlMs: 30_000,
     shards: SHARDS,
     // SoDEX không có market Ondo: rules của bot Ondo chỉ đến từ `md:instr:ondo` (DEC-423).
-    rules: (m) => Promise.resolve(m === MARKET ? undefined : rules),
+    rules: (m) => Promise.resolve(m === MARKET || m === MARKET_B ? undefined : rules),
     feeCheckMs: 0,
     ondoEnabled,
     ondo: { gateway: ondo, market },
@@ -374,7 +376,7 @@ async function insertBot(
   account: { venue?: "ondo"; ondoAccountId?: string; sodexAccountId?: string },
   market: string,
   state: string,
-  strategy: "futures_grid" | "volume_maker" = "futures_grid",
+  strategy: "futures_grid" | "volume_maker" | "hedge" = "futures_grid",
   config: Record<string, unknown> = gridConfig(market),
 ) {
   const [bot] = await db
@@ -882,6 +884,261 @@ describe("Market Making on Ondo (#677, DEC-423)", () => {
     await seconds(e, md, 8);
     expect(ondo.received.length).toBeGreaterThan(0);
     expect((await botOf(botId))?.state).toBe("running");
+    await e.stop();
+  });
+});
+
+describe("Hedge one_exchange on Ondo (#715)", () => {
+  afterEach(async () => {
+    await db.execute(
+      sql`update orders set status = 'cancelled' where status in ('open', 'unknown', 'partially_filled')`,
+    );
+  });
+
+  const must = <T>(v: T | undefined): T => {
+    if (v === undefined) throw new Error("missing");
+    return v;
+  };
+
+  /**
+   * Ondo giả cho Hedge: lệnh bị huỷ (từng lệnh hoặc cancel-all theo market) thành `cancelled` khi tra lại, như sàn; lệnh
+   * đóng của Stop đưa vị thế của market về `closeLeaves` (mặc định 0 = khớp hết).
+   */
+  class HedgeOndo extends FakeOndo {
+    readonly closeLeaves = new Map<string, string>();
+    #end(clOrdID: string) {
+      const cur = this.book.get(clOrdID);
+      if (cur !== undefined && cur.status === "open")
+        this.book.set(clOrdID, { ...cur, status: "cancelled" });
+    }
+    override submit(a: OndoAccountRef, list: readonly OrderIntent[]): Promise<SubmitResult[]> {
+      for (const o of list)
+        if (o.tag === "close")
+          this.positions.set(o.market, {
+            size: this.closeLeaves.get(o.market) ?? "0",
+            entryPrice: "100",
+          });
+      return super.submit(a, list);
+    }
+    override cancel(
+      a: OndoAccountRef,
+      list: readonly { clOrdID: string }[],
+    ): Promise<CancelResult[]> {
+      for (const o of list) this.#end(o.clOrdID);
+      return super.cancel(a, list);
+    }
+    override cancelMarkets(
+      a: OndoAccountRef,
+      markets: readonly string[],
+    ): Promise<CancelMarketResult[]> {
+      for (const o of this.received) if (markets.includes(o.market)) this.#end(o.clOrdID);
+      return super.cancelMarkets(a, markets);
+    }
+  }
+
+  const hedgeConfig = () => ({
+    mode: "one_exchange",
+    venue: "ondo",
+    marketA: MARKET,
+    marketB: MARKET_B,
+    sides: "fixed",
+    sizeUsdc: "200",
+    sliceUsdc: "200",
+    leverage: 3,
+    fillRetries: 3,
+    retryWaitSec: 10,
+    maxGapPct: "0.30",
+    slPct: "3",
+    tpPct: "3",
+    holdMinMin: 60,
+    holdMaxMin: 60,
+    maxLossUsdc: "50",
+    marginGuardPct: "40",
+  });
+
+  const mine = (ondo: FakeOndo, botId: string) =>
+    ondo.received.filter((o) => o.clOrdID.startsWith(clOrdPrefix(botId)));
+
+  async function seconds(e: Engine, md: FakeOndoMarket, n: number) {
+    for (let i = 0; i < n; i += 1) {
+      clock += 1_000;
+      if (md.top !== null) md.top = { ...md.top, at: clock };
+      if (md.lastPrice !== null) md.lastPrice = { ...md.lastPrice, at: clock };
+      await e.pollOndoMarkets();
+      await e.tick();
+    }
+  }
+
+  /** Bot Hedge Ondo đang chạy, đã gửi phần đầu ở cả hai leg; `fill` = khớp hết phần đó. */
+  async function entered(fill = true) {
+    const sodex = new FakeSodex();
+    const ondo = new HedgeOndo();
+    const md = new FakeOndoMarket();
+    const { accountId, userId } = await seedOndoBot("active", "stopped");
+    const botId = await insertBot(
+      userId,
+      { venue: "ondo", ondoAccountId: accountId },
+      MARKET,
+      "starting",
+      "hedge",
+      hedgeConfig(),
+    );
+    const e = makeEngine(sodex, ondo, true, "w1", md);
+    md.lastPrice = { price: "100.00", at: clock };
+    md.top = { bid: "99.98", ask: "100.02", at: clock };
+    for (let i = 0; i < 8 && mine(ondo, botId).length < 2; i += 1) await seconds(e, md, 1);
+    const slices = mine(ondo, botId).filter((o) => o.tag.includes(":in1:"));
+    if (fill)
+      for (const o of slices) {
+        clock += 1;
+        await e.onFill(accountId, o.clOrdID, o.quantity, o.price ?? "100", "0", clock);
+      }
+    return { sodex, ondo, md, e, botId, accountId, slices };
+  }
+
+  async function stopUntilDone(e: Engine, botId: string, ticks = 12) {
+    for (let i = 0; i < ticks && (await botOf(botId))?.state !== "stopped"; i += 1) {
+      clock += 6_000;
+      await e.tick();
+    }
+  }
+
+  it("starts on both Ondo markets: cross leverage on each leg, passive slices from the Ondo book, nothing to SoDEX", async () => {
+    const { sodex, ondo, e, botId, slices } = await entered(false);
+    expect(slices.map((o) => o.market).sort()).toEqual([MARKET_B, MARKET].sort());
+    expect(slices.map((o) => [o.side, o.type, o.price, o.timeInForce, o.reduceOnly]).sort()).toEqual(
+      [
+        ["buy", "limit", "99.98", "GTC", false],
+        ["sell", "limit", "100.02", "GTC", false],
+      ].sort(),
+    );
+    // Ondo chỉ có cross: cả hai leg 3× cross trước lệnh đầu.
+    expect(ondo.settings.get(MARKET)).toEqual({ leverage: 3, marginMode: "cross" });
+    expect(ondo.settings.get(MARKET_B)).toEqual({ leverage: 3, marginMode: "cross" });
+    expect(sodex.received).toEqual([]);
+    expect((await botOf(botId))?.state).toBe("running");
+    await e.stop();
+  });
+
+  it("after the slice fills: stop loss and take profit on each leg as Ondo stop orders, ledger per leg", async () => {
+    const { ondo, e, botId, slices } = await entered();
+    const prot = mine(ondo, botId).filter((o) => o.stop !== undefined);
+    expect(
+      prot
+        .map((o) => [o.market, o.stop?.kind ?? "sl", o.type, o.reduceOnly, o.quantity])
+        .sort(),
+    ).toEqual(
+      [
+        [MARKET, "sl", "market", true, must(slices[0]).quantity],
+        [MARKET, "tp", "market", true, must(slices[0]).quantity],
+        [MARKET_B, "sl", "market", true, must(slices[1]).quantity],
+        [MARKET_B, "tp", "market", true, must(slices[1]).quantity],
+      ].sort(),
+    );
+    // Không có TP limit nằm sổ.
+    expect(mine(ondo, botId).filter((o) => o.tag.endsWith(":tp"))).toEqual([]);
+    const [rt] = await db
+      .select({ state: botRuntime.state })
+      .from(botRuntime)
+      .where(eq(botRuntime.botId, botId));
+    const st = rt?.state as { ledgers: Record<string, { position: string }> };
+    const long = must(slices.find((o) => o.side === "buy"));
+    const short = must(slices.find((o) => o.side === "sell"));
+    const legOf = (m: string) => (m === MARKET ? "A" : "B");
+    expect(st.ledgers[legOf(long.market)]?.position).toBe(long.quantity);
+    expect(st.ledgers[legOf(short.market)]?.position).toBe(`-${short.quantity}`);
+    await e.stop();
+  });
+
+  it("closes only the other leg when an Ondo take profit fires on one leg", async () => {
+    const { ondo, e, botId, accountId, slices } = await entered();
+    const long = must(slices.find((o) => o.side === "buy"));
+    const short = must(slices.find((o) => o.side === "sell"));
+    const tp = must(mine(ondo, botId).find((o) => o.stop?.kind === "tp" && o.market === long.market));
+    clock += 1_000;
+    await e.onFill(accountId, tp.clOrdID, long.quantity, "103", "0", clock);
+    const closes = mine(ondo, botId).filter((o) => o.tag.includes(":close:"));
+    expect(closes.map((o) => [o.market, o.side, o.type, o.quantity, o.reduceOnly])).toEqual([
+      [short.market, "buy", "market", short.quantity, true],
+    ]);
+    await e.stop();
+  });
+
+  it("Stop sweeps Ondo, waits for a readable position, then closes each leg's ledger clamped by the real position (DEC-436)", async () => {
+    const { sodex, ondo, e, botId, slices } = await entered();
+    const long = must(slices.find((o) => o.side === "buy"));
+    const short = must(slices.find((o) => o.side === "sell"));
+    // Leg long: thêm 0.5 vị thế tay trên cùng market (Keep) → chỉ đóng phần của bot. Leg short khớp sổ cái.
+    ondo.positions.set(long.market, {
+      size: (Number(long.quantity) + 0.5).toString(),
+      entryPrice: "100",
+    });
+    ondo.positions.set(short.market, { size: `-${short.quantity}`, entryPrice: "100" });
+    ondo.closeLeaves.set(long.market, "0.5");
+    ondo.positionsFail = true;
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    for (let i = 0; i < 4; i += 1) {
+      clock += 6_000;
+      await e.tick();
+    }
+    // Đọc lỗi: không đóng mù, giữ `stopping`. Cancel-all chạy trên cả hai market.
+    expect((await botOf(botId))?.state).toBe("stopping");
+    expect(mine(ondo, botId).filter((o) => o.tag === "close")).toEqual([]);
+    expect(ondo.marketsCancelled).toContainEqual([MARKET, MARKET_B]);
+    ondo.positionsFail = false;
+    await stopUntilDone(e, botId);
+    const closes = mine(ondo, botId).filter((o) => o.tag === "close");
+    expect(closes.map((o) => [o.market, o.side, o.quantity, o.reduceOnly, o.type]).sort()).toEqual(
+      [
+        [long.market, "sell", long.quantity, true, "market"],
+        [short.market, "buy", short.quantity, true, "market"],
+      ].sort(),
+    );
+    const b = await botOf(botId);
+    expect(b?.state).toBe("stopped");
+    // Sổ cái khác vị thế thật ở leg long (0.5 của người dùng): Needs attention, không đóng phần đó.
+    expect(b?.needsAttention).toBe(true);
+    expect(sodex.received).toEqual([]);
+    await e.stop();
+  });
+
+  it("skips a leg whose real Ondo position is flat and flags it, closing only the other leg", async () => {
+    const { ondo, e, botId, slices } = await entered();
+    const long = must(slices.find((o) => o.side === "buy"));
+    const short = must(slices.find((o) => o.side === "sell"));
+    ondo.positions.set(long.market, { size: long.quantity, entryPrice: "100" });
+    ondo.positions.delete(short.market);
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    await stopUntilDone(e, botId);
+    const closes = mine(ondo, botId).filter((o) => o.tag === "close");
+    expect(closes.map((o) => [o.market, o.side, o.quantity])).toEqual([
+      [long.market, "sell", long.quantity],
+    ]);
+    const b = await botOf(botId);
+    expect(b?.state).toBe("stopped");
+    expect(b?.needsAttention).toBe(true);
+    await e.stop();
+  });
+
+  it("pauses with HEDGE_LEGS_MISMATCH when Ondo shows a leg missing on two position checks, keeping SL and TP", async () => {
+    const { ondo, md, e, botId, slices } = await entered();
+    const long = must(slices.find((o) => o.side === "buy"));
+    ondo.positions.set(long.market, { size: long.quantity, entryPrice: "100" });
+    for (let i = 0; i < 4 && (await botOf(botId))?.state !== "paused"; i += 1) {
+      clock += 30_000;
+      await seconds(e, md, 1);
+    }
+    const b = await botOf(botId);
+    expect(b?.state).toBe("paused");
+    expect(b?.reasonCode).toBe(ReasonCode.hedgeLegsMismatch);
+    const prot = new Set(
+      mine(ondo, botId)
+        .filter((o) => o.stop !== undefined)
+        .map((o) => o.clOrdID),
+    );
+    expect(prot.size).toBe(4);
+    expect(ondo.cancelled.filter((id) => prot.has(id))).toEqual([]);
+    expect(ondo.marketsCancelled).toEqual([]);
     await e.stop();
   });
 });
