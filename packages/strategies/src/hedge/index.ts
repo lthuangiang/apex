@@ -74,6 +74,8 @@ export interface HedgeOrder {
   /** Lúc gửi huỷ gần nhất (ms) và số lần đã gửi; null = chưa huỷ. */
   cancelAt: number | null;
   cancels: number;
+  /** TP gốc của sàn trên vị thế (Ondo, #715): như stop gốc, đóng cả leg lúc kích hoạt. Thiếu = không. */
+  native?: boolean;
 }
 
 export interface HedgeSlice {
@@ -176,6 +178,13 @@ export const HEDGE_CANCEL_TRIES = 5;
 export const HEDGE_MAX_CLOSE_ATTEMPTS = 3;
 
 const LEGS: readonly HedgeLeg[] = ["A", "B"];
+
+/**
+ * Lệnh bảo vệ gốc của sàn đóng cả vị thế của leg lúc kích hoạt (stop loss gốc; TP gốc trên Ondo, #715): fill chỉ giới hạn bởi
+ * sổ cái của leg, không bởi khối lượng ghi lúc đặt; sàn đã tự đóng leg nên không gửi lệnh đóng cho leg đó.
+ */
+const wholeLeg = (o: Pick<HedgeOrder, "role" | "native">): boolean =>
+  o.role === "sl" || (o.role === "tp" && o.native === true);
 const other = (l: HedgeLeg): HedgeLeg => (l === "A" ? "B" : "A");
 
 const noProt = (): HedgeProtection => ({
@@ -813,7 +822,62 @@ function endRound(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): 
 
 /* --------------------------------------------------- SL / TP trên sàn --------------------------------------------------- */
 
-/** Đặt / cập nhật SL (stop gốc) + TP (limit reduce-only) của từng leg theo tổng vị thế và giá vốn hiện tại. */
+/**
+ * TP gốc của sàn trên vị thế của leg (Ondo, #715): đặt một lần (Set Stop Order `takeProfit`), sau đó chỉ dời giá bằng
+ * `modifyStop` vì sàn đóng cả vị thế lúc kích hoạt (không huỷ / đặt lại theo khối lượng như TP limit). TP cũ chưa kết thúc
+ * hoặc sàn đã từ chối TP trong vòng này: chờ.
+ */
+function nativeTakeProfit(
+  s: HedgeState,
+  ctx: StepContext,
+  leg: HedgeLeg,
+  market: string,
+  qty: string,
+  tp: string,
+  p: HedgeProtection,
+): { actions: StrategyAction[]; state: HedgeState; prot: HedgeProtection } {
+  if (p.tpId !== null) {
+    const actions: StrategyAction[] =
+      p.tpPrice === tp ? [] : [{ type: "modifyStop", clOrdID: p.tpId, stopPrice: tp }];
+    const rec = s.orders[p.tpId];
+    const state =
+      rec === undefined || rec.qty === qty
+        ? s
+        : { ...s, orders: { ...s.orders, [p.tpId]: { ...rec, qty } } };
+    return { actions, state, prot: { ...p, tpPrice: tp, tpQty: qty } };
+  }
+  if (p.tpRefused || protLive(s, leg, "tp")) return { actions: [], state: s, prot: p };
+  const seq = s.protSeq + 1;
+  // Tag kết thúc bằng `:tps` để engine nhận ra lệnh bảo vệ gốc (như `:sl`, `isNativeStop`).
+  const tag = `hg:${String(s.round)}:${leg}:p${String(seq)}:tps`;
+  const order: OrderIntent = {
+    clOrdID: clOrdId(ctx.botId, ctx.version, tag),
+    market,
+    engine: "perps",
+    side: closeSide(s, leg),
+    type: "market",
+    quantity: qty,
+    timeInForce: "IOC",
+    reduceOnly: true,
+    tag,
+    stop: { price: tp, kind: "tp" },
+  };
+  const state = track({ ...s, protSeq: seq }, order.clOrdID, {
+    leg,
+    role: "tp",
+    side: order.side,
+    qty,
+    round: s.round,
+    native: true,
+  });
+  return {
+    actions: [{ type: "place", order }],
+    state,
+    prot: { ...p, tpId: order.clOrdID, tpPrice: tp, tpQty: qty },
+  };
+}
+
+/** Đặt / cập nhật SL (stop gốc) + TP (limit reduce-only; Ondo: TP gốc, #715) của từng leg theo tổng vị thế và giá vốn hiện tại. */
 function protect(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R {
   const actions: StrategyAction[] = [];
   let state = s;
@@ -874,7 +938,13 @@ function protect(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
         ...state,
         orders: { ...state.orders, [next.slId]: { ...slRec, qty: qty.toString() } },
       };
-    if (p.tpId !== null && (p.tpPrice !== tp || p.tpQty !== qty.toString())) {
+    const nativeTp = ctx.venueOpts?.nativeTakeProfit === true;
+    if (nativeTp) {
+      const n = nativeTakeProfit(state, ctx, leg, market, qty.toString(), tp, next);
+      actions.push(...n.actions);
+      state = n.state;
+      next = n.prot;
+    } else if (p.tpId !== null && (p.tpPrice !== tp || p.tpQty !== qty.toString())) {
       // Huỷ TP cũ trước; TP mới đặt khi huỷ đã được xác nhận (`orderEnded` / timer gọi lại `protect`), không bao giờ hai
       // TP cùng lúc.
       const cancelled = cancelOrders(state, [p.tpId], at);
@@ -1116,6 +1186,8 @@ function protectionHit(
   leg: HedgeLeg,
   role: "sl" | "tp",
   at: number,
+  /** Lệnh bảo vệ gốc (stop loss; TP gốc trên Ondo): sàn đã đóng cả leg, không gửi lệnh đóng cho leg này. */
+  whole: boolean = role === "sl",
 ): R {
   if (s.phase === "unwinding" || s.phase === "stopped") return none(s);
   const m = hedgeMarketOf(c, leg);
@@ -1134,7 +1206,7 @@ function protectionHit(
     // Bot đang pause (ví dụ 2 leg lệch) vẫn đóng leg kia, rồi giữ pause để người dùng xem.
     s.phase === "halted" ? { type: "flag", needsAttention: true } : null,
     `${what} on ${m}`,
-    role === "sl" ? leg : null,
+    whole ? leg : null,
   );
 }
 
@@ -1201,16 +1273,16 @@ function onFill(
   const rec = s.orders[e.clOrdID];
   if (rec === undefined) return none(s);
   // Stop gốc đóng cả vị thế trên sàn: fill của SL chỉ giới hạn bởi vị thế trong sổ cái, không bởi khối lượng ghi lúc đặt.
-  const room =
-    rec.role === "sl" ? dec(s.ledgers[rec.leg].position).abs() : dec(rec.qty).sub(rec.filled);
+  const room = wholeLeg(rec)
+    ? dec(s.ledgers[rec.leg].position).abs()
+    : dec(rec.qty).sub(rec.filled);
   const q = Decimal.min(room, e.quantity);
   if (!q.gt(0)) return none(s);
   const fee = q.lt(e.quantity) ? dec(e.fee).mul(q).div(e.quantity).toString() : e.fee;
   const filled = dec(rec.filled).add(q);
-  const ended =
-    rec.role === "sl"
-      ? dec(s.ledgers[rec.leg].position).abs().sub(q).isZero()
-      : filled.gte(rec.qty);
+  const ended = wholeLeg(rec)
+    ? dec(s.ledgers[rec.leg].position).abs().sub(q).isZero()
+    : filled.gte(rec.qty);
   let state: HedgeState = {
     ...s,
     ledgers: { ...s.ledgers, [rec.leg]: applyFill(s.ledgers[rec.leg], rec.side, e.price, q, fee) },
@@ -1235,7 +1307,7 @@ function onFill(
     };
   }
   if ((rec.role === "sl" || rec.role === "tp") && rec.round === s.round) {
-    const hit = protectionHit(c, state, ctx, rec.leg, rec.role, e.at);
+    const hit = protectionHit(c, state, ctx, rec.leg, rec.role, e.at, wholeLeg(rec));
     if (hit.state.phase === "unwinding") return hit;
   }
   const g = guards(c, state, ctx, e.at);

@@ -127,6 +127,8 @@ import {
   assertOndoRunnable,
   assertOndoStrategy,
   lockOndoMarket,
+  ondoBotMarkets,
+  ondoMarketsOf,
   ondoStartChecks,
   weeklyCapStillApplies,
   type OndoBotDeps,
@@ -960,13 +962,18 @@ export async function createBot(
     assertOndoStrategy(body.strategy);
     const oa = await activeOndoAccount(deps.db, userId);
     config = parseConfig(body.strategy, newBotDefaults(body.strategy, body.config));
+    if (body.strategy === Strategy.hedge) assertHedgePhase(config, Venue.ondo);
     await assertOndoConfig(ondo, body.strategy, config);
-    await assertOndoMarketFree(deps.db, requirementOf(body.strategy, config).market, null);
+    await assertOndoMarketFree(
+      deps.db,
+      ondoMarketsOf(body.strategy, requirementOf(body.strategy, config).market, config),
+      null,
+    );
     owner = { venue: Venue.ondo, sodexAccountId: null, ondoAccountId: oa.id };
   } else {
     const a = await account(deps.db, userId);
     config = parseConfig(body.strategy, newBotDefaults(body.strategy, body.config));
-    if (body.strategy === Strategy.hedge) assertHedgePhase(config);
+    if (body.strategy === Strategy.hedge) assertHedgePhase(config, Venue.sodex);
     await assertHedgeMarketsFree(
       deps,
       a.id,
@@ -1557,15 +1564,20 @@ export async function dryRunChecks(
     const ondo = await assertOndoAvailable(deps.db, deps.ondo, userId);
     assertOndoStrategy(body.strategy);
     const config = parseConfig(body.strategy, newBotDefaults(body.strategy, body.config));
+    if (body.strategy === Strategy.hedge) assertHedgePhase(config, Venue.ondo);
     await assertOndoConfig(ondo, body.strategy, config);
-    await assertOndoMarketFree(deps.db, requirementOf(body.strategy, config).market, null);
+    await assertOndoMarketFree(
+      deps.db,
+      ondoMarketsOf(body.strategy, requirementOf(body.strategy, config).market, config),
+      null,
+    );
     const oa = await activeOndoAccount(deps.db, userId).catch(() => null);
     const b = { strategy: body.strategy, ondoAccountId: oa?.id ?? null };
     return ondoStartChecks(deps.db, ondo, b, config, deps.now().getTime());
   }
   const a = await account(deps.db, userId);
   const config = parseConfig(body.strategy, newBotDefaults(body.strategy, body.config));
-  if (body.strategy === Strategy.hedge) assertHedgePhase(config);
+  if (body.strategy === Strategy.hedge) assertHedgePhase(config, Venue.sodex);
   assertNoWeeklyCap(body.strategy, config);
   assertCopyLeader(body.strategy, config, a.address);
   return checksFor(deps, userId, a, body.strategy, config);
@@ -1905,8 +1917,9 @@ export async function startBot(
         await assertCopyMarketFree({ db: tx }, locked);
       }
       if (locked.venue === Venue.ondo) {
-        await lockOndoMarket(tx, locked.market);
-        await assertOndoMarketFree(tx, locked.market, locked.id);
+        const markets = await ondoBotMarkets(tx, locked);
+        await lockOndoMarket(tx, markets);
+        await assertOndoMarketFree(tx, markets, locked.id);
       }
       if (locked.state === BotState.stopped) {
         const last =
@@ -1957,8 +1970,9 @@ export async function resumeBot(deps: BotDeps, userId: string, botId: string): P
         BotCommand.resume,
         { reasonCode: null },
         async (tx, locked) => {
-          await lockOndoMarket(tx, locked.market);
-          await assertOndoMarketFree(tx, locked.market, locked.id);
+          const markets = await ondoBotMarkets(tx, locked);
+          await lockOndoMarket(tx, markets);
+          await assertOndoMarketFree(tx, markets, locked.id);
         },
       ),
       null,
@@ -2343,7 +2357,7 @@ export async function checkVersionConfig(
   // Hedge (DEC-433): role team + công tắc; giai đoạn 1 chỉ `one_exchange` SoDEX; khoá chế độ, sàn và hai market.
   if (b.strategy === Strategy.hedge) {
     await assertHedgeAvailable(deps.db, deps.hedgeEnabled, userId);
-    assertHedgePhase(config);
+    assertHedgePhase(config, b.venue);
     const [cur] = await deps.db
       .select({ config: botVersions.config })
       .from(botVersions)
@@ -2485,7 +2499,7 @@ export async function checkNewBotConfig(
   await assertStrategyAvailable(deps.db, userId, strategy, deps.hedgeEnabled);
   const a = await account(deps.db, userId);
   const config = parseConfig(strategy, newBotDefaults(strategy, raw));
-  if (strategy === Strategy.hedge) assertHedgePhase(config);
+  if (strategy === Strategy.hedge) assertHedgePhase(config, Venue.sodex);
   assertNoWeeklyCap(strategy, config);
   assertCopyLeader(strategy, config, a.address);
   await assertLeverageCap(deps, a.id, strategy, config);

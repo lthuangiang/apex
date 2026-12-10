@@ -227,11 +227,12 @@ export const BACKFILL_TRADE_GRACE_MS = 15_000;
 /** Bot chờ user stream lâu hơn mức này thì log warn thay vì info. */
 const STREAM_WAIT_WARN_MS = 120_000;
 /**
- * Stop loss gốc trên SoDEX (DEC-118). Bảng `orders` không có cột riêng cho stop; chỉ Volume Farm đặt loại lệnh này và
- * luôn gắn tag `vf:<lượt>:sl` (market, IOC, reduce-only).
+ * Lệnh bảo vệ gốc trên sàn (stop loss DEC-118; take profit gốc của Hedge trên Ondo, #715). Bảng `orders` không có cột
+ * riêng cho stop; lệnh loại này luôn là market + IOC + reduce-only với tag kết thúc bằng `:sl` (Volume Farm `vf:<lượt>:sl`,
+ * Hedge `hg:…:sl`) hoặc `:tps` (TP gốc của Hedge).
  */
 export function isNativeStop(o: { type: string; tag: string; reduceOnly: boolean }): boolean {
-  return o.type === "market" && o.reduceOnly && o.tag.endsWith(":sl");
+  return o.type === "market" && o.reduceOnly && (o.tag.endsWith(":sl") || o.tag.endsWith(":tps"));
 }
 /**
  * Tên sàn trong câu Decisions của engine (#679, DEC-424). Bot SoDEX: chữ "SoDEX" như câu đã duyệt, không đổi một ký tự. Bot
@@ -2428,7 +2429,7 @@ export class Engine {
     const books: Record<string, BookTop | null> = {};
     const markets = this.#marketsOf(r.market, r.config);
     const booksEngine = BOOKS_ENGINE[r.strategy] ?? "spot";
-    for (const m of markets) books[m] = await this.#bookTop(m, at, booksEngine);
+    for (const m of markets) books[m] = await this.#bookTop(m, at, booksEngine, r.account.venue);
     if (!this.#sellingStop(r)) {
       await this.#feed(r, { type: "timer", at, books });
       return;
@@ -2471,14 +2472,24 @@ export class Engine {
   }
 
   /** Đỉnh sổ lệnh của một market, dùng chung giữa các bot trong `BOOK_CACHE_MS`; đọc lỗi → null. */
-  async #bookTop(market: string, at: number, engine: "spot" | "perps"): Promise<BookTop | null> {
-    const key = `${engine}:${market}`;
+  async #bookTop(
+    market: string,
+    at: number,
+    engine: "spot" | "perps",
+    venue: Venue = Venue.sodex,
+  ): Promise<BookTop | null> {
+    // Bot Ondo (Hedge #715): đỉnh sổ từ `md:depth:ondo:<SYM>` (marketdata), không bao giờ đọc SoDEX.
+    const ondo = venue === Venue.ondo;
+    const key = `${ondo ? "ondo:" : ""}${engine}:${market}`;
     const hit = this.#books.get(key);
     if (hit !== undefined && at - hit.at < BOOK_CACHE_MS) return hit.book;
     const loading = this.#bookLoads.get(key);
     if (loading !== undefined) return loading;
-    const load = this.#d
-      .orderbook(market, engine)
+    const read = (): Promise<BookTop | null> =>
+      ondo
+        ? (this.#d.ondo?.market?.depthTop(market) ?? Promise.resolve(null))
+        : this.#d.orderbook(market, engine);
+    const load = read()
       .catch(() => null)
       .then((book) => {
         this.#books.set(key, { at, book });
@@ -2552,10 +2563,11 @@ export class Engine {
   async pollOndoMarkets(): Promise<void> {
     const reader = this.#d.ondo?.market;
     if (reader === undefined) return;
+    // Mọi market của bot (Hedge #715: cả leg B), không chỉ `bots.market`.
     const markets = new Set(
       [...this.#runners.values()]
         .filter((r) => r.account.venue === Venue.ondo)
-        .map((r) => r.market),
+        .flatMap((r) => this.#marketsOf(r.market, r.config)),
     );
     for (const m of [...this.#ondoFeed.keys()]) if (!markets.has(m)) this.#ondoFeed.delete(m);
     for (const market of markets) {
@@ -4553,6 +4565,8 @@ export class Engine {
                 amendMaxBp: ONDO_AMEND_MAX_BP,
                 postOnlyReduceOnly: false,
                 venueName: ONDO_NAME,
+                // Hedge (#715): TP là lệnh stop `takeProfit` của Ondo trên vị thế, như stop loss.
+                nativeTakeProfit: true,
               },
             }
           : {}),
@@ -6997,6 +7011,14 @@ export class Engine {
           : "orders not confirmed cancelled",
       );
     }
+    // Bot Ondo (DEC-432): lần quét cuối lệnh mở của bot trên sàn TRƯỚC lệnh đóng. Còn lệnh của bot nằm sổ thì huỷ và giữ
+    // `stopping` (lần sau đọc lại); lệnh đóng chỉ đi khi sổ đã sạch, để không lệnh nào khớp sau lệnh đóng và mở lại vị thế
+    // (lệnh đóng có clOrdID tất định nên không gửi được lần hai). Đọc lỗi: giữ `stopping`, không đoán. Chạy trước mọi nhánh
+    // đóng theo chiến lược (Hedge trên Ondo, #715, đóng hai leg ở nhánh riêng bên dưới).
+    if (!(await this.#ondoFinalSweep(r))) {
+      if (reason !== null) await this.#haltToStopping(r, reason, close);
+      return;
+    }
     if (r.strategy === Strategy.copyTrade) {
       // Copy Trade nhiều market (DEC-163): đóng từng market bằng market reduce-only; clOrdID tất định theo thứ tự
       // market trong config, băm từ botId đầy đủ.
@@ -7035,6 +7057,17 @@ export class Engine {
       // để chặn trên (không đóng vị thế tay / Keep của người dùng trên cùng market). Đọc lỗi: giữ `stopping`, nhịp sau đọc
       // lại, không bao giờ đóng mù (quy tắc 1.7).
       if (close) {
+        // Hedge trên Ondo (#715): sổ cái phải đã đối soát (DEC-436) trước khi tính khối lượng đóng. Lệnh vừa huỷ ở lần quét
+        // cuối có thể đã khớp mà fill chưa vào sổ cái: chờ mọi dòng `orders` của bot có trạng thái cuối (#reconcileOpen
+        // đọc lệnh và trade), như `#sodexStopClean` của bot SoDEX. Hết mốc bỏ cuộc thì đóng theo sổ cái hiện có (kẹp bởi vị
+        // thế thật), lệch thì Needs attention ở `#hedgeCheckClosed`.
+        if (this.#ondoLive(r) && !(await this.#ordersSettled(r))) {
+          if (!this.#stopExpired(r)) {
+            if (reason !== null) await this.#haltToStopping(r, reason, close);
+            return;
+          }
+          await this.#stopGaveUp(r, "orders not reconciled");
+        }
         const read = await this.#hedgeCloseSizes(r);
         // Đọc lỗi: giữ `stopping` tới mốc bỏ cuộc (STOP_GIVE_UP_MS, DEC-435 B2), rồi kết thúc Stop không đóng (Needs attention).
         if (read === null && !this.#stopExpired(r)) {
@@ -7070,13 +7103,6 @@ export class Engine {
         await this.#hedgeCheckClosed(r, legs);
       }
       close = false;
-    }
-    // Bot Ondo (DEC-432): lần quét cuối lệnh mở của bot trên sàn TRƯỚC lệnh đóng. Còn lệnh của bot nằm sổ thì huỷ và giữ
-    // `stopping` (lần sau đọc lại); lệnh đóng chỉ đi khi sổ đã sạch, để không lệnh nào khớp sau lệnh đóng và mở lại vị thế
-    // (lệnh đóng có clOrdID tất định nên không gửi được lần hai). Đọc lỗi: giữ `stopping`, không đoán.
-    if (!(await this.#ondoFinalSweep(r))) {
-      if (reason !== null) await this.#haltToStopping(r, reason, close);
-      return;
     }
     // Funding Arb giữ hai sổ cái: chỉ đóng chân perp (rủi ro đòn bẩy); tài sản Spot vẫn ở trong account.
     const st = r.state as { ledger?: { position: string }; perp?: { position: string } };
@@ -7435,6 +7461,20 @@ export class Engine {
     });
   }
 
+  /** Mọi dòng `orders` của bot đã có trạng thái cuối (không còn open / partially_filled): fill đã vào sổ cái. */
+  async #ordersSettled(r: Runner): Promise<boolean> {
+    const left = await this.#d.db
+      .select({ clOrdId: orders.clOrdId })
+      .from(orders)
+      .where(and(eq(orders.botId, r.botId), inArray(orders.status, ["open", "partially_filled"])));
+    if (left.length === 0) return true;
+    this.#d.log.info(
+      { botId: r.botId, clOrdIDs: left.map((o) => o.clOrdId) },
+      "stop waits: orders of the bot are not reconciled yet",
+    );
+    return false;
+  }
+
   /**
    * Khối lượng đóng từng leg của bot Hedge khi Stop (#712, DEC-436): sổ cái của leg (đã đối soát ở bước Stop trước), chặn
    * bởi vị thế thật. Cùng chiều → min(|sổ cái|, |thật|); thật ngược chiều hoặc = 0 → không đóng leg đó; sổ cái khác thật
@@ -7474,6 +7514,19 @@ export class Engine {
   async #hedgeReadPositions(
     r: Runner,
   ): Promise<Map<string, { size: string; entryPrice: string }> | null> {
+    // Hedge trên Ondo (#715): đọc vị thế qua OndoGateway, không tính vào ngân sách đọc của SoDEX (như `#ondoPosition`).
+    if (this.#ondoLive(r) && this.#d.ondo !== null) {
+      try {
+        return await this.#d.ondo.gateway.readPositions(r.account);
+      } catch (error) {
+        if (error instanceof FencedError) throw error;
+        this.#d.log.warn(
+          { err: error, botId: r.botId },
+          "could not read the Ondo positions on stop; the hedge bot stays stopping and reads again",
+        );
+        return null;
+      }
+    }
     const now = this.#d.now();
     if (this.#urgentUsed(now) + ACCOUNT_READ_WEIGHT > URGENT_LOOKUP_BUDGET.weight) {
       this.#d.log.info({ botId: r.botId }, "hedge stop waits: urgent read budget used up");
@@ -9048,8 +9101,8 @@ export class Engine {
    */
   async #checkPositions(shard: number): Promise<void> {
     const now = this.#d.now();
-    // SoDEX: mọi chiến lược Perps. Ondo (DEC-432): Market Making (`positionSync`) và Volume Farm (DEC-306), đọc vị thế qua
-    // OndoGateway; mỗi market Ondo chỉ một bot team (DEC-421).
+    // SoDEX: mọi chiến lược Perps. Ondo (DEC-432): Market Making (`positionSync`), Volume Farm (DEC-306) và Hedge (#715),
+    // đọc vị thế qua OndoGateway; mỗi market Ondo chỉ một bot team (DEC-421).
     const runners = [...this.#runners.values()].filter(
       (r) =>
         r.shard === shard &&
@@ -9057,7 +9110,10 @@ export class Engine {
         r.engines.includes("perps") &&
         (r.account.venue === Venue.sodex ||
           (this.#d.ondo !== null &&
-            (r.strategy === Strategy.volumeMaker || r.strategy === Strategy.volumeFarm))),
+            (r.strategy === Strategy.volumeMaker ||
+              r.strategy === Strategy.volumeFarm ||
+              // Hedge (#715): so hai leg với vị thế thật Ondo, pause HEDGE_LEGS_MISMATCH như SoDEX (DEC-437).
+              r.strategy === Strategy.hedge))),
     );
     const due = [...new Set(runners.map((r) => r.account.id))].filter(
       (id) =>

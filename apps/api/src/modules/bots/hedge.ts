@@ -6,12 +6,13 @@ import {
   HedgeVenue,
   Strategy,
   UserRole,
+  Venue,
   hedgeMarkets,
 } from "@drift/shared";
 import { eq } from "drizzle-orm";
 
-// Bot Hedge (S14, DEC-433) ở api: chỉ role team, sau công tắc `HEDGE_ENABLED` (mặc định tắt). Giai đoạn 1 (#712) chỉ
-// `one_exchange` trên SoDEX; `two_exchanges` và Ondo mở ở #715 / #716. Ngoài các kiểm tra ở đây, Hedge đi đường chung của
+// Bot Hedge (S14, DEC-433) ở api: chỉ role team, sau công tắc `HEDGE_ENABLED` (mặc định tắt). `one_exchange` trên SoDEX
+// (#712) và Ondo (#715, thêm công tắc `ONDO_ENABLED` + key Ondo của team); `two_exchanges` mở ở #716. Ngoài các kiểm tra ở đây, Hedge đi đường chung của
 // service.ts (schema, trần đòn bẩy theo từng market, "Before it starts").
 
 /** Công tắc Hedge của api; thiếu (test cũ) = tắt. */
@@ -38,12 +39,18 @@ function invalid(fieldErrors: Record<string, string[]>): AppError {
   return new AppError(ErrorCode.validationFailed, "Invalid bot settings.", { fieldErrors });
 }
 
-/** Giai đoạn 1: chỉ `one_exchange` trên SoDEX (config đã qua schema). */
-export function assertHedgePhase(config: Record<string, unknown>): void {
+/**
+ * Giai đoạn 1–2: chỉ `one_exchange`, trên SoDEX (#712) hoặc Ondo (#715). `config.venue` phải khớp sàn của bot (`bots.venue`,
+ * body `venue` lúc tạo): bot Ondo đi đường key Ondo của team, bot SoDEX đi đường account SoDEX (config đã qua schema).
+ */
+export function assertHedgePhase(config: Record<string, unknown>, venue: string): void {
   if (config.mode === HedgeMode.twoExchanges)
     throw invalid({ mode: ["Two exchanges is not available yet."] });
-  if (config.venue === HedgeVenue.ondo)
-    throw invalid({ venue: ["Hedge on Ondo Perps is not available yet."] });
+  const want = venue === Venue.ondo ? HedgeVenue.ondo : HedgeVenue.sodex;
+  if ((config.venue ?? HedgeVenue.sodex) !== want)
+    throw invalid({
+      venue: [want === HedgeVenue.ondo ? "Pick Ondo Perps." : "Pick SoDEX."],
+    });
 }
 
 /** Sửa bot Hedge: không đổi chế độ, sàn, hai market (như khoá market của mọi bot, SCREENS 8.4). */

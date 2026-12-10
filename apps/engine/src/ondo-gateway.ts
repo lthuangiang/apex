@@ -326,7 +326,10 @@ export class OndoGateway implements OndoGatewayApi {
     });
   }
 
-  /** Stop loss gốc (DEC-118) → Set Stop Order: lệnh bán đóng vị thế long, lệnh mua đóng vị thế short. */
+  /**
+   * Stop loss gốc (DEC-118) → Set Stop Order: lệnh bán đóng vị thế long, lệnh mua đóng vị thế short. `stop.kind: "tp"`
+   * (Hedge trên Ondo, #715) → Set Stop Order `takeProfit`, cùng cách gửi.
+   */
   async #submitStop(client: OndoRestClient, o: OrderIntent): Promise<SubmitResult> {
     const stop = o.stop;
     if (stop === undefined) return { clOrdID: o.clOrdID, outcome: "unknown" };
@@ -335,7 +338,7 @@ export class OndoGateway implements OndoGatewayApi {
       res = await client.setStopOrder({
         market: o.market,
         positionDirection: o.side === "sell" ? "long" : "short",
-        type: "stopLoss",
+        type: stop.kind === "tp" ? "takeProfit" : "stopLoss",
         triggerPrice: stop.price,
         clientOrderId: o.clOrdID,
       });

@@ -338,7 +338,9 @@ export class HttpGateway implements Gateway {
                   type: SodexOrderType.market,
                   timeInForce: SodexTimeInForce.ioc,
                   stopPrice: o.stop.price,
-                  stopType: SodexStopType.stopLoss,
+                  // `kind: "tp"` chỉ Hedge trên Ondo gửi (#715); map đúng loại, không bao giờ thành stop loss ở giá TP.
+                  stopType:
+                    o.stop.kind === "tp" ? SodexStopType.takeProfit : SodexStopType.stopLoss,
                   triggerType: SodexTriggerType.markPrice,
                   reduceOnly: true,
                 },
