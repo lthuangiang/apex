@@ -502,8 +502,9 @@ Mở một Long và một Short cùng giá trị USDC, vào và ra theo từng p
 
 **Giới hạn đã biết của giai đoạn 1 (#712):**
 - `hedge` chưa nằm trong `BOT_STRATEGIES` nên team chưa đặt được builder fee riêng cho Hedge theo user × chiến lược (DEC-159); Hedge dùng mức mặc định 0.01%.
-- Stop kèm đóng vị thế đóng mỗi leg theo **vị thế thật** trên SoDEX (nhất quán với DEC-435), nên cũng đóng vị thế người dùng tự mở tay trên cùng market của account. API chặn tạo / Start bot Hedge khi market đã có bot thật khác (và ngược lại), nhưng không thấy được lệnh tay.
-- Sau lệnh đóng IOC của Stop, engine đọc lại vị thế; leg còn vị thế (khớp một phần) thì bật Needs attention.
+- API chặn tạo / Start bot Hedge khi market của leg đã có bot thật khác của account hoặc lệnh Signal Research đang mở (và ngược lại), nhưng không thấy được vị thế người dùng tự mở tay.
+
+**Stop kèm đóng vị thế (DEC-436):** chỉ đóng vị thế **của bot**. Khối lượng đóng mỗi leg = sổ cái của leg (đã đối soát), vị thế thật trên sàn chỉ để chặn trên: cùng chiều → min(|sổ cái|, |thật|); thật ngược chiều hoặc bằng 0 → không đóng leg đó; sổ cái khác vị thế thật → ghi log và bật Needs attention. Không bao giờ đóng theo vị thế thật, kể cả khi không bot nào khác giữ market (sẽ đóng vị thế tay / Keep của người dùng). Sau lệnh đóng IOC, engine đọc lại vị thế (tính vào ngân sách đọc khẩn); leg chưa giảm đủ phần của bot, hoặc không đọc lại được, thì bật Needs attention.
 
 **Gợi ý cặp (`one_exchange`):** xếp theo tương quan lợi nhuận nến 1h trong 30 ngày (đo từ dữ liệu sàn, ghi rõ là số quá khứ), kèm funding hiện tại; không dự báo.
 

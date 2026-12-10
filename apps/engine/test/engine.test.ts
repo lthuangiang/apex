@@ -13855,7 +13855,7 @@ describe("hedge (#712)", () => {
     await stopHedgeBots();
   });
 
-  it("puts a stop loss on each leg after the slice fills, and Stop closes both legs by the real SoDEX position", async () => {
+  it("puts a stop loss on each leg after the slice fills, and Stop closes each leg's own ledger after reading SoDEX", async () => {
     const { eq } = await import("drizzle-orm");
     const gw = new HedgeGateway();
     const { botId, accountId, e, slices } = await entered(gw, "hedge-stop");
@@ -13868,9 +13868,9 @@ describe("hedge (#712)", () => {
     expect(stops.every((o) => o.reduceOnly && o.stop !== undefined)).toBe(true);
     const long = must(slices.find((o) => o.side === "buy"));
     const short = must(slices.find((o) => o.side === "sell"));
-    // SoDEX có nhiều hơn sổ cái ở leg long (fill tới muộn chưa vào sổ cái): Stop đóng theo số thật.
-    gw.perpsPositions.set(long.market, { size: "2.5", entryPrice: "100" });
-    gw.perpsPositions.set(short.market, { size: "-2", entryPrice: "100" });
+    // SoDEX khớp sổ cái: Stop đóng đúng phần của bot ở cả hai leg.
+    gw.perpsPositions.set(long.market, { size: long.quantity, entryPrice: "100" });
+    gw.perpsPositions.set(short.market, { size: `-${short.quantity}`, entryPrice: "100" });
     // Đọc vị thế lỗi: giữ `stopping`, không gửi lệnh đóng.
     gw.positionError = new Error("rate limited");
     await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
@@ -13886,13 +13886,48 @@ describe("hedge (#712)", () => {
     const closes = mine(gw, botId).filter((o) => o.tag === "close");
     expect(closes.map((o) => [o.market, o.side, o.quantity, o.reduceOnly, o.type]).sort()).toEqual(
       [
-        [long.market, "sell", "2.5", true, "market"],
-        [short.market, "buy", "2", true, "market"],
+        [long.market, "sell", long.quantity, true, "market"],
+        [short.market, "buy", short.quantity, true, "market"],
       ].sort(),
     );
     const b = await botState(botId);
     expect(b?.state).toBe("stopped");
     expect(b?.needsAttention).toBe(false);
+    await e.stop();
+    await stopHedgeBots();
+  });
+
+  it("never closes more than the bot's own ledger: real only clamps, a missing or flipped leg is skipped and flagged (DEC-436)", async () => {
+    const { eq } = await import("drizzle-orm");
+    const gw = new HedgeGateway();
+    const { botId, accountId, e, slices } = await entered(gw, "hedge-clamp");
+    for (const o of slices) {
+      clock += 1;
+      await e.onFill(accountId, o.clOrdID, o.quantity, o.price ?? "100", "0", clock);
+    }
+    const long = must(slices.find((o) => o.side === "buy"));
+    const short = must(slices.find((o) => o.side === "sell"));
+    // Leg long: người dùng tự mua thêm 0.5 trên cùng market → chỉ đóng phần của bot. Leg short: SoDEX không còn vị thế.
+    const extra = dec(long.quantity).add("0.5").toString();
+    gw.perpsPositions.set(long.market, { size: extra, entryPrice: "100" });
+    gw.perpsPositions.set(short.market, { size: "0", entryPrice: "0" });
+    gw.closeLeaves.set(long.market, "0.5");
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    for (let i = 0; i < 4 && (await botState(botId))?.state !== "stopped"; i += 1) {
+      clock += 1_000;
+      await e.tick();
+    }
+    const closes = mine(gw, botId).filter((o) => o.tag === "close");
+    expect(closes.map((o) => [o.market, o.side, o.quantity])).toEqual([
+      [long.market, "sell", long.quantity],
+    ]);
+    const b = await botState(botId);
+    expect(b?.state).toBe("stopped");
+    expect(b?.needsAttention).toBe(true);
+    const err = (await db.select().from(botEvents).where(eq(botEvents.botId, botId))).find(
+      (x) => x.type === "error" && x.decision === "Couldn't close your position",
+    );
+    expect(err?.why).toContain(short.market);
     await e.stop();
     await stopHedgeBots();
   });

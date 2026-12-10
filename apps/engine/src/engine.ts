@@ -326,6 +326,16 @@ function hedgeLegOf(
   return { leg, ledger: leg === null ? undefined : s.ledgers?.[leg] };
 }
 
+/** Một leg của Stop Hedge (#712): sổ cái, vị thế thật lúc đóng, khối lượng đóng (có dấu theo sổ cái). */
+interface HedgeCloseLeg {
+  leg: "A" | "B";
+  market: string;
+  ledger: string;
+  real: string;
+  size: string;
+  mismatch: boolean;
+}
+
 /** Hai market Perps của bot Hedge one_exchange (leg A rồi leg B), từ config; thiếu thì bỏ. */
 function hedgeMarketsOf(config: unknown): string[] {
   const c = (config ?? {}) as { marketA?: unknown; marketB?: unknown; mode?: unknown };
@@ -6626,15 +6636,16 @@ export class Engine {
       close = false;
     }
     if (r.strategy === Strategy.hedge) {
-      // Hedge (#712): đóng từng leg theo vị thế THẬT trên SoDEX (không theo sổ cái: fill tới muộn / lệch leg). Đọc lỗi:
-      // giữ `stopping`, nhịp sau đọc lại, không bao giờ đóng mù (quy tắc 1.7).
+      // Hedge (#712, DEC-436): Stop chỉ đóng vị thế CỦA BOT. Khối lượng đóng mỗi leg = sổ cái đã đối soát, vị thế thật chỉ
+      // để chặn trên (không đóng vị thế tay / Keep của người dùng trên cùng market). Đọc lỗi: giữ `stopping`, nhịp sau đọc
+      // lại, không bao giờ đóng mù (quy tắc 1.7).
       if (close) {
-        const sizes = await this.#hedgeCloseSizes(r);
-        if (sizes === null) {
+        const legs = await this.#hedgeCloseSizes(r);
+        if (legs === null) {
           if (reason !== null) await this.#haltToStopping(r, reason, close);
           return;
         }
-        const closes: StrategyAction[] = sizes.flatMap(({ leg, market, size }) =>
+        const closes: StrategyAction[] = legs.flatMap(({ leg, market, size }) =>
           dec(size).isZero()
             ? []
             : [
@@ -6658,11 +6669,7 @@ export class Engine {
           await this.#closeNotSent(r, reason);
           return;
         }
-        await this.#hedgeCheckClosed(
-          r,
-          // Chỉ leg đóng theo số thật: market dùng chung với bot khác thì vị thế thật còn lại là của bot đó.
-          sizes.filter((x) => x.real && !dec(x.size).isZero()).map((x) => x.market),
-        );
+        await this.#hedgeCheckClosed(r, legs);
       }
       close = false;
     }
@@ -7005,81 +7012,38 @@ export class Engine {
   }
 
   /**
-   * Khối lượng đóng từng leg của bot Hedge khi Stop (#712): vị thế thật trên SoDEX của market đó khi bot là bot thật duy
-   * nhất của account giữ market này; có bot khác cùng market thì vị thế thật không chia được, dùng sổ cái của leg (ghi
-   * warn). Bot paper dùng sổ cái. Null khi đọc lỗi / hết ngân sách khẩn (caller giữ `stopping`).
+   * Khối lượng đóng từng leg của bot Hedge khi Stop (#712, DEC-436): sổ cái của leg (đã đối soát ở bước Stop trước), chặn
+   * bởi vị thế thật. Cùng chiều → min(|sổ cái|, |thật|); thật ngược chiều hoặc = 0 → không đóng leg đó; sổ cái khác thật
+   * → `mismatch` (caller ghi log + Needs attention). `size` có dấu theo sổ cái. Bot paper: sổ cái. Null khi đọc lỗi / hết
+   * ngân sách khẩn (caller giữ `stopping`).
    */
-  async #hedgeCloseSizes(
-    r: Runner,
-  ): Promise<{ leg: "A" | "B"; market: string; size: string; real: boolean }[] | null> {
+  async #hedgeCloseSizes(r: Runner): Promise<HedgeCloseLeg[] | null> {
     const legs = hedgeMarketsOf(r.config).map((market, i) => ({
       leg: i === 0 ? ("A" as const) : ("B" as const),
       market,
       ledger: positionOf(r.state, market, "perps") ?? "0",
     }));
     if (r.paper)
-      return legs.map(({ leg, market, ledger }) => ({ leg, market, size: ledger, real: false }));
-    const shared = await this.#sharedMarkets(
-      r,
-      legs.map((l) => l.market),
-    );
+      return legs.map(({ leg, market, ledger }) => ({
+        leg,
+        market,
+        ledger,
+        size: ledger,
+        real: ledger,
+        mismatch: false,
+      }));
     // Một lần đọc account state cho cả hai leg, tính vào URGENT_LOOKUP_BUDGET (DEC-310); hết ngân sách thì chờ nhịp sau.
     const positions = await this.#hedgeReadPositions(r);
     if (positions === null) return null;
     return legs.map(({ leg, market, ledger }) => {
       const real = positions.get(market)?.size ?? "0";
-      if (shared.has(market)) {
-        this.#d.log.warn(
-          { botId: r.botId, market, real, ledger },
-          "hedge stop closes the bot ledger: another bot of this account trades the same market",
-        );
-        return { leg, market, size: ledger, real: false };
-      }
-      if (!dec(real).eq(ledger))
-        this.#d.log.warn(
-          { botId: r.botId, market, real, ledger },
-          "hedge stop closes the real SoDEX position, which differs from the bot ledger",
-        );
-      return { leg, market, size: real, real: true };
+      const l = dec(ledger);
+      const x = dec(real);
+      const sameSide = !l.isZero() && !x.isZero() && l.isPositive() === x.isPositive();
+      const qty = !sameSide ? dec("0") : l.abs().lt(x.abs()) ? l.abs() : x.abs();
+      const size = l.isNegative() ? qty.neg().toString() : qty.toString();
+      return { leg, market, ledger, size, real, mismatch: !l.eq(x) };
     });
-  }
-
-  /** Market trong `markets` mà một bot thật khác của cùng account (còn chạy hoặc pause) cũng giữ vị thế. */
-  async #sharedMarkets(r: Runner, markets: string[]): Promise<Set<string>> {
-    const rows = await this.#d.db
-      .select({
-        strategy: bots.strategy,
-        market: bots.market,
-        engine: bots.engine,
-        config: botVersions.config,
-      })
-      .from(bots)
-      .leftJoin(botVersions, eq(botVersions.id, bots.activeVersionId))
-      .where(
-        and(
-          eq(bots.sodexAccountId, r.account.id),
-          ne(bots.id, r.botId),
-          eq(bots.mode, "live"),
-          inArray(bots.state, [...ENGINE_ACTIVE_STATES, BotState.paused, BotState.stopping]),
-        ),
-      );
-    const out = new Set<string>();
-    for (const b of rows)
-      for (const m of this.#perpMarketsOf(b.strategy, b.market, b.engine, b.config))
-        if (markets.includes(m)) out.add(m);
-    // Lệnh `news_signal` đang mở / đang đóng cũng giữ vị thế trên market đó (như DEC-306).
-    const news = await this.#d.db
-      .select({ market: newsSignalTrades.market })
-      .from(newsSignalTrades)
-      .where(
-        and(
-          eq(newsSignalTrades.sodexAccountId, r.account.id),
-          inArray(newsSignalTrades.market, markets),
-          inArray(newsSignalTrades.status, ["open", "closing"]),
-        ),
-      );
-    for (const t of news) out.add(t.market);
-    return out;
   }
 
   /**
@@ -7108,41 +7072,55 @@ export class Engine {
   }
 
   /**
-   * Sau lệnh đóng IOC của Stop Hedge (#712): đọc lại vị thế thật của các leg vừa đóng theo số thật. Còn khác 0 (IOC chỉ
-   * khớp một phần) thì bật Needs attention và ghi lỗi: leg đó không còn stop loss. Không đọc được (hết ngân sách / lỗi):
-   * cũng bật Needs attention, vì không xác nhận được leg đã đóng (không đoán, quy tắc 1.8).
+   * Sau lệnh đóng IOC của Stop Hedge (#712, DEC-436). Bật Needs attention + ghi lỗi khi (1) sổ cái của leg khác vị thế thật
+   * lúc đóng (bot đóng phần của mình, phần còn lại / thiếu cần người dùng xem), hoặc (2) đọc lại thấy leg vừa đóng chưa
+   * giảm đủ (IOC khớp một phần), hoặc (3) không đọc lại được (không xác nhận được leg đã đóng, quy tắc 1.8).
    */
-  async #hedgeCheckClosed(r: Runner, markets: string[]): Promise<void> {
-    if (r.paper || markets.length === 0) return;
-    const positions = await this.#hedgeReadPositions(r);
-    const open =
-      positions === null
-        ? markets
-        : markets.filter((m) => !dec(positions.get(m)?.size ?? "0").isZero());
-    if (open.length === 0) return;
-    const list = open.join(" and ");
+  async #hedgeCheckClosed(r: Runner, legs: HedgeCloseLeg[]): Promise<void> {
+    if (r.paper) return;
     const ex = exchangeName(r.account);
-    this.#d.log.warn(
-      { botId: r.botId, markets: open, read: positions !== null },
-      "hedge stop: a leg may still be open after the close order",
-    );
+    const problems: string[] = [];
+    for (const l of legs.filter((x) => x.mismatch)) {
+      this.#d.log.warn(
+        { botId: r.botId, market: l.market, real: l.real, ledger: l.ledger, closed: l.size },
+        "hedge stop: the bot ledger differs from the real position; closed only the bot's own part",
+      );
+      problems.push(`${l.market}: the bot's records show ${l.ledger}, ${ex} shows ${l.real}.`);
+    }
+    const closed = legs.filter((x) => !dec(x.size).isZero());
+    if (closed.length > 0) {
+      const after = await this.#hedgeReadPositions(r);
+      for (const l of closed) {
+        if (after === null) {
+          problems.push(`Couldn't confirm with ${ex} that the ${l.market} close went through.`);
+          continue;
+        }
+        // Vị thế thật sau khi đóng phải giảm đúng phần của bot: còn lớn hơn (cùng chiều) là IOC chưa khớp hết.
+        const want = dec(l.real).sub(l.size);
+        const now = dec(after.get(l.market)?.size ?? "0");
+        const left = dec(l.size).isPositive() ? now.sub(want) : want.sub(now);
+        if (left.gt(0))
+          problems.push(
+            `${ex} still shows ${left.abs().toString()} of the bot's ${l.market} position after the close order. It has no stop loss.`,
+          );
+      }
+    }
+    if (problems.length === 0) return;
+    this.#d.log.warn({ botId: r.botId, problems }, "hedge stop needs attention");
     await this.#fenced(r, async (tx) => {
       await tx.update(bots).set({ needsAttention: true }).where(eq(bots.id, r.botId));
       await tx.insert(botEvents).values({
         botId: r.botId,
         type: "error",
         decision: "Couldn't close your position",
-        why:
-          positions === null
-            ? `Couldn't confirm with ${ex} that your ${list} position is closed. Check it on ${ex}.`
-            : `${ex} still shows a ${list} position after the close order. It has no stop loss — close it on ${ex}.`,
+        why: `${problems.join(" ")} Check it on ${ex}.`,
         occurredAt: new Date(this.#d.now()),
       });
       await tx.insert(outbox).values(
         teamIncidentRow({
           kind: "close_failed",
           botId: r.botId,
-          detail: `${list} position may still be open after the Hedge close`,
+          detail: `Hedge stop: ${problems.join(" ")}`,
         }),
       );
     });
