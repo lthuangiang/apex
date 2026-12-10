@@ -1004,7 +1004,9 @@ describe("hedge on Ondo: take profit as a native stop order (#715)", () => {
     const s2 = run.fill(byTag(a, "in1:B"), 3);
     run.fill(byTag(s2, "in2:A"), 4);
     run.fill(byTag(s2, "in2:B"), 5);
-    const tpB = must(places(run.actions).find((o) => o.tag.endsWith(":tps") && o.market === "ETH-USD"));
+    const tpB = must(
+      places(run.actions).find((o) => o.tag.endsWith(":tps") && o.market === "ETH-USD"),
+    );
     // Sàn đóng cả vị thế short ETH (8) dù TP được ghi với khối lượng lúc đặt (4).
     const u = run.fill(tpB, 100, "8", "48.5");
     expect(logs(u)[0]).toBe(

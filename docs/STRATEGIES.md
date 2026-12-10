@@ -506,6 +506,8 @@ Mở một Long và một Short cùng giá trị USDC, vào và ra theo từng p
 
 **Stop kèm đóng vị thế (DEC-436):** chỉ đóng vị thế **của bot**. Khối lượng đóng mỗi leg = sổ cái của leg (đã đối soát), vị thế thật trên sàn chỉ để chặn trên: cùng chiều → min(|sổ cái|, |thật|); thật ngược chiều hoặc bằng 0 → không đóng leg đó; sổ cái khác vị thế thật → ghi log và bật Needs attention. Không bao giờ đóng theo vị thế thật, kể cả khi không bot nào khác giữ market (sẽ đóng vị thế tay / Keep của người dùng). Sau lệnh đóng IOC, engine đọc lại vị thế (tính vào ngân sách đọc khẩn); leg chưa giảm đủ phần của bot, hoặc không đọc lại được, thì bật Needs attention.
 
+**Trên Ondo (giai đoạn 2, DEC-438):** một account Ondo của team. SL và TP đều là lệnh stop của Ondo trên vị thế (TP chỉ dời giá sau mỗi phần, khớp là đóng cả leg); đòn bẩy cross (Ondo không có isolated); funding Ondo chưa có nên "Follow funding" chọn ngẫu nhiên ("funding not available, random"). Stop: huỷ hết lệnh trên cả hai market, quét lệnh mồ côi, chờ sổ cái đối soát xong rồi đóng theo DEC-436. Mỗi leg giữ market Ondo của nó (một bot team mỗi market, DEC-421).
+
 **Gợi ý cặp (`one_exchange`):** xếp theo tương quan lợi nhuận nến 1h trong 30 ngày (đo từ dữ liệu sàn, ghi rõ là số quá khứ), kèm funding hiện tại; không dự báo.
 
 **Trading Agent:** màn D (`two_exchanges`) và F (`one_exchange`) của mockup: số liệu volume / phí / PnL ròng / chi phí mỗi 1M volume đo thật, tiến độ phần, bảng leg đang mở (SL, TP, funding, khoảng cách thanh lý), bảng các vòng (chiều và lý do chọn chiều), nhật ký quyết định.

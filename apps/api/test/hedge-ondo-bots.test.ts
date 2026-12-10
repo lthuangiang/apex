@@ -142,12 +142,12 @@ describe("Hedge on Ondo bots API (#715)", () => {
 
   it("needs both markets listed on Ondo and leverage under the smaller maximum", async () => {
     const team = await teamUser();
-    expect(errorOf((await create(team, "hedge", hedge({ marketB: "TSLA-USD.P" }))).body)).toMatchObject(
-      {
-        code: "VALIDATION_FAILED",
-        details: { fieldErrors: { marketB: ["Market not found on Ondo Perps."] } },
-      },
-    );
+    expect(
+      errorOf((await create(team, "hedge", hedge({ marketB: "TSLA-USD.P" }))).body),
+    ).toMatchObject({
+      code: "VALIDATION_FAILED",
+      details: { fieldErrors: { marketB: ["Market not found on Ondo Perps."] } },
+    });
     // NVDA tối đa 10×, AAPL tối đa 5×: 8× vượt leg B.
     expect(errorOf((await create(team, "hedge", hedge({ leverage: 8 }))).body)).toMatchObject({
       code: "VALIDATION_FAILED",
@@ -203,9 +203,13 @@ describe("Hedge on Ondo bots API (#715)", () => {
     await env.pool.query("update bots set state = 'running' where id = $1", [
       vm.json<{ id: string }>().id,
     ]);
-    const res = await team.request("POST", `/api/v1/bots/${h.json<{ id: string }>().id}/actions/start`, {
-      body: { acknowledged: true },
-    });
+    const res = await team.request(
+      "POST",
+      `/api/v1/bots/${h.json<{ id: string }>().id}/actions/start`,
+      {
+        body: { acknowledged: true },
+      },
+    );
     expect(res.statusCode).toBe(409);
     expect(errorOf(res.body).code).toBe("ONDO_MARKET_TAKEN");
   });

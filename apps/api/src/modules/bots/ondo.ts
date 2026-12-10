@@ -310,7 +310,8 @@ export async function ondoStartChecks(
     if (last === null || (l !== null && l.at < last.at)) last = l ?? last;
     if (l === null || now - l.at > ONDO_PRICE_FRESH_MS) fresh = false;
     const rules = instr === null || instr.disabled ? undefined : ondoMarketRules(instr);
-    const ok = rules !== undefined && l !== null && meetsMinSize(b.strategy, config, rules, l.price);
+    const ok =
+      rules !== undefined && l !== null && meetsMinSize(b.strategy, config, rules, l.price);
     if (ok || !minOk) continue;
     minOk = false;
     if (rules !== undefined && l !== null) {

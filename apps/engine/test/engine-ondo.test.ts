@@ -908,7 +908,7 @@ describe("Hedge one_exchange on Ondo (#715)", () => {
     readonly closeLeaves = new Map<string, string>();
     #end(clOrdID: string) {
       const cur = this.book.get(clOrdID);
-      if (cur !== undefined && cur.status === "open")
+      if (cur?.status === "open")
         this.book.set(clOrdID, { ...cur, status: "cancelled" });
     }
     override submit(a: OndoAccountRef, list: readonly OrderIntent[]): Promise<SubmitResult[]> {
@@ -1006,7 +1006,9 @@ describe("Hedge one_exchange on Ondo (#715)", () => {
   it("starts on both Ondo markets: cross leverage on each leg, passive slices from the Ondo book, nothing to SoDEX", async () => {
     const { sodex, ondo, e, botId, slices } = await entered(false);
     expect(slices.map((o) => o.market).sort()).toEqual([MARKET_B, MARKET].sort());
-    expect(slices.map((o) => [o.side, o.type, o.price, o.timeInForce, o.reduceOnly]).sort()).toEqual(
+    expect(
+      slices.map((o) => [o.side, o.type, o.price, o.timeInForce, o.reduceOnly]).sort(),
+    ).toEqual(
       [
         ["buy", "limit", "99.98", "GTC", false],
         ["sell", "limit", "100.02", "GTC", false],
@@ -1024,9 +1026,7 @@ describe("Hedge one_exchange on Ondo (#715)", () => {
     const { ondo, e, botId, slices } = await entered();
     const prot = mine(ondo, botId).filter((o) => o.stop !== undefined);
     expect(
-      prot
-        .map((o) => [o.market, o.stop?.kind ?? "sl", o.type, o.reduceOnly, o.quantity])
-        .sort(),
+      prot.map((o) => [o.market, o.stop?.kind ?? "sl", o.type, o.reduceOnly, o.quantity]).sort(),
     ).toEqual(
       [
         [MARKET, "sl", "market", true, must(slices[0]).quantity],
@@ -1054,7 +1054,9 @@ describe("Hedge one_exchange on Ondo (#715)", () => {
     const { ondo, e, botId, accountId, slices } = await entered();
     const long = must(slices.find((o) => o.side === "buy"));
     const short = must(slices.find((o) => o.side === "sell"));
-    const tp = must(mine(ondo, botId).find((o) => o.stop?.kind === "tp" && o.market === long.market));
+    const tp = must(
+      mine(ondo, botId).find((o) => o.stop?.kind === "tp" && o.market === long.market),
+    );
     clock += 1_000;
     await e.onFill(accountId, tp.clOrdID, long.quantity, "103", "0", clock);
     const closes = mine(ondo, botId).filter((o) => o.tag.includes(":close:"));
