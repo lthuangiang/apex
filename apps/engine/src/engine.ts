@@ -5633,7 +5633,11 @@ export class Engine {
     const blockable = (o: OrderIntent) => r.strategy !== Strategy.newsSignal || !o.reduceOnly;
     if (source !== null && places.some(blockable)) {
       // Stop đã bắt đầu (cờ trong bộ nhớ): bot đang `stopping`, không cần đọc DB.
-      const st = r.stopRun === true ? BotState.stopping : await this.#currentState(r.botId);
+      // "Sell and stop" (DEC-409) cần trạng thái thật (`stopping` hay đã `stopped`) nên vẫn đọc DB.
+      const st =
+        r.stopRun === true && !this.#sellingStop(r)
+          ? BotState.stopping
+          : await this.#currentState(r.botId);
       if (st === BotState.stopping || st === BotState.stopped || st === BotState.archived) {
         // Miễn duy nhất (DEC-409): lệnh bán Spot tag `close:sell:` của chính bot Stock Index đang "Sell and stop", và chỉ
         // khi bot còn `stopping` (đã `stopped` / `archived` thì bỏ như mọi lệnh khác).

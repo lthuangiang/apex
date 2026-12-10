@@ -14337,8 +14337,9 @@ describe("SoDEX Stop with Close: reconciled ledger, clean book, no late orders (
       const { eq } = await import("drizzle-orm");
       const { gw, botId, e, statusOf } = await nativeStop("stop-719-f", 912n);
       gw.perpsPositions.set("BTC-USD", { size: "1", entryPrice: "100" });
+      // Mỗi lệnh mở được tra mỗi OPEN_CHECK_MS (15 s).
       for (let i = 0; i < NATIVE_STOP_MISSING.tries + 3 && (await statusOf()) === "open"; i += 1) {
-        clock += 6_000;
+        clock += 16_000;
         await e.tick();
       }
       expect(await statusOf()).toBe("unknown");
