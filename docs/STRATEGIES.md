@@ -498,7 +498,7 @@ Mở một Long và một Short cùng giá trị USDC, vào và ra theo từng p
 | Exits | `targetVolumeUsdc` | trống | Tuỳ chọn; đạt thì dừng sau vòng hiện tại |
 | Exits | `marginGuardPct` | 40 | 5–90; một leg cách giá thanh lý dưới ngưỡng (theo % khoảng cách lúc vào) thì đóng cả 2 leg |
 
-**Một vòng:** chọn chiều → vào từng phần (cả 2 leg khớp đủ mới sang phần sau; hết `fillRetries` thì huỷ lệnh chờ 2 leg và đóng phần đã khớp) → đặt / cập nhật SL + TP trên sàn → giữ ngẫu nhiên → đóng từng phần → vòng mới. SL / TP một leg khớp → đóng ngay leg kia, ghi Decisions. Lệnh `unknown` → đối soát trước khi gửi gì thêm. Hai leg lệch khối lượng ngoài một phần đang vào → pause, reason code `HEDGE_LEGS_MISMATCH` (outcome paused, label "Paused: legs don’t match.", DEC-434).
+**Một vòng:** chọn chiều → vào từng phần (cả 2 leg khớp đủ mới sang phần sau; hết `fillRetries` thì huỷ lệnh chờ 2 leg và đóng phần đã khớp) → đặt / cập nhật SL + TP trên sàn → giữ ngẫu nhiên → đóng từng phần → vòng mới. SL / TP một leg khớp → đóng ngay leg kia, ghi Decisions. Lệnh `unknown` → đối soát trước khi gửi gì thêm. Hai leg lệch khối lượng ngoài một phần đang vào → pause, reason code `HEDGE_LEGS_MISMATCH` (outcome paused, label "Paused: legs don’t match.", DEC-437).
 
 **Gợi ý cặp (`one_exchange`):** xếp theo tương quan lợi nhuận nến 1h trong 30 ngày (đo từ dữ liệu sàn, ghi rõ là số quá khứ), kèm funding hiện tại; không dự báo.
 
