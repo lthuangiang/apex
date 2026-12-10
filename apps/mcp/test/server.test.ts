@@ -379,7 +379,7 @@ describe("MCP server", () => {
         text: "Invalid input: Invalid bot settings.\ngridLevels: Too small: expected number to be >=2",
       },
     ]);
-    // Chiến lược ẩn khỏi UI (DEC-433, #708): không lưu bản nháp, không gọi api.
+    // Chiến lược ẩn khỏi UI (DEC-TBD-hide-strategies, #708): không lưu bản nháp, không gọi api.
     const before = posts.length;
     for (const strategy of HIDDEN_STRATEGIES) {
       const hidden = await c.callTool({
