@@ -509,3 +509,128 @@ Mở một Long và một Short cùng giá trị USDC, vào và ra theo từng p
 **Gợi ý cặp (`one_exchange`):** xếp theo tương quan lợi nhuận nến 1h trong 30 ngày (đo từ dữ liệu sàn, ghi rõ là số quá khứ), kèm funding hiện tại; không dự báo.
 
 **Trading Agent:** màn D (`two_exchanges`) và F (`one_exchange`) của mockup: số liệu volume / phí / PnL ròng / chi phí mỗi 1M volume đo thật, tiến độ phần, bảng leg đang mở (SL, TP, funding, khoảng cách thanh lý), bảng các vòng (chiều và lý do chọn chiều), nhật ký quyết định.
+
+### S14.1 `two_exchanges`: bot gắn hai account — **ĐỀ XUẤT, chờ PM duyệt (#716, H6)**
+
+> Trạng thái: **đề xuất**, chưa phải quyết định. Chưa có migration, chưa có code engine. PM duyệt (và trả lời các mục **[confirm]**) thì mới ghi DEC, sửa `docs/DOMAIN.md` 7.2 / 7.5 và bắt đầu task H6a. Bản này viết trên `main` sau #722 (H2); H5 #715 (Ondo `one_exchange`) đang làm song song, đề xuất không đụng phần engine Ondo của H5.
+
+**Bài toán.** Mọi bot hiện có đúng một account: `bots.venue` (`sodex` / `ondo`) + đúng một trong `bots.sodex_account_id` / `bots.ondo_account_id` (CHECK `bots_venue_account_ck`, DEC-422). Engine dựa trên giả định này ở ba chỗ: (1) shard theo account (`shardOf(accountId)`, ARCHITECTURE 3.3: mỗi account một writer); (2) `Runner` có một `account` + một `gateway` chọn một lần ở `#gatewayFor`; (3) sổ cái Hedge theo market (`hedgeLegOf(state, market)`), mà `two_exchanges` thì hai leg **cùng** market. Bot `two_exchanges` cần cả hai account, hai gateway, và sổ cái theo leg.
+
+#### 1. Schema
+
+**Đề xuất: leg nằm trên bot (dùng lại hai cột account đã có), không thêm bảng nối.**
+
+| | Bảng nối `bot_accounts(bot_id, leg, venue, sodex_account_id, ondo_account_id)` | **Leg trên bot (đề xuất)** |
+|---|---|---|
+| Thay đổi DB | Bảng mới + backfill một dòng cho mọi bot cũ (hoặc hai nguồn sự thật) | Không cột mới trên `bots`; nới CHECK + thêm giá trị `venue` |
+| Truy vấn theo account (`eq(bots.ondo_account_id, x)`, xoá key, pause, notify, realtime) | Phải viết lại thành join | Tự khớp bot hai account, không sửa |
+| Tổng quát | N account | Đúng một SoDEX + một Ondo |
+| Rủi ro | Nhiều đường đọc phải đổi cùng lúc | Chỉ các đường lọc theo `venue` phải xem lại (mục 7) |
+
+Hiện chỉ có một nhu cầu (SoDEX × Ondo, team-only). Khi có sàn thứ ba thì mới đáng làm bảng nối; lúc đó chuyển từ hai cột sang bảng là migration cộng thêm, không mất dữ liệu.
+
+Cụ thể:
+
+1. **`bots.venue` thêm giá trị `multi`** (chỉ ở `bots`; `orders.venue`-tương đương, `sodex_accounts.venue`, `Venue` của account / gateway giữ `sodex` / `ondo`). Type riêng `BotVenue = Venue | "multi"` trong `packages/shared`, để mọi `switch` trên venue của bot phải xử lý `multi` (TypeScript báo thiếu nhánh), không âm thầm rơi vào nhánh SoDEX.
+2. **CHECK `bots_venue_account_ck` thêm nhánh thứ ba:** `venue = 'multi' and sodex_account_id is not null and ondo_account_id is not null and strategy = 'hedge'`. Hai nhánh cũ giữ nguyên chữ, nên bot một account cũ không đổi gì (CHECK chỉ nới, validate ngay vì bảng `bots` nhỏ, như DEC-422).
+3. **Ràng buộc ngoài CHECK (API kiểm khi tạo bot, invariant của scheduler kiểm lại):** hai account cùng `user_id` với bot; SoDEX account `connected` + `mainnet`, Ondo account `active` + `mainnet`; `bot_versions.config.mode = 'two_exchanges'` ⇔ `bots.venue = 'multi'`; SoDEX account đúng là account đã ghim với Ondo account (mục 2, nếu chọn phương án S2).
+4. **`bots.market`** = market SoDEX của leg (để danh sách / tìm kiếm có một chuỗi); market Ondo nằm trong config. **`orders` không đổi:** mỗi dòng lệnh đã mang đúng một account (`orders_venue_account_ck`), lệnh leg SoDEX ghi `sodex_account_id`, lệnh leg Ondo ghi `ondo_account_id`; fill vẫn tách `fills` / `ondo_fills`, view `venue_fills` đọc cả hai.
+5. **Config (zod, `hedgeConfigSchema`):** `two_exchanges` thêm `marketOndo` (symbol Ondo của cùng tài sản, vì symbol hai sàn khác nhau). `marketA` = symbol SoDEX. Danh sách market cho form chỉ gồm cặp có trên cả hai sàn. Cách ghép symbol hai sàn là **[confirm]** (Q1).
+6. **State chiến lược:** leg định danh theo **sàn**, không theo market: `legMarkets` đổi thành `legs: { sodex: { market }, ondo: { market } }` cho `two_exchanges` (`one_exchange` giữ A / B). Engine ghép fill vào leg theo **account của dòng lệnh** (`accountOf(o)`), không theo `o.market`.
+
+#### 2. Engine: shard, tick, chọn gateway
+
+Vấn đề: engine chạy 3 replica, 64 shard. Account SoDEX và account Ondo của cùng bot băm vào hai shard khác nhau, có thể do hai worker giữ. Signer chỉ ký khi `epoch` đúng của shard gửi lên, và WS private Ondo + dead man's switch chạy ở worker giữ shard của account Ondo.
+
+- **S1. Worker phải giữ cả hai shard:** runner nạp bot chỉ khi worker giữ shard của cả hai account; lease manager thêm "ái lực" để kéo shard thứ hai về. Không đổi gì cho account cũ, nhưng lease manager phức tạp hơn, phân bổ shard lệch, và bot có thể đứng chờ khi hai shard ở hai worker.
+- **S2 (đề xuất). Ghim shard của account Ondo vào một account SoDEX cùng user:** thêm cột `ondo_accounts.shard_sodex_account_id uuid null` (FK `sodex_accounts`). Khoá shard của account Ondo = `shard_sodex_account_id ?? id`. Account Ondo đã ghim luôn ở cùng shard với account SoDEX đó, nên một worker là writer duy nhất của cả hai: bot `two_exchanges`, mọi bot Ondo của account đó, WS private, dead man's switch đều chạy ở đó; fencing từng lệnh vẫn theo shard của account của lệnh (bằng nhau). Hàm khoá shard (`shardKeyOf`) dùng chung ở engine (snapshot, `accountOf` → shard, `fenceOfAccount`) và signer không đổi (signer chỉ kiểm `epoch` của shard). Bot `two_exchanges` chỉ được tạo với đúng cặp đã ghim.
+  - Ghim khi nào: khi team dán key Ondo (DEC-426: key mới là dòng mới, nên dòng mới sinh ra đã ở đúng shard, không phải "dời" writer). Với dòng `ondo_accounts` đang `active`: backfill trong migration **chỉ khi** user có đúng một SoDEX account `connected` mainnet, và phải deploy theo thứ tự dừng hết engine → migrate → chạy engine (không rolling), để không có lúc hai worker cùng ghi account Ondo. User có nhiều SoDEX account thì không backfill; muốn dùng `two_exchanges` thì dán lại key (bot Ondo cũ không resume được, DEC-426). **[confirm]** Q2 (chọn S1 hay S2; chấp nhận deploy dừng engine).
+- **Tick:** bot `multi` được nạp vào snapshot của shard chung (`shardOfAccount.get(sodexAccountId)`), chỉ khi **cả hai** account đã nạp (SoDEX `connected` có key active, Ondo `active` và `ONDO_ENABLED` bật). Thiếu một bên thì bot đang chạy đi vào nhánh "orphan" như bot Ondo hiện nay (pause `API_KEY_DELETED`, không đứng mãi ở `starting`); `pauseOndoBots` và đường xoá / disconnect SoDEX phải tính cả bot `multi` (mục 7).
+- **Gateway:** `Runner` thêm `legs: Record<"sodex" | "ondo", { account: VenueAccountRef; gateway: Gateway<VenueAccountRef> }>` cho bot `multi`, chọn một lần ở `#gatewayFor` (HttpGateway cho SoDEX, OndoGateway cho Ondo). Mỗi action của chiến lược mang `leg`; engine gửi qua gateway của leg đó, ghi dòng `orders` với account của leg. `runner.account` / `runner.gateway` giữ cho bot một account; bot `multi` dùng `legs`. Đòn bẩy (`leverageDone`) đặt theo từng leg (khoá `venue:market:leverage:mode`).
+- **Giá:** chiến lược nhận giá giữa / book của cả hai sàn trong cùng bước (SoDEX qua NATS, Ondo qua `pollOndoMarkets`), kèm `at` của từng giá. Chọn chiều mỗi vòng: Short sàn có mid cao hơn. `maxGapPct`: |mid SoDEX − mid Ondo| / mid nhỏ hơn > `maxGapPct` thì không vào phần mới, Decisions "Waiting: prices too far apart." (màn E), bot vẫn `running`. Giá một sàn cũ hơn 5 s ("Prices updated in the last 5 s", màn B) thì cũng chờ như vậy.
+- **Đọc vị thế:** mỗi leg đọc từ sàn của nó (SoDEX account state / Ondo `GET /v1/perps/positions`), hai lần đọc trong cùng cửa sổ `HEDGE_SYNC_SKEW_MS` mới được so leg với nhau (`HEDGE_LEGS_MISMATCH` như DEC-437).
+
+#### 3. Stop (DEC-436, từng leg trên sàn của leg)
+
+Giữ nguyên DEC-436 / DEC-435, chạy riêng cho từng leg:
+
+1. Sổ sạch trước: không còn dòng `orders` open / partially_filled của bot ở **cả hai** account; đọc lệnh mở thật ở từng sàn (SoDEX `openOrdersOf`, Ondo đọc lệnh mở theo market) và huỷ lệnh còn mang tiền tố clOrdID của bot như DEC-435 mục 1.
+2. Khối lượng đóng mỗi leg = sổ cái đã đối soát của leg; vị thế thật **đọc ở sàn của leg** chỉ để chặn trên: cùng chiều → min(|sổ cái|, |thật|); ngược chiều hoặc 0 → không đóng leg đó; sổ cái ≠ thật → log + Needs attention + Decisions "Position differs from {venue}". **Không** dùng nhánh "Stop Ondo đóng theo vị thế thật" của DEC-432 mục 3 cho leg Ondo của bot `multi` (account Ondo có thể có bot Ondo khác hoặc vị thế tay trên market khác; DEC-436 thắng vì mới hơn và riêng cho Hedge).
+3. Hai lần đọc (một mỗi sàn) tính vào ngân sách đọc khẩn: SoDEX vào `URGENT_LOOKUP_BUDGET`; Ondo dùng ngân sách đọc của OndoGateway. Một sàn đọc lỗi / hết ngân sách → **cả bot** giữ `stopping`, không đóng leg nào (không đóng một leg rồi bỏ leg kia trần trụi vì đọc lỗi).
+4. Gửi IOC reduce-only cho từng leg cần đóng, rồi đọc lại từng sàn; leg chưa giảm đủ phần của bot hoặc không đọc lại được → Needs attention + "Couldn't close your position" + `close_failed`.
+5. Mốc bỏ cuộc `STOP_GIVE_UP_MS` tính chung cho bot.
+
+#### 4. Một sàn không phản hồi khi đang có vị thế
+
+- **Phát hiện:** một sàn "không phản hồi" khi trong 30 s liên tục (màn E: "didn't answer for 30 s") không có lần gọi REST nào thành công tới sàn đó cho account của bot, **hoặc** giá của sàn đó cũ hơn 30 s, **hoặc** (Ondo) WS private mất login. Lỗi do giới hạn tốc độ của chính DeskLabs (`RATE_LIMITED`, Redis bucket) không tính là sàn không phản hồi. Ngưỡng 30 s và danh sách tín hiệu: **[confirm]** Q4.
+- **Hành vi:** pause `HEDGE_VENUE_DOWN` (mục 6): không vào phần mới, không mở vòng mới; SL / TP đã nằm trên sổ của cả hai sàn giữ nguyên (màn E). Lệnh đang chờ khớp của phần dở ở sàn còn sống thì huỷ (để không khớp thêm một phía). Lệnh có kết quả không rõ ở sàn chết → `unknown`, đối soát khi sàn sống lại (quy tắc 7), không gửi lại gì.
+- **Không tự đóng leg ở sàn còn sống** để "cân" leg kia: đóng một phía khi không thấy phía kia là đánh cược mù. Ngoại lệ: SL / TP của leg sống khớp → chiến lược muốn đóng leg kia nhưng sàn chết → giữ yêu cầu đóng, thử lại khi sàn sống, bật Needs attention ngay. Có tự đóng leg sống sau X phút không: **[confirm]** Q5 (đề xuất: không, team xem tay).
+- **Resume:** chỉ bằng tay (màn E: "The bot resumes when you press Resume"); API chặn Resume khi engine vẫn thấy sàn không phản hồi. Resume chạy kiểm `HEDGE_LEGS_MISMATCH` trước khi vào phần mới.
+- **Stop khi một sàn chết:** theo mục 3: giữ `stopping` (không đóng mù), tới mốc bỏ cuộc thì kết thúc với Needs attention, vị thế còn mở.
+- **Ký quỹ thấp / max loss khi một sàn chết:** không tính được PnL ròng của cả hai leg → hiện "Not available" (quy tắc 8); `marginGuardPct` vẫn chạy cho leg đọc được, nhưng hành động đóng cả hai leg gặp sàn chết thì như Stop (giữ, Needs attention).
+
+#### 5. Builder fee và giới hạn team
+
+- **Builder fee chỉ ở leg SoDEX** (DEC-421 mục 5, DEC-433): lệnh leg SoDEX gắn builder fee như bot SoDEX (mặc định 0.01%; Hedge chưa nằm trong `BOT_STRATEGIES` nên chưa đặt riêng theo user × chiến lược, như giới hạn của #712). Lệnh leg Ondo không có builder code; doanh thu builder SoDEX chỉ cộng `fills` nên không bao giờ lẫn số Ondo.
+- **Revoke builder fee SoDEX → pause cả bot `multi`** với `BUILDER_FEE_REVOKED` (quy tắc 5): bot không thể chạy chỉ một leg. Đây là khác biệt với bot Ondo thuần (DEC-421: revoke không dừng bot Ondo). Lệnh đang mở ở cả hai sàn giữ nguyên.
+- **Team-only:** tạo / Start bot `two_exchanges` cần role `team` + `HEDGE_ENABLED` + `ONDO_ENABLED` (api và engine). Engine không nạp bot `multi` khi `ONDO_ENABLED` tắt; bot đang chạy lúc tắt công tắc thì pause như bot Ondo khi account không nạp được.
+- **Một bot team mỗi market Ondo (DEC-421 mục 4):** leg Ondo của bot `multi` tính vào luật này (`ONDO_MARKET_TAKEN`), và kiểm xung đột market SoDEX của leg SoDEX như #712.
+- **Before it starts (màn B):** SoDEX API key active; key Ondo active (`••` + 4 ký tự); số dư Perps SoDEX và số dư Ondo đủ cho `sizeUsdc` ở `leverage` cộng phí (từng sàn); slice ≥ min order của cả hai sàn; giá hai sàn cập nhật trong 5 s. DeskLabs không chuyển tiền giữa hai sàn (quy tắc 1).
+
+#### 6. Reason code
+
+| Mã | Kết quả | Phạm vi | Resume |
+|---|---|---|---|
+| `HEDGE_VENUE_DOWN` (mới, đề xuất) | paused | một bot | Bằng tay, khi engine thấy cả hai sàn phản hồi lại. Label "Paused: one exchange is not responding." (màn E, `_pendingReview`) |
+
+- **Lệch giá quá `maxGapPct`: không có reason code.** Bot vẫn `running`, chỉ chờ trước phần sau (màn E "Waiting: prices too far apart."), ghi Decisions một lần mỗi đợt chờ. Có pause nếu chờ quá lâu không: **[confirm]** Q6 (đề xuất: không).
+- Ký quỹ thấp giữ như H1: đóng cả hai leg rồi pause `INSUFFICIENT_BALANCE`; câu "Add funds on {venue}" lấy tên sàn **của leg** chạm ngưỡng (hiện `venueName(ctx)` là một sàn).
+- `HEDGE_LEGS_MISMATCH`, `BOT_MAX_LOSS`, `STOP_LOSS` giữ như H1 / H2.
+
+#### 7. Các đường giả định một account mỗi bot
+
+Nguyên tắc như DEC-424: mỗi đường hoặc hiểu `multi`, hoặc lọc có chủ đích. Đường lọc theo cột account (`eq(bots.ondo_account_id, …)`) tự khớp bot `multi`; đường lọc theo `bots.venue` thì phải xem lại. Danh sách cần rà khi code (grep `bots.venue`, `Venue.ondo`, `sodexAccountId ?? ondoAccountId`):
+
+| Đường | Đề xuất cho bot `multi` |
+|---|---|
+| `pauseOndoBots` (xoá key Ondo, lọc `venue = 'ondo'`) | Thêm `multi`: pause `API_KEY_DELETED` |
+| Disconnect / đổi key SoDEX, `BUILDER_FEE_REVOKED` | Đã khớp qua `sodex_account_id`; kiểm test có bot `multi` |
+| Engine snapshot (`botAccountIn`, `ondoOrphans`) | Nạp khi đủ hai account; thiếu một → orphan |
+| Danh sách bot, trang bot, nhãn sàn | Hiện cả hai nhãn "SoDEX" + "Ondo Perps" (màn D); `venue` trong API trả `multi` |
+| Trading Agent (fill, volume, phí, PnL) | Đọc `venue_fills` (đã có cả hai bảng); phí "both exchanges" như màn D |
+| Archive | Chặn archive khi còn lệnh / vị thế ở **bất kỳ** sàn nào |
+| MCP (team + người dùng), AI Analyst, Telegram `/status` | Bot của chính chủ; trả `venue: "multi"` + hai account; MCP người dùng không thấy (team-only) |
+| `jobs.notify`, realtime | Gửi theo `sodex_account_id` (chủ tìm qua `sodex_accounts`); realtime đã subscribe cả hai subject của user |
+| Builder revenue, fee tier, invariants, leaderboard, Platform Stats, số công khai | Lọc như bot Ondo (DEC-424 mục 2–3): không cộng bot `multi` vào số liệu SoDEX-only; phần leg SoDEX vẫn nằm trong `fills` nên builder revenue đúng tự nhiên |
+| Rủi ro theo account (`risk_limits`, DEC-422 mục 3) | Bỏ qua bot `multi` như bot Ondo; chỉ giới hạn mức bot |
+| Analytics team, export ZIP của bot | Theo `venue_fills`, cột `venue` cho từng dòng |
+
+#### 8. Migration và rollback
+
+Một migration, chỉ cộng thêm:
+1. `ALTER TABLE bots DROP CONSTRAINT bots_venue_account_ck; ADD CONSTRAINT … (3 nhánh)`; kiểu enum `venue` của `bots` là `text` + CHECK của drizzle → thêm `multi` vào danh sách cho phép (chỉ trên `bots`).
+2. (Nếu chọn S2) `ALTER TABLE ondo_accounts ADD COLUMN shard_sodex_account_id uuid REFERENCES sodex_accounts(id)`; backfill có điều kiện như mục 2; deploy: dừng engine → migrate → chạy engine (ghi vào `docs/DEPLOY.md`).
+3. Không đụng `orders`, `fills`, `ondo_fills` (bảng nóng).
+
+**Rollback:** bot `multi` chỉ có khi `HEDGE_ENABLED` + `ONDO_ENABLED` bật và chỉ team. Rollback code: trước hết Stop + archive mọi bot `multi` (hoặc `UPDATE … state = 'paused'`), rồi mới quay image cũ: code cũ không biết `multi`, CHECK mới vẫn cho dòng cũ, engine cũ bỏ qua bot `venue = 'multi'` vì không khớp nhánh nào. Rollback DB (khôi phục CHECK cũ) chỉ được khi không còn dòng `venue = 'multi'`. Cột `shard_sodex_account_id` để lại vô hại với code cũ (code cũ băm theo `id`): **nhưng** quay lại code cũ là dời writer của account Ondo đã ghim, nên rollback cũng phải dừng hết engine trước khi chạy image cũ.
+
+#### 9. Chia task H6
+
+| Task | Nội dung | Phụ thuộc |
+|---|---|---|
+| H6a | `packages/shared` + `packages/strategies`: `BotVenue`, `marketOndo`, state theo leg sàn, logic thuần `two_exchanges` (chọn chiều theo giá, `maxGapPct`, giá cũ, venue down → `HEDGE_VENUE_DOWN`), reason code mới, test | PM duyệt bản này |
+| H6b | Migration (mục 8) + `schema.ts` + `docs/DOMAIN.md` 7.2 / 7.5 + DEC | H6a (enum), PM duyệt |
+| H6c | Engine: shard key (S2), runner `legs` + chọn gateway theo leg, ghép fill theo account, đọc vị thế hai sàn, Stop từng leg (mục 3), phát hiện sàn không phản hồi | H6b, H5 #715 merge (OndoGateway cho Hedge) |
+| H6d | API: tạo / sửa / Start bot `two_exchanges` (gating, ghim cặp account, Before it starts hai sàn, khoá `marketOndo`), các đường ở mục 7 | H6b |
+| H6e | Web: màn B (form Two exchanges) và D (Trading Agent hai leg), trạng thái E; i18n `_pendingReview` | H6d, H4 #723 |
+| H6f | Rà các đường dùng chung (mục 7) + e2e với SoDEX / Ondo mock: venue down giữa vị thế, Stop với vị thế tay ở account Ondo, revoke builder fee | H6c, H6d |
+
+#### Câu hỏi **[confirm]**
+
+- **Q1.** Ghép market hai sàn: `two_exchanges` chỉ cho các cặp có cùng tài sản cơ sở trên SoDEX và Ondo (ví dụ SoDEX `ETH-USD` ↔ Ondo `ETH-USD.P`)? Ghép tự động theo base asset hay dùng danh sách tay do team giữ?
+- **Q2.** Chọn S2 (ghim shard account Ondo vào một account SoDEX, deploy phải dừng hết engine) hay S1 (worker giữ cả hai shard, không đổi account cũ)? Team có user nào nhiều SoDEX account không?
+- **Q3.** Một bot `multi` chỉ được dùng đúng cặp account đã ghim; team user có cần chạy `two_exchanges` với SoDEX account khác account đã ghim không?
+- **Q4.** "Không phản hồi" = 30 s không gọi REST nào thành công, hoặc giá cũ > 30 s, hoặc mất WS private Ondo? Có tín hiệu nào khác?
+- **Q5.** Sàn chết khi đang có vị thế: chỉ pause và giữ SL / TP (đề xuất), hay tự đóng leg ở sàn còn sống sau một thời gian?
+- **Q6.** Lệch giá quá `maxGapPct` kéo dài: chỉ chờ (đề xuất), hay pause sau một thời gian?
+- **Q7.** Revoke builder fee SoDEX pause cả bot `multi` (đề xuất, vì không chạy được một leg), khác bot Ondo thuần: đồng ý?
