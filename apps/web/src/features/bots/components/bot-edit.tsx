@@ -11,6 +11,8 @@ import { z } from "zod";
 
 import { PageHead } from "@/components/workspace";
 import { WorkspaceShell } from "@/components/workspace-shell";
+import { HedgeEdit } from "@/features/hedge/components/hedge-edit";
+import { HedgeGate } from "@/features/hedge/components/hedge-gate";
 import { signalResearchBotHref } from "@/features/signal-analysis/research/mode-memory";
 import { api } from "@/lib/api";
 import { useFinancialMutation } from "@/lib/financial-action";
@@ -151,6 +153,13 @@ export function BotEdit({
     },
   });
 
+  // Hedge (#713, DEC-433): form riêng, chỉ role team. Bot archived đã chuyển về trang bot ở trên.
+  if (bot?.strategy === Strategy.hedge && !archived)
+    return (
+      <HedgeGate>
+        <HedgeEdit botId={botId} />
+      </HedgeGate>
+    );
   if (draftId !== undefined && (claude.isError || (claude.data !== undefined && from === null)))
     return <ClaudeDraftGone />;
   if (

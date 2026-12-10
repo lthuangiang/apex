@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { hedgeConfigSchema, hedgeMarkets, hedgeSliceCount } from "../hedge";
+import {
+  hedgeConfigSchema,
+  hedgeMarketBase,
+  hedgeMarkets,
+  hedgePairMarkets,
+  hedgeSliceCount,
+} from "../hedge";
 
 const base = {
   marketA: "BTC-USD",
@@ -43,12 +49,28 @@ describe("hedge config schema (S14)", () => {
   });
 
   it("refuses two_exchanges until phase 3, and takes one market there", () => {
-    expect(issues({ ...base, mode: "two_exchanges", marketB: undefined })).toEqual([
-      "mode: Two exchanges is not available yet.",
-    ]);
-    expect(issues({ ...base, mode: "two_exchanges" })).toEqual([
+    const two = { ...base, mode: "two_exchanges", marketB: undefined, marketOndo: "BTC-USD.P" };
+    expect(issues(two)).toEqual(["mode: Two exchanges is not available yet."]);
+    expect(issues({ ...two, marketB: "ETH-USD" })).toEqual([
       "mode: Two exchanges is not available yet.",
       "marketB: Leave empty: both exchanges use the same market.",
+    ]);
+  });
+
+  it("needs the Ondo market of the same asset for two_exchanges only (DEC-439)", () => {
+    const two = { ...base, mode: "two_exchanges", marketB: undefined };
+    const gate = "mode: Two exchanges is not available yet.";
+    expect(issues(two)).toEqual([gate, "marketOndo: Required."]);
+    expect(issues({ ...two, marketOndo: "ETH-USD.P" })).toEqual([
+      gate,
+      "marketOndo: Pick the same asset on both exchanges.",
+    ]);
+    expect(issues({ ...two, marketOndo: "btc" })).toEqual([
+      gate,
+      "marketOndo: Pick the same asset on both exchanges.",
+    ]);
+    expect(issues({ ...base, marketOndo: "BTC-USD.P" })).toEqual([
+      "marketOndo: Only for Two exchanges.",
     ]);
   });
 
@@ -82,5 +104,31 @@ describe("hedge config schema (S14)", () => {
     expect(hedgeMarkets({ marketA: "ETH-USD", marketB: undefined })).toEqual(["ETH-USD"]);
     expect(hedgeSliceCount(c)).toBe(10);
     expect(hedgeSliceCount({ sizeUsdc: "2000", sliceUsdc: "300" })).toBe(7);
+  });
+});
+
+describe("hedge market pairing across exchanges (DEC-439, Q1)", () => {
+  it("reads base and quote, dropping the Ondo .P suffix", () => {
+    expect(hedgeMarketBase("ETH-USD")).toBe("ETH-USD");
+    expect(hedgeMarketBase("ETH-USD.P")).toBe("ETH-USD");
+    expect(hedgeMarketBase("eth-usd")).toBeNull();
+    expect(hedgeMarketBase("ETHUSD")).toBeNull();
+  });
+
+  it("pairs only assets listed on both exchanges, sorted", () => {
+    expect(
+      hedgePairMarkets(
+        ["SOL-USD", "BTC-USD", "ETH-USD", "DOGE-USD"],
+        ["NVDA-USD.P", "ETH-USD.P", "BTC-USD.P", "SOL-USDC.P"],
+      ),
+    ).toEqual([
+      { asset: "BTC-USD", sodex: "BTC-USD", ondo: "BTC-USD.P" },
+      { asset: "ETH-USD", sodex: "ETH-USD", ondo: "ETH-USD.P" },
+    ]);
+  });
+
+  it("skips an asset that matches more than one market on a side", () => {
+    expect(hedgePairMarkets(["ETH-USD"], ["ETH-USD.P", "ETH-USD"])).toEqual([]);
+    expect(hedgePairMarkets([], ["ETH-USD.P"])).toEqual([]);
   });
 });

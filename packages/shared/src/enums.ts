@@ -88,6 +88,12 @@ export const ReasonCode = {
    * người dùng xem rồi Resume. Tên mã PM đã duyệt (DEC-437).
    */
   hedgeLegsMismatch: "HEDGE_LEGS_MISMATCH",
+  /**
+   * Bot Hedge `two_exchanges` (DEC-439): một sàn không phản hồi (30 s lỗi REST liên tục, giá cũ hơn 30 s, hoặc WS private
+   * Ondo mất login; `RATE_LIMITED` của DeskLabs không tính). Bật Needs attention, thôi vào phần mới, giữ SL / TP ở cả hai
+   * sàn, không bao giờ tự đóng leg ở sàn còn sống; Resume bằng tay.
+   */
+  hedgeVenueDown: "HEDGE_VENUE_DOWN",
 } as const;
 export type ReasonCode = (typeof ReasonCode)[keyof typeof ReasonCode];
 
@@ -129,6 +135,7 @@ export const REASON_CODE_META: Readonly<Record<ReasonCode, ReasonCodeMeta>> = {
   MAX_CYCLES: { outcome: BotState.stopped, scope: ReasonScope.bot },
   WEEKLY_COST_CAP: { outcome: BotState.paused, scope: ReasonScope.bot },
   HEDGE_LEGS_MISMATCH: { outcome: BotState.paused, scope: ReasonScope.bot },
+  HEDGE_VENUE_DOWN: { outcome: BotState.paused, scope: ReasonScope.bot },
 };
 
 // DOMAIN.md mục 7.3.
@@ -173,6 +180,13 @@ export type SodexNetwork = (typeof SodexNetwork)[keyof typeof SodexNetwork];
  */
 export const Venue = { sodex: "sodex", ondo: "ondo" } as const;
 export type Venue = (typeof Venue)[keyof typeof Venue];
+
+/**
+ * Sàn của một bot (DEC-439): như `Venue`, cộng `multi` cho bot Hedge `two_exchanges` gắn cả account SoDEX lẫn account Ondo
+ * (`bots.sodex_account_id` + `bots.ondo_account_id`). Chỉ dùng cho bot; account, gateway và dòng lệnh vẫn là `Venue`.
+ */
+export const BotVenue = { ...Venue, multi: "multi" } as const;
+export type BotVenue = (typeof BotVenue)[keyof typeof BotVenue];
 
 /**
  * Phí Ondo Perps mặc định, phần trăm, đã trừ referral (DEC-421 mục 6: bảng Base trừ 5% referral): chỉ dùng khi Ondo không

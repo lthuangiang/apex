@@ -1,0 +1,319 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// #713 / #714 (bản phác docs/mockups/hedge màn A, C, F, E): thẻ Hedge ở Strategy Lab, form One exchange, Trading Agent và
+// pause "legs don’t match". Không cuộn ngang ở 1024 / 1280 / 1440 và 390. API DeskLabs giả (dữ liệu mẫu); không key thật.
+// `HEDGE_SHOTS=dir` thì lưu ảnh.
+
+const NOW = "2026-12-10T10:04:00.000Z";
+const RUN_ID = "51111111-1111-4111-8111-111111111111";
+const PAUSED_ID = "61111111-1111-4111-8111-111111111111";
+
+const summary = (id: string, state: string, reasonCode: string | null) => ({
+  id,
+  name: "Hedge · BTC / ETH",
+  strategy: "hedge",
+  market: "BTC-USD",
+  engine: "perps",
+  state,
+  reasonCode,
+  needsAttention: false,
+  activeVersion: 1,
+  netPnl: "3.18",
+  capital: null,
+  capitalUnit: "quote",
+  marketLabel: null,
+  fills: 120,
+  waiting: null,
+  mode: "live",
+  venue: "sodex",
+  createdAt: NOW,
+  updatedAt: NOW,
+});
+
+const BOTS = [
+  summary(RUN_ID, "running", null),
+  summary(PAUSED_ID, "paused", "HEDGE_LEGS_MISMATCH"),
+];
+
+const CONFIG = {
+  mode: "one_exchange",
+  venue: "sodex",
+  marketA: "BTC-USD",
+  marketB: "ETH-USD",
+  sides: "funding",
+  sizeUsdc: "2000",
+  sliceUsdc: "200",
+  leverage: 5,
+  fillRetries: 3,
+  retryWaitSec: 10,
+  maxGapPct: "0.30",
+  slPct: "3",
+  tpPct: "3",
+  holdMinMin: 5,
+  holdMaxMin: 30,
+  maxLossUsdc: "50",
+  marginGuardPct: "40",
+};
+
+const PAIRS = {
+  venue: "sodex",
+  windowDays: 30,
+  asOf: NOW,
+  markets: [
+    ["BTC-USD", "-0.000009"],
+    ["ETH-USD", "0.000013"],
+    ["NVDA-USD", "0.000006"],
+    ["AMD-USD", "-0.000024"],
+    ["XAU-USD", null],
+    ["XAG-USD", null],
+  ].map(([market, fundingRate]) => ({
+    market,
+    fundingRate,
+    makerFee: "0.00012",
+    takerFee: "0.0004",
+    maxLeverage: 20,
+  })),
+  pairs: [
+    { marketA: "BTC-USD", marketB: "ETH-USD", together: "0.91", correlation: "0.88", hours: 712 },
+    { marketA: "XAU-USD", marketB: "XAG-USD", together: "0.84", correlation: "0.81", hours: 690 },
+    { marketA: "AMD-USD", marketB: "NVDA-USD", together: "0.78", correlation: "0.74", hours: 705 },
+  ],
+};
+
+const leg = (market: string, side: "long" | "short", size: string, extra: object) => ({
+  market,
+  side,
+  sizeUsdc: size,
+  fundingRate: null,
+  liquidationRoomPct: null,
+  unrealizedPnl: null,
+  real: null,
+  entry: null,
+  stopLoss: null,
+  takeProfit: null,
+  ...extra,
+});
+
+const VIEW = {
+  phase: "holding",
+  round: 12,
+  sides: "funding",
+  sidesWhy: "funding_lower",
+  longMarket: "ETH-USD",
+  slice: null,
+  slicesPlanned: 10,
+  holdStartedAt: "2026-12-10T10:00:00.000Z",
+  holdUntil: "2026-12-10T10:13:00.000Z",
+  holdMinMin: 13,
+  holdMaxMin: 25,
+  marginGuardPct: "40",
+  stateAt: "2026-12-10T10:03:30.000Z",
+  legs: [
+    leg("BTC-USD", "short", "2000", {
+      entry: "91240",
+      stopLoss: "93977.2",
+      takeProfit: "88502.8",
+      fundingRate: "0.000013",
+      liquidationRoomPct: "97.2",
+      unrealizedPnl: "-0.85",
+    }),
+    leg("ETH-USD", "long", "2000", {
+      entry: "1467.65",
+      stopLoss: "1423.62",
+      takeProfit: "1511.68",
+      fundingRate: "-0.000008",
+      liquidationRoomPct: "98.6",
+      unrealizedPnl: "1.2",
+    }),
+  ],
+  totals: {
+    volume: "96000",
+    fees: "25.1",
+    net: "3.18",
+    costPerMillion: "-33.13",
+    targetVolume: null,
+    maxLoss: "50",
+  },
+  rounds: [
+    {
+      round: 11,
+      long: "BTC-USD",
+      short: "ETH-USD",
+      why: "funding_lower",
+      heldMs: 1_080_000,
+      volume: "8000",
+      fees: "2.1",
+      net: "0.62",
+      ended: null,
+    },
+    {
+      round: 10,
+      long: "ETH-USD",
+      short: "BTC-USD",
+      why: "funding_tie",
+      heldMs: 1_620_000,
+      volume: "8000",
+      fees: "2.08",
+      net: "-1.4",
+      ended: null,
+    },
+    {
+      round: 9,
+      long: "ETH-USD",
+      short: "BTC-USD",
+      why: "funding_lower",
+      heldMs: 360_000,
+      volume: "8000",
+      fees: "2.12",
+      net: "-4.95",
+      ended: "Stop loss filled on BTC-USD short; closed ETH-USD long right away",
+    },
+  ],
+};
+
+async function routes(page: Page, baseURL: string | undefined) {
+  await page
+    .context()
+    .addCookies([{ name: "drift_session", value: "x", url: baseURL ?? "http://127.0.0.1" }]);
+  await page.route("**/api/**", async (r) => {
+    const p = new URL(r.request().url()).pathname;
+    const method = r.request().method();
+    const json = (body: unknown, status = 200) =>
+      r.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (p === "/api/v1/features")
+      return json({ volumeMaker: true, volumeFarm: true, aiDesk: true, hedgeTeam: true });
+    if (p === "/api/v1/me")
+      return json({
+        id: "00000000-0000-4000-8000-0000000000aa",
+        email: "tester@drift.test",
+        displayName: null,
+        timezone: "UTC",
+        numberFormat: "en-US",
+        twoFactorEnabled: false,
+        role: "team",
+      });
+    if (p === "/api/v1/sodex/connection") return json({ connection: null });
+    if (p === "/api/v1/notifications") return json({ items: [], unread: 0 });
+    if (p === "/api/v1/markets") return json({ items: [] });
+    if (p === "/api/v1/team/hedge/pairs") return json(PAIRS);
+    if (p === "/api/v1/bots/checks" && method === "POST")
+      return json({
+        allOk: true,
+        checks: [
+          { key: "api_key", ok: true, detail: null },
+          { key: "builder_fee", ok: true, detail: null },
+          { key: "balance", ok: true, detail: null },
+          { key: "min_size", ok: true, detail: null },
+          { key: "risk_limits", ok: true, detail: null },
+          { key: "fresh_price", ok: true, detail: NOW },
+        ],
+      });
+    if (p === "/api/v1/bots") return json({ items: BOTS });
+    const hedge = BOTS.find((b) => p === `/api/v1/bots/${b.id}/hedge`);
+    if (hedge !== undefined)
+      return json({
+        view:
+          hedge.id === PAUSED_ID
+            ? {
+                ...VIEW,
+                phase: "halted",
+                legs: [
+                  {
+                    ...VIEW.legs[0],
+                    real: { side: "short", sizeUsdc: "1400", at: "2026-12-10T10:03:10.000Z" },
+                  },
+                  {
+                    ...VIEW.legs[1],
+                    real: { side: "long", sizeUsdc: "1200", at: "2026-12-10T10:03:12.000Z" },
+                  },
+                ],
+              }
+            : VIEW,
+      });
+    const bot = BOTS.find((b) => p === `/api/v1/bots/${b.id}`);
+    if (bot !== undefined)
+      return json({
+        bot,
+        versions: [
+          {
+            id: "44444444-4444-4444-8444-444444444444",
+            version: 1,
+            config: CONFIG,
+            paramSource: "manual",
+            status: "active",
+            appliedAt: NOW,
+            createdAt: NOW,
+          },
+        ],
+        events: [],
+        openOrders: 4,
+        serverTime: NOW,
+      });
+    return json({ error: { code: "NOT_FOUND", message: "Not found." } }, 404);
+  });
+}
+
+async function sideScroll(page: Page) {
+  await page.evaluate(
+    () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))),
+  );
+  return page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+}
+
+async function shot(page: Page, name: string, narrow: boolean, project: string) {
+  const dir = process.env.HEDGE_SHOTS;
+  if (dir !== undefined && dir !== "")
+    await page.screenshot({
+      path: `${dir}/${name}-${narrow ? "390" : project}.png`,
+      fullPage: true,
+    });
+}
+
+for (const narrow of [false, true]) {
+  const at = narrow ? " at 390" : "";
+
+  test(`Strategy Lab Hedge card${at}: no side scroll`, async ({ page, baseURL }, info) => {
+    if (narrow) await page.setViewportSize({ width: 390, height: 844 });
+    await routes(page, baseURL);
+    await page.goto("/bots?tab=catalog");
+    await expect(
+      page.getByRole("link", { name: /Opens a long and a short of the same size/ }),
+    ).toBeVisible();
+    expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
+    await shot(page, "hedge-a-card", narrow, info.project.name);
+  });
+
+  test(`New Hedge bot, one exchange${at}: no side scroll`, async ({ page, baseURL }, info) => {
+    if (narrow) await page.setViewportSize({ width: 390, height: 844 });
+    await routes(page, baseURL);
+    await page.goto("/bots/new/hedge");
+    await page.getByRole("button", { name: /Long BTC · Short ETH/ }).click();
+    await page.getByRole("textbox", { name: /Size per leg/ }).fill("2000");
+    await page.getByRole("textbox", { name: /Slice size/ }).fill("200");
+    await page.getByRole("textbox", { name: /Max loss/ }).fill("50");
+    await expect(page.getByText("8,000.00 USDC")).toBeVisible();
+    await expect(page.getByText("Slice size", { exact: true }).last()).toBeVisible();
+    expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
+    await shot(page, "hedge-c-new", narrow, info.project.name);
+  });
+
+  test(`Trading Agent for a Hedge bot${at}: no side scroll`, async ({ page, baseURL }, info) => {
+    if (narrow) await page.setViewportSize({ width: 390, height: 844 });
+    await routes(page, baseURL);
+    await page.goto(`/agent/${RUN_ID}`);
+    await expect(page.getByRole("region", { name: "Rounds" })).toBeVisible();
+    expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
+    await shot(page, "hedge-f-agent", narrow, info.project.name);
+  });
+
+  test(`Hedge paused, legs don’t match${at}: no side scroll`, async ({ page, baseURL }, info) => {
+    if (narrow) await page.setViewportSize({ width: 390, height: 844 });
+    await routes(page, baseURL);
+    await page.goto(`/agent/${PAUSED_ID}`);
+    await expect(page.getByText("BTC-USD shows 1,400 short")).toBeVisible();
+    expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
+    await shot(page, "hedge-e-paused", narrow, info.project.name);
+  });
+}
