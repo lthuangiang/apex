@@ -500,6 +500,12 @@ Mở một Long và một Short cùng giá trị USDC, vào và ra theo từng p
 
 **Một vòng:** chọn chiều → vào từng phần (cả 2 leg khớp đủ mới sang phần sau; hết `fillRetries` thì huỷ lệnh chờ 2 leg và đóng phần đã khớp) → đặt / cập nhật SL + TP trên sàn → giữ ngẫu nhiên → đóng từng phần → vòng mới. SL / TP một leg khớp → đóng ngay leg kia, ghi Decisions. Lệnh `unknown` → đối soát trước khi gửi gì thêm. Hai leg lệch khối lượng ngoài một phần đang vào → pause, reason code `HEDGE_LEGS_MISMATCH` (outcome paused, label "Paused: legs don’t match.", DEC-437).
 
+**Giới hạn đã biết của giai đoạn 1 (#712):**
+- `hedge` chưa nằm trong `BOT_STRATEGIES` nên team chưa đặt được builder fee riêng cho Hedge theo user × chiến lược (DEC-159); Hedge dùng mức mặc định 0.01%.
+- API chặn tạo / Start bot Hedge khi market của leg đã có bot thật khác của account hoặc lệnh Signal Research đang mở (và ngược lại), nhưng không thấy được vị thế người dùng tự mở tay.
+
+**Stop kèm đóng vị thế (DEC-436):** chỉ đóng vị thế **của bot**. Khối lượng đóng mỗi leg = sổ cái của leg (đã đối soát), vị thế thật trên sàn chỉ để chặn trên: cùng chiều → min(|sổ cái|, |thật|); thật ngược chiều hoặc bằng 0 → không đóng leg đó; sổ cái khác vị thế thật → ghi log và bật Needs attention. Không bao giờ đóng theo vị thế thật, kể cả khi không bot nào khác giữ market (sẽ đóng vị thế tay / Keep của người dùng). Sau lệnh đóng IOC, engine đọc lại vị thế (tính vào ngân sách đọc khẩn); leg chưa giảm đủ phần của bot, hoặc không đọc lại được, thì bật Needs attention.
+
 **Gợi ý cặp (`one_exchange`):** xếp theo tương quan lợi nhuận nến 1h trong 30 ngày (đo từ dữ liệu sàn, ghi rõ là số quá khứ), kèm funding hiện tại; không dự báo.
 
 **Trading Agent:** màn D (`two_exchanges`) và F (`one_exchange`) của mockup: số liệu volume / phí / PnL ròng / chi phí mỗi 1M volume đo thật, tiến độ phần, bảng leg đang mở (SL, TP, funding, khoảng cách thanh lý), bảng các vòng (chiều và lý do chọn chiều), nhật ký quyết định.

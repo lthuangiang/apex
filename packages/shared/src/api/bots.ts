@@ -59,6 +59,11 @@ export const BOT_STRATEGIES = [
   ...VOLUME_STRATEGIES,
   ...EXPERIMENTAL_STRATEGIES,
 ] as const;
+/**
+ * Chiến lược route tạo bot / dry run nhận: `BOT_STRATEGIES` cộng Hedge (DEC-433), chỉ role team khi `HEDGE_ENABLED` bật
+ * (api kiểm tra). Hedge chưa vào `BOT_STRATEGIES` để backtest, MCP và bảng builder fee chưa thấy nó.
+ */
+export const CREATABLE_STRATEGIES = [...BOT_STRATEGIES, Strategy.hedge] as const;
 
 /**
  * Thẻ builder fee Market Making (DEC-258, DEC-261). `rate` là mức hiệu lực (phần mười bp). `source`: team
@@ -120,7 +125,7 @@ export const featuresSchema = z.object({
 });
 
 export const createBotBodySchema = z.object({
-  strategy: z.enum(BOT_STRATEGIES),
+  strategy: z.enum(CREATABLE_STRATEGIES),
   name: z.string().min(1).max(80),
   config: z.record(z.string(), z.unknown()),
   paramSource: z.enum(["ai", "ai_edited", "manual"]),
@@ -632,7 +637,7 @@ export type StartChecks = z.infer<typeof startChecksSchema>;
 
 /** Dry run "Before it starts" cho form chưa lưu (UI_REVIEW H2): không ghi DB. */
 export const dryRunChecksBodySchema = z.object({
-  strategy: z.enum(BOT_STRATEGIES),
+  strategy: z.enum(CREATABLE_STRATEGIES),
   config: z.record(z.string(), z.unknown()),
   /** Như `createBotBodySchema.venue` (#678): `ondo` kiểm theo quy tắc Ondo (DEC-423). Thiếu = `sodex`. */
   venue: z.enum(Venue).optional(),

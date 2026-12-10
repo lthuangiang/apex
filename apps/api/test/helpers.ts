@@ -81,8 +81,8 @@ export async function startTestEnv(
     newListingsEnabled?: () => boolean;
     /** #674: key Ondo Perps cho team (signer / client Ondo giả). Thiếu = tắt (route 404). */
     ondo?: AppDeps["ondo"];
-    /** DEC-433 (#712): `HEDGE_ENABLED`, đổi được giữa các test. Thiếu = tắt. */
-    hedgeEnabled?: () => boolean;
+    /** #712: `HEDGE_ENABLED`, đổi được giữa các test. Thiếu = tắt. */
+    hedge?: { enabled: boolean };
   } = {},
 ): Promise<TestEnv> {
   const container = await new PostgreSqlContainer(POSTGRES_IMAGE).start();
@@ -118,6 +118,7 @@ export async function startTestEnv(
     srLane: () => Promise.resolve(srLane.value),
     newsSignalBotsEnabled: () => options.newsBots?.enabled === true,
     rewardsEnabled: () => options.rewards?.enabled === true,
+    hedgeEnabled: () => options.hedge?.enabled === true,
     rateLimiter: memoryRateLimiter(),
     rateLimits: { perIp: 1_000_000, perUser: 1_000_000, windowMs: 60_000 },
     prices: (markets) =>
@@ -179,7 +180,6 @@ export async function startTestEnv(
       ? {}
       : { newListingsEnabled: options.newListingsEnabled }),
     ...(options.ondo === undefined ? {} : { ondo: options.ondo }),
-    ...(options.hedgeEnabled === undefined ? {} : { hedgeEnabled: options.hedgeEnabled }),
     deskLlm: options.deskLlm ?? null,
     logStream: new Writable({
       write(chunk: Buffer, _enc, done) {

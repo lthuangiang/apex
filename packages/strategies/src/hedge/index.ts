@@ -158,6 +158,11 @@ export interface HedgeState {
   mismatchStrikes: number;
   /** Lần đọc cũ hơn của cặp vị thế đã so gần nhất (ms): mỗi cặp lần đọc chỉ tính một lần. */
   syncCheckedAt: number;
+  /**
+   * Market của từng leg (chép từ config): engine đọc vị thế theo market từ `ledgers` mà không cần config (`positionOf`,
+   * Stop đóng theo leg, fill khi không có runner).
+   */
+  legMarkets: Record<HedgeLeg, string>;
 }
 
 /** Số vòng gần nhất giữ trong state cho bảng Rounds (lịch sử đầy đủ nằm ở Decisions). */
@@ -182,7 +187,7 @@ const noProt = (): HedgeProtection => ({
   tpRefused: false,
 });
 
-export function initialHedgeState(): HedgeState {
+export function initialHedgeState(c?: Pick<HedgeConfig, "marketA" | "marketB">): HedgeState {
   return {
     phase: "idle",
     round: 0,
@@ -211,6 +216,7 @@ export function initialHedgeState(): HedgeState {
     real: {},
     mismatchStrikes: 0,
     syncCheckedAt: 0,
+    legMarkets: { A: c?.marketA ?? "", B: c?.marketB ?? c?.marketA ?? "" },
   };
 }
 
@@ -1330,7 +1336,11 @@ function onTimer(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
   }
 }
 
-export function stepHedge(c: HedgeConfig, s: HedgeState, e: StrategyEvent, ctx: StepContext): R {
+export function stepHedge(c: HedgeConfig, prev: HedgeState, e: StrategyEvent, ctx: StepContext): R {
+  const s =
+    prev.legMarkets.A === c.marketA && prev.legMarkets.B === hedgeMarketOf(c, "B")
+      ? prev
+      : { ...prev, legMarkets: { A: c.marketA, B: hedgeMarketOf(c, "B") } };
   if (e.type === "resumed") return onResumed(c, s, ctx, e);
   if (s.phase === "stopped") return none(s);
   switch (e.type) {
@@ -1504,12 +1514,13 @@ export function applyHedgeVersion(s: HedgeState): HedgeState | null {
     rounds: s.rounds,
     orders: s.orders,
     protSeq: s.protSeq,
+    legMarkets: s.legMarkets,
     orderSeq: s.orderSeq,
   };
 }
 
 export const hedge: StrategyModule<HedgeConfig, HedgeState> = {
-  initialState: () => initialHedgeState(),
+  initialState: (c) => initialHedgeState(c),
   step: stepHedge,
   applyVersion: (_c, s) => applyHedgeVersion(s),
 };

@@ -296,6 +296,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     depthCapMarkets,
     newsBotsEnabled,
     ondo: ondoBots,
+    hedgeEnabled: deps.hedgeEnabled,
   });
   const chart = createChartService({
     rest: deps.sodex.rest,

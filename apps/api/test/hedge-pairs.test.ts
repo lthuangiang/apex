@@ -91,7 +91,7 @@ function walk(returns: number[]): number[] {
 }
 
 beforeAll(async () => {
-  env = await startTestEnv({ hedgeEnabled: () => state.enabled });
+  env = await startTestEnv({ hedge: state });
   const a = rng(1);
   const b = rng(2);
   const c = rng(3);

@@ -96,7 +96,7 @@ function holding(): HedgeState {
 }
 
 beforeAll(async () => {
-  env = await startTestEnv({ hedgeEnabled: () => state.enabled });
+  env = await startTestEnv({ hedge: state });
 }, 120_000);
 
 afterAll(async () => {
