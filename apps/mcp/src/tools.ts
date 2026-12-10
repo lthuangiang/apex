@@ -200,7 +200,7 @@ const USER_TOOLS: readonly ToolDef[] = [
         .string()
         .min(1)
         .max(40)
-        // Chiến lược ẩn khỏi UI (DEC-TBD-hide-strategies, #708): link bản nháp sẽ chỉ về danh mục, nên không nhận.
+        // Chiến lược ẩn khỏi UI (DEC-434, #708): link bản nháp sẽ chỉ về danh mục, nên không nhận.
         .refine((s) => !isHiddenStrategy(s), "This strategy is not offered in DeskLabs right now.")
         .describe("Strategy id, for example spot_grid, volume_maker, volume_farm"),
       name: z.string().min(1).max(80).optional().describe("Bot name (optional)"),

@@ -240,7 +240,7 @@ export function recommend(input: RecoInput, timeZone: string): RecoPlan {
 
   const candidates: Candidate[] = [];
   const excludedByDrop = new Set<string>();
-  // Chiến lược ẩn khỏi UI (DEC-TBD-hide-strategies, #708) không bao giờ là ứng viên; không có thì empty state như cũ.
+  // Chiến lược ẩn khỏi UI (DEC-434, #708) không bao giờ là ứng viên; không có thì empty state như cũ.
   const hidden: readonly string[] = input.hidden ?? HIDDEN_STRATEGIES;
   const consider = (
     strategy: RecoStrategy,

@@ -112,7 +112,7 @@ export function WhyPage({ id }: { id: string }) {
               >
                 {start.isPending ? t("card.trying") : t("card.try")}
               </Button>
-              {/* Chiến lược ẩn khỏi UI (DEC-TBD-hide-strategies, #708): không có màn tạo bot để mở. */}
+              {/* Chiến lược ẩn khỏi UI (DEC-434, #708): không có màn tạo bot để mở. */}
               {isHiddenStrategy(s.strategy) ? null : (
                 <Link
                   href={`/bots/new/${s.strategy}?suggestion=${s.id}`}

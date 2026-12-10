@@ -91,7 +91,7 @@ const STRATEGY_LINES = [
   "rebalancing",
   "funding_arb",
 ] as const;
-/** Bỏ chiến lược ẩn khỏi UI (DEC-TBD-hide-strategies, #708). */
+/** Bỏ chiến lược ẩn khỏi UI (DEC-434, #708). */
 const VISIBLE_STRATEGY_LINES = STRATEGY_LINES.filter((k) => !isHiddenStrategy(k));
 
 /** Câu mẫu "chiến lược nào hợp thị trường nào": mỗi chiến lược một dòng, không chọn hộ, không hứa lãi. */

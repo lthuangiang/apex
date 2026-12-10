@@ -19,7 +19,7 @@ export const LAUNCHED_STRATEGIES = [
 ] as const;
 
 /**
- * Chiến lược ẩn khỏi giao diện tạo bot (DEC-TBD-hide-strategies, #708): thẻ Strategy Lab, route `/bots/new/<strategy>` (chuyển về
+ * Chiến lược ẩn khỏi giao diện tạo bot (DEC-434, #708): thẻ Strategy Lab, route `/bots/new/<strategy>` (chuyển về
  * danh mục), AI Desk, Landing và MCP `draft_new_bot`. **Chỉ ẩn ở UI:** API, engine, schema và builder fee không đổi;
  * Stock Index vẫn tạo bot `rebalancing`; bot đã có vẫn xem, sửa, Pause / Resume / Stop / Archive được.
  * Mở lại một chiến lược = xoá khỏi danh sách này.

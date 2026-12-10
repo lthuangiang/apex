@@ -22,7 +22,7 @@ const input = (over: Partial<RecoInput> = {}): RecoInput => ({
   markets: MARKETS,
   accountLeverageCap: 3,
   now: NOW,
-  // Test quy tắc chọn bot, kể cả chiến lược đang ẩn khỏi UI (DEC-TBD-hide-strategies, #708).
+  // Test quy tắc chọn bot, kể cả chiến lược đang ẩn khỏi UI (DEC-434, #708).
   hidden: [],
   ...over,
 });

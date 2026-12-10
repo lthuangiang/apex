@@ -61,7 +61,7 @@ export interface RecoInput {
    */
   single?: boolean;
   /**
-   * Chiến lược không bao giờ thành ứng viên. Mặc định `HIDDEN_STRATEGIES` (DEC-TBD-hide-strategies, #708): chiến lược ẩn
+   * Chiến lược không bao giờ thành ứng viên. Mặc định `HIDDEN_STRATEGIES` (DEC-434, #708): chiến lược ẩn
    * khỏi UI không được đề xuất. Chỉ test truyền giá trị khác để giữ test quy tắc của từng chiến lược.
    */
   hidden?: readonly string[];

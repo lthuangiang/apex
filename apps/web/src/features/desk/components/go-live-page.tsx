@@ -163,7 +163,7 @@ function Body({ view, paperId, day }: { view: GoLiveView; paperId: string; day: 
             </tbody>
           </table>
         </div>
-        {/* Chiến lược ẩn khỏi UI (DEC-TBD-hide-strategies, #708): không có màn tạo bot để mở. */}
+        {/* Chiến lược ẩn khỏi UI (DEC-434, #708): không có màn tạo bot để mở. */}
         {isHiddenStrategy(view.strategy) ? null : (
           <Link href={editHref} className="self-start text-sm font-bold text-accent-ink">
             {t("edit")}

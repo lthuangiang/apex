@@ -80,7 +80,7 @@ describe("reco engine golden files", () => {
   });
 });
 
-// DEC-TBD-hide-strategies (#708): mặc định engine đọc HIDDEN_STRATEGIES, chiến lược ẩn khỏi UI không bao giờ được đề xuất.
+// DEC-434 (#708): mặc định engine đọc HIDDEN_STRATEGIES, chiến lược ẩn khỏi UI không bao giờ được đề xuất.
 describe("hidden strategies", () => {
   const live = (over: Partial<RecoInput["goals"]> = {}, account = EXPERIENCED, single = false) => {
     const input: RecoInput = { ...base(over, account), ...(single ? { single: true } : {}) };

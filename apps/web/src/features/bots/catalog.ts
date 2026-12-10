@@ -26,7 +26,7 @@ const isCatalog = (k: Strategy): k is CatalogStrategy => k !== Strategy.newsSign
 
 /**
  * Thứ tự thẻ: Market Making, Volume Builder (DEC-133), các chiến lược chính, rồi chiến lược theo cờ. Chiến lược trong
- * `HIDDEN_STRATEGIES` (DEC-TBD-hide-strategies, #708) không có thẻ.
+ * `HIDDEN_STRATEGIES` (DEC-434, #708) không có thẻ.
  */
 export function catalogFor(
   f: CatalogFeatures,

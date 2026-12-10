@@ -42,7 +42,7 @@ describe("public pages (UI_REVIEW K, L)", () => {
   });
 
   it("lists the visible catalog strategies without Volume Maker or hidden ones, filtered by engine", () => {
-    // DEC-TBD-hide-strategies (#708): 7 chiến lược ẩn khỏi UI, Landing chỉ còn Spot Grid ngoài hai chiến lược chủ lực.
+    // DEC-434 (#708): 7 chiến lược ẩn khỏi UI, Landing chỉ còn Spot Grid ngoài hai chiến lược chủ lực.
     expect(strategiesFor("all")).toEqual(["spot_grid"]);
     expect(strategiesFor("all")).not.toContain("volume_maker");
     for (const h of HIDDEN_STRATEGIES) expect(strategiesFor("all")).not.toContain(h);

@@ -139,7 +139,7 @@ describe("US Market page", () => {
       "/bots/new/spot_grid?market=vANT_vUSDC&engine=spot",
     );
     expect(screen.queryByText(/Funding Arbitrage/)).not.toBeInTheDocument();
-    // DEC-TBD-hide-strategies (#708): không có chip cho chiến lược ẩn khỏi UI.
+    // DEC-434 (#708): không có chip cho chiến lược ẩn khỏi UI.
     expect(screen.queryByRole("link", { name: /Futures Grid|Futures DCA|Spot DCA/ })).toBeNull();
   });
 

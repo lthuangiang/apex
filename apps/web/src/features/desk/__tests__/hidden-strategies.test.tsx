@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import messages from "../../../../messages/en.json";
 import { Answer } from "../components/desk-ai";
 
-// DEC-TBD-hide-strategies (#708): câu trả lời "chiến lược nào" của AI Desk chỉ liệt kê chiến lược còn hiện.
+// DEC-434 (#708): câu trả lời "chiến lược nào" của AI Desk chỉ liệt kê chiến lược còn hiện.
 // Đề xuất (engine reco) chưa đổi: chờ người dùng chốt.
 
 afterEach(() => {

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { catalogFor, DEFAULT_CATALOG_FEATURES } from "../catalog";
 
 // Strategy Lab và Landing đếm cùng một danh mục (báo cáo test E20). Adaptive DCA (Beta) bật cho mọi tài khoản
-// (DEC-218). 7 chiến lược ẩn khỏi UI (DEC-TBD-hide-strategies, #708): tài khoản mới thấy 5 chiến lược.
+// (DEC-218). 7 chiến lược ẩn khỏi UI (DEC-434, #708): tài khoản mới thấy 5 chiến lược.
 
 describe("strategy catalog", () => {
   it("counts what a new account sees in Strategy Lab", () => {

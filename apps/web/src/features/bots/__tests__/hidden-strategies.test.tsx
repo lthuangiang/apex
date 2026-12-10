@@ -8,12 +8,12 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
 
-import Page from "../../../app/bots/new/[strategy]/page";
 import messages from "../../../../messages/en.json";
+import Page from "../../../app/bots/new/[strategy]/page";
 import { AgentPage } from "../components/agent-page";
 import { FIELDS, isLaunched } from "../fields";
 
-// DEC-TBD-hide-strategies (#708): 7 chiến lược ẩn khỏi giao diện tạo bot, chỉ ở UI. Route `/bots/new/<ẩn>` về danh
+// DEC-434 (#708): 7 chiến lược ẩn khỏi giao diện tạo bot, chỉ ở UI. Route `/bots/new/<ẩn>` về danh
 // mục; bot đã có của chiến lược ẩn vẫn mở được Trading Agent và màn sửa.
 
 const BOT_ID = "11111111-1111-4111-8111-111111111111";

@@ -29,7 +29,7 @@ export default async function Page({
   const { strategy } = await params;
   const { suggestion, market, engine, leader, draft } = await searchParams;
   if (!isLaunched(strategy)) notFound();
-  // Chiến lược ẩn khỏi UI (DEC-TBD-hide-strategies, #708): vào thẳng URL thì về Strategy catalog, không lỗi trắng.
+  // Chiến lược ẩn khỏi UI (DEC-434, #708): vào thẳng URL thì về Strategy catalog, không lỗi trắng.
   if (isHiddenStrategy(strategy)) redirect("/bots?tab=catalog");
   // Copy Trade (DEC-163): luồng 3 bước Budget and safety → Review and start, trader chọn ở Find traders.
   if (strategy === "copy_trade")
