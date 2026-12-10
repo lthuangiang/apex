@@ -1,4 +1,4 @@
-import { ApiKeyStatus, SodexNetwork, UserRole, Venue } from "@drift/shared";
+import { ApiKeyStatus, BotVenue, SodexNetwork, UserRole, Venue } from "@drift/shared";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -536,9 +536,12 @@ export const bots = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id),
-    /** Account SoDEX của bot `sodex`; null với bot `ondo` (CHECK `bots_venue_account_ck`, DEC-422). */
+    /**
+     * Account SoDEX của bot `sodex` và của leg SoDEX của bot `multi` (DEC-439); null với bot `ondo` (CHECK
+     * `bots_venue_account_ck`, DEC-422).
+     */
     sodexAccountId: uuid("sodex_account_id").references(() => sodexAccounts.id),
-    /** Account Ondo Perps của bot `ondo` (DEC-421, DEC-422); null với bot `sodex`. */
+    /** Account Ondo Perps của bot `ondo` và của leg Ondo của bot `multi` (DEC-421, DEC-422, DEC-439); null với bot `sodex`. */
     ondoAccountId: uuid("ondo_account_id").references((): AnyPgColumn => ondoAccounts.id),
     strategy: text("strategy").notNull(),
     market: text("market").notNull(),
@@ -553,10 +556,14 @@ export const bots = pgTable(
       .notNull()
       .default("live"),
     /**
-     * Sàn bot giao dịch (DEC-421); luôn trùng `venue` của account. Đúng một trong `sodex_account_id` / `ondo_account_id`
-     * có giá trị, theo `venue` (DEC-422). Engine chỉ nạp bot `ondo` khi `ONDO_ENABLED` bật.
+     * Sàn bot giao dịch (DEC-421); luôn trùng `venue` của account. `sodex` / `ondo`: đúng một trong `sodex_account_id` /
+     * `ondo_account_id` có giá trị (DEC-422). `multi` (DEC-439, chỉ Hedge `two_exchanges`): có cả hai, hai account của
+     * cùng user và account SoDEX là account đã ghim của account Ondo (`ondo_accounts.shard_sodex_account_id`; API kiểm,
+     * CHECK không kiểm được chéo bảng). Engine chỉ nạp bot `ondo` / `multi` khi `ONDO_ENABLED` bật.
      */
-    venue: venue(),
+    venue: text("venue", { enum: [BotVenue.sodex, BotVenue.ondo, BotVenue.multi] })
+      .notNull()
+      .default(BotVenue.sodex),
     reasonCode: text("reason_code"),
     needsAttention: boolean("needs_attention").notNull().default(false),
     /** Người dùng chọn đóng vị thế khi Stop (DEC-81); engine đọc lúc xử lý `stopping`. */
@@ -588,7 +595,7 @@ export const bots = pgTable(
     index("bots_ondo_account_state_idx").on(t.ondoAccountId, t.state),
     check(
       "bots_venue_account_ck",
-      sql`(${t.venue} = 'sodex' and ${t.sodexAccountId} is not null and ${t.ondoAccountId} is null) or (${t.venue} = 'ondo' and ${t.ondoAccountId} is not null and ${t.sodexAccountId} is null)`,
+      sql`(${t.venue} = 'sodex' and ${t.sodexAccountId} is not null and ${t.ondoAccountId} is null) or (${t.venue} = 'ondo' and ${t.ondoAccountId} is not null and ${t.sodexAccountId} is null) or (${t.venue} = 'multi' and ${t.sodexAccountId} is not null and ${t.ondoAccountId} is not null and ${t.strategy} = 'hedge')`,
     ),
   ],
 );
@@ -2743,6 +2750,16 @@ export const ondoAccounts = pgTable(
       .default(sql`'{}'::text[]`),
     /** IP whitelist Ondo trả về; null = Ondo không trả. */
     whitelistedIps: text("whitelisted_ips").array(),
+    /**
+     * Account SoDEX cùng user mà account Ondo này được ghim vào (DEC-439, S2): khoá shard của account Ondo =
+     * `shard_sodex_account_id ?? id`, nên một engine worker là writer duy nhất của cả hai (bot Hedge `multi`, bot Ondo của
+     * account, WS private, dead man's switch). Đặt lúc dán key (dòng mới) hoặc backfill ở migration 0073; null = không ghim
+     * (shard theo `id` như trước). Đổi giá trị khi engine đang chạy là dời writer: chỉ làm khi dừng hết engine
+     * (docs/DEPLOY.md 2.34).
+     */
+    shardSodexAccountId: uuid("shard_sodex_account_id").references(
+      (): AnyPgColumn => sodexAccounts.id,
+    ),
     status: text("status", { enum: ["pending", "active", "deleted"] }).notNull(),
     ...timestamps,
   },

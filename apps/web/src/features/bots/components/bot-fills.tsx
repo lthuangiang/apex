@@ -1,6 +1,6 @@
 "use client";
 
-import { botFillListSchema, dec, type BotFillView, type Venue } from "@drift/shared";
+import { botFillListSchema, dec, type BotFillView, type BotVenue } from "@drift/shared";
 import { Button, DataTable } from "@drift/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
@@ -15,7 +15,8 @@ import { fmt, fmtPrice } from "../preview";
 // không suy ra từ trạng thái lệnh. Value = price × size do backend tính. 20 dòng mỗi trang (server phân trang);
 // chỉ trang đầu tự làm mới, để trang cũ không bị đẩy dòng khi có lần khớp mới.
 
-export function BotFills({ botId, venue = "sodex" }: { botId: string; venue?: Venue }) {
+// Bot `multi` (DEC-439) tạm dùng câu SoDEX; câu cho hai sàn làm ở H6e (#730), trước đó API chưa cho tạo bot `multi`.
+export function BotFills({ botId, venue = "sodex" }: { botId: string; venue?: BotVenue }) {
   const t = useTranslations("agent.fills");
   const tm = useTranslations("common.missing");
   const [page, setPage] = useState(1);
