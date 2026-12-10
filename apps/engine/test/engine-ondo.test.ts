@@ -908,8 +908,7 @@ describe("Hedge one_exchange on Ondo (#715)", () => {
     readonly closeLeaves = new Map<string, string>();
     #end(clOrdID: string) {
       const cur = this.book.get(clOrdID);
-      if (cur?.status === "open")
-        this.book.set(clOrdID, { ...cur, status: "cancelled" });
+      if (cur?.status === "open") this.book.set(clOrdID, { ...cur, status: "cancelled" });
     }
     override submit(a: OndoAccountRef, list: readonly OrderIntent[]): Promise<SubmitResult[]> {
       for (const o of list)
