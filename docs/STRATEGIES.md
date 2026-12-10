@@ -475,3 +475,31 @@ Câu chữ theo mockup đã duyệt ("Start bot from a version", bản online ht
 - `expires_at` = `decided_at` + 120 s. Thiếu báo giá thì để null.
 
 Sự kiện riêng của chiến lược: `newsSignal`, `newsCommand`, `newsStop`, `paused`. Hành động riêng: `signalOutcome` (ghi `news_signal_deliveries`) và `commandResult` (ghi `news_signal_commands`). Engine nối các sự kiện và hành động này ở PR engine.
+
+## S14. Hedge (`hedge`) · Perps · builder fee: leg SoDEX mọi lần khớp · **chỉ role team (DEC-433)**
+
+Mở một Long và một Short cùng giá trị USDC, vào và ra theo từng phần, để tạo volume mà biến động giá phần lớn triệt tiêu. Mockup đã duyệt: `docs/mockups/hedge` (màn A–F). Thẻ ở Strategy Lab chỉ hiện cho role team. Build theo 3 giai đoạn (DEC-433): `one_exchange` SoDEX → `one_exchange` Ondo → `two_exchanges`.
+
+| Nhóm | Field | Default | Quy tắc |
+|---|---|---|---|
+| Mode | `mode` | `one_exchange` | `one_exchange` / `two_exchanges` |
+| Mode | `venue` | `sodex` | Chỉ `one_exchange`: `sodex` / `ondo` |
+| Mode | `marketA`, `marketB` | — | `one_exchange`: hai market Perps khác nhau trên `venue`. `two_exchanges`: một market có trên cả 2 sàn (`marketA`), `marketB` bỏ trống |
+| Mode | `sides` | `funding` | Chỉ `one_exchange`: `funding` / `random` / `fixed`. `two_exchanges`: luôn theo giá (Short sàn giá cao) |
+| Size | `sizeUsdc` | — | > 0, giá trị mỗi leg |
+| Size | `sliceUsdc` | — | > 0, ≤ `sizeUsdc`, ≥ min notional của cả 2 market / sàn |
+| Size | `leverage` | 5 | 1 – max leverage nhỏ hơn của 2 leg; đặt cho cả 2 leg |
+| Size | `fillRetries` | 3 | 1–10 |
+| Size | `retryWaitSec` | 10 | 2–120 |
+| Size | `maxGapPct` | 0.30 | Chỉ `two_exchanges`: 0.05–5 |
+| Exits | `slPct`, `tpPct` | 3, 3 | > 0; đặt trên sổ lệnh từng leg, cập nhật theo tổng vị thế sau mỗi phần |
+| Exits | `holdMinMin`, `holdMaxMin` | 5, 30 | 1–1440, min ≤ max; giữ ngẫu nhiên trong khoảng |
+| Exits | `maxLossUsdc` | — | > 0; chạm thì đóng cả 2 leg và dừng |
+| Exits | `targetVolumeUsdc` | trống | Tuỳ chọn; đạt thì dừng sau vòng hiện tại |
+| Exits | `marginGuardPct` | 40 | 5–90; một leg cách giá thanh lý dưới ngưỡng (theo % khoảng cách lúc vào) thì đóng cả 2 leg |
+
+**Một vòng:** chọn chiều → vào từng phần (cả 2 leg khớp đủ mới sang phần sau; hết `fillRetries` thì huỷ lệnh chờ 2 leg và đóng phần đã khớp) → đặt / cập nhật SL + TP trên sàn → giữ ngẫu nhiên → đóng từng phần → vòng mới. SL / TP một leg khớp → đóng ngay leg kia, ghi Decisions. Lệnh `unknown` → đối soát trước khi gửi gì thêm. Hai leg lệch khối lượng ngoài một phần đang vào → pause, reason code mới **[confirm] tên mã**.
+
+**Gợi ý cặp (`one_exchange`):** xếp theo tương quan lợi nhuận nến 1h trong 30 ngày (đo từ dữ liệu sàn, ghi rõ là số quá khứ), kèm funding hiện tại; không dự báo.
+
+**Trading Agent:** màn D (`two_exchanges`) và F (`one_exchange`) của mockup: số liệu volume / phí / PnL ròng / chi phí mỗi 1M volume đo thật, tiến độ phần, bảng leg đang mở (SL, TP, funding, khoảng cách thanh lý), bảng các vòng (chiều và lý do chọn chiều), nhật ký quyết định.
