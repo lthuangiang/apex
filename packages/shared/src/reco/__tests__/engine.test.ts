@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { HIDDEN_STRATEGIES } from "../../api/bots";
-
 import { recommend } from "../engine";
 import { RECO_GOALS, type RecoInput } from "../types";
 
@@ -84,8 +83,9 @@ describe("reco engine golden files", () => {
 // DEC-TBD-hide-strategies (#708): mặc định engine đọc HIDDEN_STRATEGIES, chiến lược ẩn khỏi UI không bao giờ được đề xuất.
 describe("hidden strategies", () => {
   const live = (over: Partial<RecoInput["goals"]> = {}, account = EXPERIENCED, single = false) => {
-    const { hidden: _all, ...rest } = base(over, account);
-    return recommend({ ...rest, ...(single ? { single: true } : {}) }, "UTC");
+    const input: RecoInput = { ...base(over, account), ...(single ? { single: true } : {}) };
+    delete input.hidden;
+    return recommend(input, "UTC");
   };
 
   it("never suggests a hidden strategy, for any goal, trader or capital", () => {
