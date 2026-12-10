@@ -317,7 +317,10 @@ function hedgeLegOf(
   state: object,
   market: string,
 ): { leg: "A" | "B" | null; ledger: Ledger | undefined } | undefined {
-  const s = state as { legMarkets?: Record<string, string>; ledgers?: Record<string, Ledger> };
+  const s = state as {
+    legMarkets?: Record<string, string> | null;
+    ledgers?: Record<string, Ledger>;
+  };
   if (typeof s.legMarkets !== "object" || s.legMarkets === null) return undefined;
   const leg = s.legMarkets.A === market ? "A" : s.legMarkets.B === market ? "B" : null;
   return { leg, ledger: leg === null ? undefined : s.ledgers?.[leg] };

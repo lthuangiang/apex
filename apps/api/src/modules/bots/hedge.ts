@@ -51,8 +51,10 @@ export function assertHedgeLocks(
   before: Record<string, unknown>,
   after: Record<string, unknown>,
 ): void {
-  for (const field of ["mode", "venue", "marketA", "marketB"] as const)
-    if ((before[field] ?? null) !== (after[field] ?? null)) throw invalid({ [field]: ["locked"] });
+  const locked = (["mode", "venue", "marketA", "marketB"] as const).filter(
+    (field) => (before[field] ?? null) !== (after[field] ?? null),
+  );
+  if (locked.length > 0) throw invalid(Object.fromEntries(locked.map((f) => [f, ["locked"]])));
 }
 
 /** Market SoDEX của bot Hedge (để đọc giá, quy tắc, đòn bẩy); chiến lược khác trả null. */

@@ -13744,6 +13744,10 @@ describe("trading venue (DEC-421, #681)", () => {
 });
 
 describe("hedge (#712)", () => {
+  const must = <T>(v: T | undefined): T => {
+    if (v === undefined) throw new Error("missing");
+    return v;
+  };
   const A = "HGA-USD";
   const B = "HGB-USD";
   const hedgeConfig = (over: Record<string, unknown> = {}) => ({
@@ -13799,7 +13803,7 @@ describe("hedge (#712)", () => {
       clock += 3_000;
       await e.tick();
     }
-    const slices = mine(gw, seeded.botId).filter((o) => /:in1:/.test(o.tag));
+    const slices = mine(gw, seeded.botId).filter((o) => o.tag.includes(":in1:"));
     return { ...seeded, e, slices };
   }
   async function stopHedgeBots() {
@@ -13813,9 +13817,7 @@ describe("hedge (#712)", () => {
     expect(slices.map((o) => o.market).sort()).toEqual([A, B]);
     expect(new Set(slices.map((o) => o.side))).toEqual(new Set(["buy", "sell"]));
     // Passive: mua ở bid, bán ở ask; khối lượng = slice / giá giữa bid và ask (200 / 100.5, làm tròn xuống bước).
-    expect(
-      slices.map((o) => [o.side, o.type, o.price, o.quantity, o.reduceOnly ?? false]).sort(),
-    ).toEqual(
+    expect(slices.map((o) => [o.side, o.type, o.price, o.quantity, o.reduceOnly]).sort()).toEqual(
       [
         ["buy", "limit", "100", "1.99", false],
         ["sell", "limit", "101", "1.99", false],
@@ -13827,9 +13829,9 @@ describe("hedge (#712)", () => {
       [A, 3, "isolated"],
       [B, 3, "isolated"],
     ]);
-    expect(lev.every((l) => l.before === 0 || l.before <= gw.received.indexOf(slices[0]!))).toBe(
-      true,
-    );
+    expect(
+      lev.every((l) => l.before === 0 || l.before <= gw.received.indexOf(must(slices[0]))),
+    ).toBe(true);
     expect((await botState(botId))?.state).toBe("running");
     await e.stop();
     await stopHedgeBots();
@@ -13846,8 +13848,8 @@ describe("hedge (#712)", () => {
     const stops = mine(gw, botId).filter((o) => o.tag.endsWith(":sl"));
     expect(stops.map((o) => o.market).sort()).toEqual([A, B]);
     expect(stops.every((o) => o.reduceOnly && o.stop !== undefined)).toBe(true);
-    const long = slices.find((o) => o.side === "buy")!;
-    const short = slices.find((o) => o.side === "sell")!;
+    const long = must(slices.find((o) => o.side === "buy"));
+    const short = must(slices.find((o) => o.side === "sell"));
     // SoDEX có nhiều hơn sổ cái ở leg long (fill tới muộn chưa vào sổ cái): Stop đóng theo số thật.
     gw.perpsPositions.set(long.market, { size: "2.5", entryPrice: "100" });
     gw.perpsPositions.set(short.market, { size: "-2", entryPrice: "100" });
@@ -13864,9 +13866,7 @@ describe("hedge (#712)", () => {
       await e.tick();
     }
     const closes = mine(gw, botId).filter((o) => o.tag === "close");
-    expect(
-      closes.map((o) => [o.market, o.side, o.quantity, o.reduceOnly, o.type]).sort(),
-    ).toEqual(
+    expect(closes.map((o) => [o.market, o.side, o.quantity, o.reduceOnly, o.type]).sort()).toEqual(
       [
         [long.market, "sell", "2.5", true, "market"],
         [short.market, "buy", "2", true, "market"],
@@ -13884,7 +13884,7 @@ describe("hedge (#712)", () => {
       clock += 1;
       await e.onFill(accountId, o.clOrdID, o.quantity, o.price ?? "100", "0", clock);
     }
-    const long = slices.find((o) => o.side === "buy")!;
+    const long = must(slices.find((o) => o.side === "buy"));
     gw.perpsPositions.set(long.market, { size: "2", entryPrice: "100" });
     for (let i = 0; i < 4 && (await botState(botId))?.state !== "paused"; i += 1) {
       clock += 31_000;

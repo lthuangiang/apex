@@ -1277,7 +1277,7 @@ function onTimer(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
 
 export function stepHedge(c: HedgeConfig, prev: HedgeState, e: StrategyEvent, ctx: StepContext): R {
   const s =
-    prev.legMarkets?.A === c.marketA && prev.legMarkets.B === hedgeMarketOf(c, "B")
+    prev.legMarkets.A === c.marketA && prev.legMarkets.B === hedgeMarketOf(c, "B")
       ? prev
       : { ...prev, legMarkets: { A: c.marketA, B: hedgeMarketOf(c, "B") } };
   if (e.type === "resumed") return onResumed(c, s, ctx, e);
