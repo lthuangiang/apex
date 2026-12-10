@@ -24,8 +24,6 @@ import { api, ApiError } from "@/lib/api";
 import { formatMoney } from "@/lib/format";
 import { useSodexConnection } from "@/lib/queries";
 
-import { visiblePlan } from "../visible";
-
 // AI Desk › Recommended (AI_DESK_RECOMMENDED.md mục 3–5, DEC-105, DEC-95): 3 câu hỏi → recommend() một bot → thẻ
 // "Suggested for you". Đề xuất tự tính lại mỗi khi đổi câu trả lời và không ghi đè Goals đã lưu. Goal check chỉ là
 // phép chia, không gửi lên server và không đổi đề xuất. Không có nút tiền thật ở đây.
@@ -327,8 +325,7 @@ export function Recommended() {
     staleTime: 60_000,
     retry: false,
   });
-  // Bỏ đề xuất của chiến lược ẩn khỏi UI (DEC-TBD-hide-strategies, #708).
-  const p: PlanView | undefined = visiblePlan(plan.data);
+  const p: PlanView | undefined = plan.data;
   const updating = plan.isFetching && p !== undefined;
 
   return (
