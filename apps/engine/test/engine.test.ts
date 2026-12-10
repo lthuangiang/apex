@@ -13748,6 +13748,24 @@ describe("hedge (#712)", () => {
     if (v === undefined) throw new Error("missing");
     return v;
   };
+  /** Lệnh đóng của Stop khớp trên "SoDEX": vị thế của market còn lại `closeLeaves` (mặc định 0 = khớp hết). */
+  class HedgeGateway extends FakeGateway {
+    readonly closeLeaves = new Map<string, string>();
+    override submit(
+      a: AccountRef,
+      list: readonly OrderIntent[],
+      fence: Fence,
+      builderFeeRate?: number,
+    ): Promise<SubmitResult[]> {
+      for (const o of list)
+        if (o.tag === "close")
+          this.perpsPositions.set(o.market, {
+            size: this.closeLeaves.get(o.market) ?? "0",
+            entryPrice: "100",
+          });
+      return super.submit(a, list, fence, builderFeeRate);
+    }
+  }
   const A = "HGA-USD";
   const B = "HGB-USD";
   const hedgeConfig = (over: Record<string, unknown> = {}) => ({
@@ -13839,7 +13857,7 @@ describe("hedge (#712)", () => {
 
   it("puts a stop loss on each leg after the slice fills, and Stop closes both legs by the real SoDEX position", async () => {
     const { eq } = await import("drizzle-orm");
-    const gw = new FakeGateway();
+    const gw = new HedgeGateway();
     const { botId, accountId, e, slices } = await entered(gw, "hedge-stop");
     for (const o of slices) {
       clock += 1;
@@ -13872,7 +13890,39 @@ describe("hedge (#712)", () => {
         [short.market, "buy", "2", true, "market"],
       ].sort(),
     );
-    expect((await botState(botId))?.state).toBe("stopped");
+    const b = await botState(botId);
+    expect(b?.state).toBe("stopped");
+    expect(b?.needsAttention).toBe(false);
+    await e.stop();
+    await stopHedgeBots();
+  });
+
+  it("flags Needs attention when a leg is still open on SoDEX after the Stop close (IOC partly filled)", async () => {
+    const { eq } = await import("drizzle-orm");
+    const gw = new HedgeGateway();
+    const { botId, accountId, e, slices } = await entered(gw, "hedge-partial");
+    for (const o of slices) {
+      clock += 1;
+      await e.onFill(accountId, o.clOrdID, o.quantity, o.price ?? "100", "0", clock);
+    }
+    const long = must(slices.find((o) => o.side === "buy"));
+    const short = must(slices.find((o) => o.side === "sell"));
+    gw.perpsPositions.set(long.market, { size: long.quantity, entryPrice: "100" });
+    gw.perpsPositions.set(short.market, { size: `-${short.quantity}`, entryPrice: "100" });
+    gw.closeLeaves.set(long.market, "0.5");
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    for (let i = 0; i < 4 && (await botState(botId))?.state !== "stopped"; i += 1) {
+      clock += 1_000;
+      await e.tick();
+    }
+    const b = await botState(botId);
+    expect(b?.state).toBe("stopped");
+    expect(b?.needsAttention).toBe(true);
+    const err = (await db.select().from(botEvents).where(eq(botEvents.botId, botId))).find(
+      (x) => x.type === "error" && x.decision === "Couldn't close your position",
+    );
+    expect(err?.why).toContain(long.market);
+    expect(err?.why).not.toContain(short.market);
     await e.stop();
     await stopHedgeBots();
   });

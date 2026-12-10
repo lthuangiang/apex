@@ -138,6 +138,47 @@ describe("hedge bots API (#712)", () => {
     expect(checks.length).toBeGreaterThan(0);
   });
 
+  it("refuses a Hedge whose market another live bot of the account trades, and the reverse (S3)", async () => {
+    flag.enabled = true;
+    const team = await user("hedge-shared@example.com", true);
+    const hedgeBot = botSummarySchema.parse(
+      (await team.request("POST", "/api/v1/bots", { body: body() })).json(),
+    );
+    await env.pool.query("update bots set state = 'running' where id = $1", [hedgeBot.id]);
+    // Bot khác trên leg B của Hedge đang chạy.
+    const grid = await team.request("POST", "/api/v1/bots", {
+      body: {
+        strategy: "futures_grid",
+        name: "Grid",
+        paramSource: "manual",
+        config: {
+          market: "HGE-USD",
+          leverage: 2,
+          marginMode: "cross",
+          direction: "short",
+          lowerPrice: "90",
+          upperPrice: "110",
+          gridLevels: 4,
+          spacing: "arithmetic",
+          margin: "20",
+          stopBelow: "80",
+          stopAbove: "120",
+          maxLoss: "2",
+          onStop: "close_at_market",
+        },
+      },
+    });
+    expect(grid.statusCode).toBe(409);
+    expect(errOf(grid).message).toBe(
+      "Hedge already trades HGE-USD. Hedge bots need both markets to themselves.",
+    );
+    // Hedge thứ hai trên cùng market.
+    const second = await team.request("POST", "/api/v1/bots", { body: body() });
+    expect(second.statusCode).toBe(409);
+    await env.pool.query("update bots set state = 'stopped' where id = $1", [hedgeBot.id]);
+    expect((await team.request("POST", "/api/v1/bots", { body: body() })).statusCode).toBe(201);
+  });
+
   it("keeps mode, venue and both markets locked on edit", async () => {
     flag.enabled = true;
     const team = await user("hedge-edit@example.com", true);

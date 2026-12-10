@@ -452,6 +452,79 @@ async function assertCopyMarketFree(
       `${clash.botName} already trades ${clash.market}. Copy bots need the market to themselves.`,
       { botId: clash.botId, market: clash.market },
     );
+  // Hedge (#712): cùng chốt ở Start (bot Hedge, hoặc bot khác trên market của một Hedge đang chạy).
+  await assertHedgeMarketsFree(
+    deps,
+    own.sodexAccountId,
+    own.strategy,
+    (v?.config ?? {}) as Record<string, unknown>,
+    own.market,
+    own.id,
+  );
+}
+
+/**
+ * Hedge (#712): mỗi leg cần market riêng trên account. SoDEX gộp vị thế theo account + symbol, nên một market dùng chung
+ * với bot khác (hoặc lệnh `news_signal` đang mở) làm kiểm tra lệch leg không chạy được và Stop không biết vị thế nào là
+ * của Hedge. Tạo / Start bot Hedge mà market của nó đã có bot thật khác → 409; tạo / Start bot khác trên market của một
+ * bot Hedge đang chạy → 409.
+ */
+async function assertHedgeMarketsFree(
+  deps: { db: Db | DbTx },
+  sodexAccountId: string,
+  strategy: string,
+  config: Record<string, unknown>,
+  market: string,
+  selfId: string | null,
+): Promise<void> {
+  const mine = heldMarkets(strategy, market, config).filter((m) => m !== "");
+  if (mine.length === 0) return;
+  const others = await deps.db
+    .select({
+      id: bots.id,
+      name: bots.name,
+      strategy: bots.strategy,
+      market: bots.market,
+      config: botVersions.config,
+    })
+    .from(bots)
+    .leftJoin(botVersions, eq(botVersions.id, bots.activeVersionId))
+    .where(
+      and(
+        eq(bots.sodexAccountId, sodexAccountId),
+        eq(bots.mode, "live"),
+        inArray(bots.state, LIVE_STATES),
+      ),
+    );
+  for (const o of others) {
+    if (o.id === selfId) continue;
+    if (strategy !== Strategy.hedge && o.strategy !== Strategy.hedge) continue;
+    const clash = heldMarkets(o.strategy, o.market, o.config).find((m) => mine.includes(m));
+    if (clash !== undefined)
+      throw new AppError(
+        ErrorCode.botStateConflict,
+        `${o.name} already trades ${clash}. Hedge bots need both markets to themselves.`,
+        { botId: o.id, market: clash },
+      );
+  }
+  if (strategy !== Strategy.hedge) return;
+  const [news] = await deps.db
+    .select({ market: newsSignalTrades.market })
+    .from(newsSignalTrades)
+    .where(
+      and(
+        eq(newsSignalTrades.sodexAccountId, sodexAccountId),
+        inArray(newsSignalTrades.market, mine),
+        inArray(newsSignalTrades.status, ["open", "closing"]),
+      ),
+    )
+    .limit(1);
+  if (news !== undefined)
+    throw new AppError(
+      ErrorCode.botStateConflict,
+      `A Signal Research trade is open on ${news.market}. Hedge bots need both markets to themselves.`,
+      { market: news.market },
+    );
 }
 
 /** Số trader Hyperliquid được copy realtime cùng lúc (1 IP, WS 10 ví; chừa 2 để đổi ví — DEC-163 mục 10). */
@@ -894,6 +967,14 @@ export async function createBot(
     const a = await account(deps.db, userId);
     config = parseConfig(body.strategy, newBotDefaults(body.strategy, body.config));
     if (body.strategy === Strategy.hedge) assertHedgePhase(config);
+    await assertHedgeMarketsFree(
+      deps,
+      a.id,
+      body.strategy,
+      config,
+      requirementOf(body.strategy, config).market,
+      null,
+    );
     assertNoWeeklyCap(body.strategy, config);
     assertCopyLeader(body.strategy, config, a.address);
     await assertLeverageCap(deps, a.id, body.strategy, config);
