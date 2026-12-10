@@ -24,6 +24,7 @@ import { PageHead } from "@/components/workspace";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import { AskAboutThis } from "@/features/desk/components/ask-about-this";
 import { PaperChip } from "@/features/desk/components/paper-chip";
+import { HedgeCard } from "@/features/hedge/components/hedge-card";
 import { StockIndexEntry } from "@/features/stock-index/components/stock-index-entry";
 import { anthropicMarketOf, shortMarketLabel, UsMarketBanner } from "@/features/us-market";
 import { api } from "@/lib/api";
@@ -247,6 +248,8 @@ export function BotsPage() {
   const usMarket = features.data?.usMarket === true;
   const anthropic = (key: string) => anthropicMarketOf(key)?.symbol ?? null;
 
+  // Hedge (DEC-433, bản phác hedge màn A): thẻ riêng cho role team, ngoài danh mục chung; không hiện khi lọc theo market.
+  const hedgeCard = features.data?.hedgeTeam === true && forMarket === null;
   const catalogList = (keys: readonly (keyof typeof FIELDS)[]) => (
     <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(300px,100%),1fr))] gap-4 p-0">
       {keys.map((key) => {
@@ -312,6 +315,7 @@ export function BotsPage() {
           </li>
         );
       })}
+      {hedgeCard ? <HedgeCard /> : null}
     </ul>
   );
   return (
