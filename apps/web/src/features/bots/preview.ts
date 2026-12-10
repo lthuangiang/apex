@@ -442,6 +442,7 @@ export function previewModel(
     case "adaptive_dca":
     case "copy_trade":
     case "news_signal":
+    case "hedge":
       return null;
   }
 }

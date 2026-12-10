@@ -8,6 +8,7 @@ import type { StrategyModule } from "./core/types";
 import { fundingArb } from "./funding-arb";
 import { futuresDca } from "./futures-dca";
 import { futuresGrid } from "./futures-grid";
+import { hedge } from "./hedge";
 import { newsSignal } from "./news-signal";
 import { rebalancing } from "./rebalancing";
 import { recurringBuy } from "./recurring-buy";
@@ -72,6 +73,9 @@ export const STRATEGIES = {
     module: newsSignal,
     engines: ["perps"],
   },
+  // S14 Hedge (DEC-433): hai market Perps, chỉ role team. Không có backtest (`BACKTEST_UNSUPPORTED`): vào / ra phụ thuộc
+  // việc khớp lệnh limit trên sổ của hai leg, nến không mô phỏng được.
+  [Strategy.hedge]: { schema: S[Strategy.hedge], module: hedge, engines: ["perps"] },
 } as const;
 
 export type LaunchedStrategy = keyof typeof STRATEGIES;

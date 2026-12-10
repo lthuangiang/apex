@@ -1,4 +1,4 @@
-import { newsSignalConfigSchema, Strategy } from "@drift/shared";
+import { hedgeConfigSchema, newsSignalConfigSchema, Strategy } from "@drift/shared";
 import type { z } from "zod";
 
 import { adaptiveDcaSchema } from "./adaptive-dca/schema";
@@ -33,4 +33,6 @@ export const STRATEGY_SCHEMAS = {
   // Bot tín hiệu tin tức mainnet (#419): module ở `news-signal/`, dòng `STRATEGIES` engines perps. Không nằm trong
   // `BOT_STRATEGIES`, nên route tạo bot chung không tạo được.
   [Strategy.newsSignal]: newsSignalConfigSchema,
+  // S14 Hedge (DEC-433, chỉ team): schema ở `@drift/shared` để API checks dùng chung. Không nằm trong `BOT_STRATEGIES`.
+  [Strategy.hedge]: hedgeConfigSchema,
 } as const satisfies Record<string, z.ZodType>;

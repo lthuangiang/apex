@@ -25,6 +25,7 @@ const CHART_MODE: Record<Strategy, ChartMode> = {
   copy_trade: "price",
   // Bot tín hiệu tin tức (#419) chạy nhiều market, không có màn Create ở Strategy Lab.
   news_signal: "none",
+  hedge: "none",
 };
 
 export function chartModeOf(strategy: Strategy): ChartMode {
@@ -116,6 +117,7 @@ export function chartLevels(
     case "adaptive_dca":
     case "copy_trade":
     case "news_signal":
+    case "hedge":
       return [];
   }
 }

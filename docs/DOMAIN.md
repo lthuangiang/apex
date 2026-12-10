@@ -48,6 +48,7 @@ Các trạng thái: `draft → starting → running ⇄ (pausing → paused → 
 | `RISK_DRAWDOWN` | paused | mọi bot | **[confirm]** |
 | `BOT_MAX_LOSS` | paused | một bot | người dùng tăng max loss qua màn Edit |
 | `WEEKLY_COST_CAP` | paused | một bot | Volume Builder trên Ondo Perps: phí gộp của tuần thưởng (thứ Ba 00:00 UTC tới thứ Ba sau) đạt `weeklyCostCap`; resume khi sang tuần mới hoặc đã nâng trần qua Edit (DEC-423) |
+| `HEDGE_LEGS_MISMATCH` | paused | một bot | Hedge (DEC-433): hai leg lệch khối lượng ngoài phần đang vào / ra (hai lần đọc vị thế liên tiếp). Bot thôi vào phần mới, giữ SL / TP trên sàn; resume khi người dùng đã xem vị thế. **[confirm] tên mã** (S14) |
 | `ORDER_REJECTED` | paused | một bot | người dùng xem lý do và resume |
 | `INSUFFICIENT_BALANCE` | paused | một bot | kiểm tra số dư đạt |
 | `STOP_LOSS` / `TAKE_PROFIT` | stopped | một bot | — (dùng Duplicate) |
