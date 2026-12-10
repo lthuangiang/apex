@@ -1679,9 +1679,12 @@ export class Engine {
       this.#d.now(),
     );
     for (const shard of this.ownedShards) {
-      // Shard không có account nào và không có runner nào: không có việc gì (không truy vấn, không gọi SoDEX).
+      // Shard không có account nào, không có runner nào và không có bot Ondo mồ côi cần pause: không có việc gì (không truy
+      // vấn, không gọi SoDEX). Bot Ondo mà account đã xoá key không nằm trong `shardAccounts` (chỉ account `active`), nên
+      // phải tính riêng, nếu không bot đứng mãi ở `running` / `starting` khi shard đó không còn account nào khác.
       const accounts = shardAccounts(snap, shard);
-      if (accounts.length === 0 && !this.#hasRunners(shard)) continue;
+      const orphans = snap.ondoOrphans.get(shard)?.length ?? 0;
+      if (accounts.length === 0 && orphans === 0 && !this.#hasRunners(shard)) continue;
       if (this.#lanes.has(shard)) {
         counts.busy += 1;
         continue;
