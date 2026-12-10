@@ -780,6 +780,18 @@ Không có migration, không có biến mới. Dùng chung `ONDO_ENABLED` (api 2
 - **Log engine:** `ondo market data step failed` (đọc Redis lỗi, bỏ qua một nhịp), `amend not done; cancelling instead` (sửa giá không thành, rơi về huỷ + đặt).
 - **Kiểm trên mainnet (người dùng, vốn nhỏ):** một bot Market Making trên một market Ondo, bot vẫn báo giá khi feed đóng (DEC-425) và dừng `BUDGET_DONE` khi chạm trần chi phí; lệnh sửa giá giữ `clOrdID`; một bot Volume Builder với trần tuần nhỏ để thấy pause `WEEKLY_COST_CAP`, và stop gốc xuất hiện trên Ondo khi có lượt mở.
 
+### 2.33 Chiến lược Hedge cho team: cờ `HEDGE_ENABLED` (#712, DEC-433)
+
+Không có migration. Reason code mới `HEDGE_LEGS_MISMATCH` (cột text, không cần migration).
+
+| Biến | Service | Ghi chú |
+|---|---|---|
+| `HEDGE_ENABLED` | api | **Mới (#712).** Công tắc tạo / sửa / Start checks bot Hedge. Mặc định **`false`**: mọi request Hedge trả 404 "Strategy not available." (kể cả team). `true` = **chỉ role team** dùng được; giai đoạn này chỉ `one_exchange` trên SoDEX (two_exchanges / Ondo trả lỗi validation) |
+
+- **Engine không đọc cờ này:** bot Hedge đã tạo vẫn chạy / dừng bình thường khi tắt cờ (tắt cờ chỉ chặn tạo và sửa).
+- **Bật:** đặt `HEDGE_ENABLED=true` trong `/opt/drift/.env`, rồi `cd /opt/drift && docker compose up -d api`. Compose trên VPS thiếu dòng `HEDGE_ENABLED` thì thêm theo mẫu `deploy/server/docker-compose.yml` (thiếu dòng = tắt). Deploy api và engine cùng tag (engine cần biết chiến lược `hedge`).
+- **Kiểm trên mainnet (người dùng, vốn nhỏ):** một bot Hedge với `sizeUsdc` = `sliceUsdc` nhỏ trên hai market thanh khoản cao; thấy hai lệnh limit ở hai market, stop loss gốc trên SoDEX ở cả hai leg sau khi khớp, và Stop kèm "Close position" đóng cả hai leg theo vị thế thật.
+
 ## 3. Deploy hằng ngày
 1. PR merge vào `main`, CI xanh.
 2. Người dùng gõ "release" cho PM → PM tạo tag `vX.Y.Z` → `release.yml` build + push image các app đổi (app không đổi được gắn tag mới vào image của tag trước) → PM trả tag (`docs/RELEASE.md`).

@@ -111,6 +111,17 @@ export function requirementOf(strategy: string, c: Cfg): Requirement {
           .toDecimalPlaces(2, Decimal.ROUND_UP)
           .toString(),
       };
+    case Strategy.hedge:
+      // Margin của 2 leg đầy (DEC-433): 2 × sizeUsdc / đòn bẩy. `bots.market` lưu `marketA`.
+      return {
+        market: s(c, "marketA"),
+        engine: "perps",
+        capital: dec(s(c, "sizeUsdc"))
+          .mul(2)
+          .div(n(c, "leverage") || 1)
+          .toDecimalPlaces(2, Decimal.ROUND_UP)
+          .toString(),
+      };
     default:
       return { market: s(c, "market"), engine: "spot", capital: "0" };
   }
@@ -174,6 +185,9 @@ export function meetsMinSize(strategy: string, c: Cfg, rules: MarketRules, price
     }
     case Strategy.copyTrade:
       return meetsMinimum(price, roundQty(dec(copyOrder(c)).div(price), rules), rules);
+    // Hedge: một phần ở market đang xét; api gọi cho từng leg.
+    case Strategy.hedge:
+      return meetsMinimum(price, roundQty(dec(s(c, "sliceUsdc")).div(price), rules), rules);
     default:
       return false;
   }
@@ -190,6 +204,7 @@ const CAPITAL_FIELD: Partial<Record<string, string>> = {
   [Strategy.volumeMaker]: "orderSize",
   [Strategy.volumeFarm]: "orderSizeMinUsd",
   [Strategy.adaptiveDca]: "baseOrder",
+  [Strategy.hedge]: "sliceUsdc",
 };
 
 export interface MinSizeDetail {
@@ -278,6 +293,8 @@ function sizedOrders(
       ];
     case Strategy.copyTrade:
       return [{ price: dec(price), qty: dec(roundQty(dec(copyOrder(c)).div(price), rules)) }];
+    case Strategy.hedge:
+      return [{ price: dec(price), qty: dec(roundQty(dec(s(c, "sliceUsdc")).div(price), rules)) }];
     default:
       return [];
   }

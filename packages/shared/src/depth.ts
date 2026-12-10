@@ -237,6 +237,12 @@ export function maxPositionsOf(strategy: string, c: Cfg, price?: string): MaxPos
       }));
     case Strategy.volumeFarm:
       return [{ market: marketOf(c), engine: "perps", notional: str(c, "orderSizeMaxUsd") }];
+    // Hedge (DEC-433): mỗi leg `sizeUsdc`; `two_exchanges` chỉ leg SoDEX ở `marketA`.
+    case Strategy.hedge:
+      return [
+        marketOf(c, "marketA"),
+        ...(c.mode === "two_exchanges" ? [] : [marketOf(c, "marketB")]),
+      ].map((m) => ({ market: m, engine: "perps" as const, notional: str(c, "sizeUsdc") }));
     default:
       return [];
   }
