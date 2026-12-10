@@ -531,7 +531,7 @@ Hiện chỉ có một nhu cầu (SoDEX × Ondo, team-only). Khi có sàn thứ 
 
 Cụ thể:
 
-1. **`bots.venue` thêm giá trị `multi`** (chỉ ở `bots`; `orders.venue`-tương đương, `sodex_accounts.venue`, `Venue` của account / gateway giữ `sodex` / `ondo`). Type riêng `BotVenue = Venue | "multi"` trong `packages/shared`, để mọi `switch` trên venue của bot phải xử lý `multi` (TypeScript báo thiếu nhánh), không âm thầm rơi vào nhánh SoDEX.
+1. **`bots.venue` thêm giá trị `multi`** (chỉ ở `bots`; `sodex_accounts.venue` và `Venue` của account / gateway / dòng lệnh giữ `sodex` / `ondo`). Type riêng `BotVenue = Venue | "multi"` trong `packages/shared`, để mọi `switch` trên venue của bot phải xử lý `multi` (TypeScript báo thiếu nhánh), không âm thầm rơi vào nhánh SoDEX.
 2. **CHECK `bots_venue_account_ck` thêm nhánh thứ ba:** `venue = 'multi' and sodex_account_id is not null and ondo_account_id is not null and strategy = 'hedge'`. Hai nhánh cũ giữ nguyên chữ, nên bot một account cũ không đổi gì (CHECK chỉ nới, validate ngay vì bảng `bots` nhỏ, như DEC-422).
 3. **Ràng buộc ngoài CHECK (API kiểm khi tạo bot, invariant của scheduler kiểm lại):** hai account cùng `user_id` với bot; SoDEX account `connected` + `mainnet`, Ondo account `active` + `mainnet`; `bot_versions.config.mode = 'two_exchanges'` ⇔ `bots.venue = 'multi'`; SoDEX account đúng là account đã ghim với Ondo account (mục 2, nếu chọn phương án S2).
 4. **`bots.market`** = market SoDEX của leg (để danh sách / tìm kiếm có một chuỗi); market Ondo nằm trong config. **`orders` không đổi:** mỗi dòng lệnh đã mang đúng một account (`orders_venue_account_ck`), lệnh leg SoDEX ghi `sodex_account_id`, lệnh leg Ondo ghi `ondo_account_id`; fill vẫn tách `fills` / `ondo_fills`, view `venue_fills` đọc cả hai.
@@ -554,7 +554,7 @@ Vấn đề: engine chạy 3 replica, 64 shard. Account SoDEX và account Ondo c
 
 Giữ nguyên DEC-436 / DEC-435, chạy riêng cho từng leg:
 
-1. Sổ sạch trước: không còn dòng `orders` open / partially_filled của bot ở **cả hai** account; đọc lệnh mở thật ở từng sàn (SoDEX `openOrdersOf`, Ondo đọc lệnh mở theo market) và huỷ lệnh còn mang tiền tố clOrdID của bot như DEC-435 mục 1.
+1. Sổ sạch trước: không còn dòng `orders` open / partially_filled của bot ở **cả hai** account; đọc lệnh mở thật ở từng sàn (SoDEX `openOrdersOf`, Ondo đọc lệnh mở theo market như phần quét lệnh mồ côi của DEC-432) và huỷ lệnh còn mang tiền tố clOrdID của bot như DEC-435 mục 1.
 2. Khối lượng đóng mỗi leg = sổ cái đã đối soát của leg; vị thế thật **đọc ở sàn của leg** chỉ để chặn trên: cùng chiều → min(|sổ cái|, |thật|); ngược chiều hoặc 0 → không đóng leg đó; sổ cái ≠ thật → log + Needs attention + Decisions "Position differs from {venue}". **Không** dùng nhánh "Stop Ondo đóng theo vị thế thật" của DEC-432 mục 3 cho leg Ondo của bot `multi` (account Ondo có thể có bot Ondo khác hoặc vị thế tay trên market khác; DEC-436 thắng vì mới hơn và riêng cho Hedge).
 3. Hai lần đọc (một mỗi sàn) tính vào ngân sách đọc khẩn: SoDEX vào `URGENT_LOOKUP_BUDGET`; Ondo dùng ngân sách đọc của OndoGateway. Một sàn đọc lỗi / hết ngân sách → **cả bot** giữ `stopping`, không đóng leg nào (không đóng một leg rồi bỏ leg kia trần trụi vì đọc lỗi).
 4. Gửi IOC reduce-only cho từng leg cần đóng, rồi đọc lại từng sàn; leg chưa giảm đủ phần của bot hoặc không đọc lại được → Needs attention + "Couldn't close your position" + `close_failed`.
@@ -608,7 +608,7 @@ Nguyên tắc như DEC-424: mỗi đường hoặc hiểu `multi`, hoặc lọc 
 #### 8. Migration và rollback
 
 Một migration, chỉ cộng thêm:
-1. `ALTER TABLE bots DROP CONSTRAINT bots_venue_account_ck; ADD CONSTRAINT … (3 nhánh)`; kiểu enum `venue` của `bots` là `text` + CHECK của drizzle → thêm `multi` vào danh sách cho phép (chỉ trên `bots`).
+1. `ALTER TABLE bots DROP CONSTRAINT bots_venue_account_ck; ADD CONSTRAINT … (3 nhánh)`; cột `bots.venue` là `text` (enum chỉ ở type drizzle, không có CHECK riêng trong DB), nên thêm `multi` chỉ là đổi type + CHECK `bots_venue_account_ck`.
 2. (Nếu chọn S2) `ALTER TABLE ondo_accounts ADD COLUMN shard_sodex_account_id uuid REFERENCES sodex_accounts(id)`; backfill có điều kiện như mục 2; deploy: dừng engine → migrate → chạy engine (ghi vào `docs/DEPLOY.md`).
 3. Không đụng `orders`, `fills`, `ondo_fills` (bảng nóng).
 
