@@ -3176,6 +3176,7 @@
     "hedge.form.comingSoon",
     "hedge.form.ondoSoon",
     "hedge.form.ondoNote",
+    "hedge.form.ackOndo",
     "hedge.form.mode.title",
     "hedge.form.mode.two",
     "hedge.form.mode.twoBody",
@@ -11820,6 +11821,7 @@
       },
       "feeSides": "both legs",
       "ack": "I understand this bot opens real leveraged positions on my SoDEX mainnet account, a leg can lose more than the other gains when prices jump, and DeskLabs charges its builder fee on both legs.",
+      "ackOndo": "I understand this bot opens real leveraged positions on my Ondo Perps mainnet account, and a leg can lose more than the other gains when prices jump.",
       "labels": {
         "mode": "Mode",
         "venue": "Exchange",

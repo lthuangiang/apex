@@ -224,6 +224,8 @@ describe("Hedge on Ondo Perps (#734)", () => {
     const round = screen.getByRole("region", { name: "One round" });
     expect(within(round).getByText(/DeskLabs builder fee: none/)).toBeInTheDocument();
     expect(screen.getByText(/Ondo Perps trading fee per fill/)).toBeInTheDocument();
+    expect(screen.getByText(/positions on my Ondo Perps mainnet account/)).toBeInTheDocument();
+    expect(screen.queryByText(/my SoDEX mainnet account/)).toBeNull();
     await vi.waitFor(
       () => {
         const dry = page.calls.find((c) => c.path === "/api/v1/bots/checks");

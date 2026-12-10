@@ -392,7 +392,7 @@ export function HedgeCreate({
                         setAck(!ack);
                       }}
                     />
-                    <span>{t("ack")}</span>
+                    <span>{ondo ? t("ackOndo") : t("ack")}</span>
                   </label>
                   {twoFactorNeeded ? (
                     <div id="hedge-2fa">

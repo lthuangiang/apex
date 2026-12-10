@@ -237,7 +237,10 @@ async function routes(page: Page, baseURL: string | undefined) {
         allOk: true,
         checks: [
           { key: "api_key", ok: true, detail: null },
-          { key: "builder_fee", ok: true, detail: null },
+          // Ondo không có builder fee (DEC-421 mục 5): api không trả check này.
+          ...((r.request().postDataJSON() as { venue?: string } | null)?.venue === "ondo"
+            ? []
+            : [{ key: "builder_fee", ok: true, detail: null }]),
           { key: "balance", ok: true, detail: null },
           { key: "min_size", ok: true, detail: null },
           { key: "risk_limits", ok: true, detail: null },
@@ -339,7 +342,7 @@ for (const narrow of [false, true]) {
     if (narrow) await page.setViewportSize({ width: 390, height: 844 });
     await routes(page, baseURL);
     await page.goto("/bots/new/hedge");
-    await page.getByRole("radio", { name: "Ondo Perps" }).click();
+    await page.getByRole("radio", { name: "Ondo Perps", exact: true }).click();
     await expect(page.getByText(/Ondo Perps has no pair suggestions/)).toBeVisible();
     await page.getByRole("combobox", { name: "Market A" }).selectOption("NVDA-USD.P");
     await page.getByRole("combobox", { name: "Market B" }).selectOption("AAPL-USD.P");
@@ -347,6 +350,7 @@ for (const narrow of [false, true]) {
     await page.getByRole("textbox", { name: /Slice size/ }).fill("200");
     await page.getByRole("textbox", { name: /Max loss/ }).fill("50");
     await expect(page.getByText(/DeskLabs builder fee: none\. Slippage/)).toBeVisible();
+    await expect(page.getByText("Ondo Perps API key")).toBeVisible();
     expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
     await shot(page, "hedge-c-ondo", narrow, info.project.name);
   });
