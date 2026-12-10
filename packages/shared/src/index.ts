@@ -72,3 +72,4 @@ export * from "./stock-tokens";
 export * from "./api/wealth-watch";
 export * from "./api/new-listings";
 export * from "./api/ondo-key";
+export * from "./api/hedge";
