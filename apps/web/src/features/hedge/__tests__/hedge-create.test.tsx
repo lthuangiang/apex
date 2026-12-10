@@ -14,11 +14,17 @@ import { HedgeGate } from "../components/hedge-gate";
 
 // #713 (bản phác docs/mockups/hedge màn A, C): thẻ Hedge và form One exchange cho role team. API giả; không key thật.
 
-const page = vi.hoisted(() => ({
-  hedgeTeam: true,
-  pairs: null,
-  calls: [] as { method: string; path: string; body?: unknown }[],
-}));
+const page = vi.hoisted(
+  (): {
+    hedgeTeam: boolean;
+    pairs: unknown;
+    calls: { method: string; path: string; body?: unknown }[];
+  } => ({
+    hedgeTeam: true,
+    pairs: null,
+    calls: [] as { method: string; path: string; body?: unknown }[],
+  }),
+);
 
 vi.mock("@/lib/markets", () => ({
   useMarketNames: () => ({ asset: (a: string) => a, market: (m: string) => m }),
