@@ -130,13 +130,13 @@ function ModeCard({
                       onChange({ marketA: pair.marketA, marketB: pair.marketB });
                     }}
                     className={cx(
-                      "flex w-full flex-wrap items-center justify-between gap-3 rounded-[12px] px-3.5 py-3 text-left disabled:cursor-not-allowed",
+                      "flex w-full flex-col gap-2 rounded-[12px] px-3.5 py-3 text-left disabled:cursor-not-allowed sm:flex-row sm:items-center sm:justify-between sm:gap-3",
                       on
                         ? "border-2 border-accent bg-accent-tint/40"
                         : "border border-border bg-surface",
                     )}
                   >
-                    <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <b>
                         <span className="text-pos">{t("long", { market: shortName(a) })}</span>
                         {" · "}
@@ -154,7 +154,7 @@ function ModeCard({
                             })}
                       </span>
                     </span>
-                    <span className="flex flex-col items-end gap-0.5 text-right">
+                    <span className="flex flex-none flex-col gap-0.5 sm:items-end sm:text-right">
                       <span className="text-xs font-semibold text-ink-2">{t("fundingNow")}</span>
                       <b className="tabular-nums">
                         {fa === null || fb === null
