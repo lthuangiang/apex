@@ -53,6 +53,7 @@ const REASON_TEXT: Record<string, string> = {
   API_KEY_UNUSABLE: "DeskLabs can't sign with your API key",
   API_KEY_DELETED: "DeskLabs API key deleted",
   WEEKLY_COST_CAP: "weekly cost cap reached",
+  HEDGE_LEGS_MISMATCH: "hedge legs don’t match",
   RISK_DAILY_LOSS: "daily loss limit reached",
   RISK_DRAWDOWN: "drawdown limit reached",
   BOT_MAX_LOSS: "max loss for this bot reached",
