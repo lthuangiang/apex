@@ -24,6 +24,7 @@ import { PageHead } from "@/components/workspace";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import { AskAboutThis } from "@/features/desk/components/ask-about-this";
 import { PaperChip } from "@/features/desk/components/paper-chip";
+import { HedgeAgent, HedgeSubline } from "@/features/hedge/components/hedge-agent";
 import { NewsConfigBody, NewsStopBlock } from "@/features/signal-analysis/mainnet/agent-news";
 import { useNewsTrades } from "@/features/signal-analysis/mainnet/api";
 import { signalResearchBotHref } from "@/features/signal-analysis/research/mode-memory";
@@ -353,6 +354,10 @@ export function AgentPage({ botId }: { botId?: string }) {
                   </>
                 ) : null}
               </span>
+              {/* Hedge (bản phác màn F): "Round N · holding · closes in …" ngay dưới tên bot. */}
+              {b.strategy === Strategy.hedge ? (
+                <HedgeSubline bot={b} serverTime={dd.serverTime} />
+              ) : null}
               <div
                 role="status"
                 aria-live="polite"
@@ -562,6 +567,10 @@ export function AgentPage({ botId }: { botId?: string }) {
         {loading || bot === undefined || d === undefined ? null : (
           <div className="flex min-w-0 flex-col gap-5">
             {hero(d)}
+            {/* Hedge (#714, bản phác hedge màn F / E): số liệu, leg đang mở, các vòng. */}
+            {bot.strategy === Strategy.hedge ? (
+              <HedgeAgent bot={d.bot} serverTime={d.serverTime} />
+            ) : null}
             {act.error === null || dialog !== null ? null : (
               <p role="alert" className="m-0 text-sm text-neg-ink">
                 {actError(act.error)}

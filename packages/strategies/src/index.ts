@@ -109,6 +109,7 @@ export {
   type HedgeRound,
   type HedgePhase,
 } from "./hedge";
+export { hedgeView } from "./hedge/view";
 export { STRATEGIES, waitingOf, type LaunchedStrategy, type StrategyEntry } from "./registry";
 export * from "./backtest";
 export { fundingArb, futuresDca, futuresGrid, rebalancing, recurringBuy, spotDca, spotGrid, twap };
