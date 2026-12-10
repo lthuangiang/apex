@@ -956,3 +956,63 @@ describe("hedge review fixes (#718)", () => {
     expect(places(t).filter((o) => o.tag.endsWith(":tp"))).toEqual([]);
   });
 });
+
+describe("hedge on Ondo: take profit as a native stop order (#715)", () => {
+  const ondoCtx: StepContext = {
+    ...ctx,
+    venueOpts: { venueName: "Ondo Perps", nativeTakeProfit: true, postOnlyReduceOnly: false },
+  };
+  const ondoCfg = () => cfg({ venue: "ondo" });
+
+  it("places TP as a takeProfit stop on the position, then only moves its trigger after the next slice", () => {
+    const run = new Run(ondoCfg(), initialHedgeState(), ondoCtx);
+    run.prices(0, "100", "50");
+    const a = run.timer(1);
+    run.fill(byTag(a, "in1:A"), 2);
+    const s2 = run.fill(byTag(a, "in1:B"), 3);
+    // Không còn TP limit: TP là lệnh stop gốc (market, IOC, reduce-only) có `kind: "tp"`.
+    expect(places(s2).filter((o) => o.tag.endsWith(":tp"))).toEqual([]);
+    const tps = places(s2).filter((o) => o.tag.endsWith(":tps"));
+    expect(
+      tps.map(
+        (o) =>
+          `${o.market} ${o.side} ${o.type} ${o.timeInForce} ${String(o.reduceOnly)} ${o.stop?.kind ?? ""} ${o.stop?.price ?? ""}`,
+      ),
+    ).toEqual(["BTC-USD sell market IOC true tp 103", "ETH-USD buy market IOC true tp 48.5"]);
+    const sls = places(s2).filter((o) => o.tag.endsWith(":sl"));
+    expect(sls.every((o) => o.stop !== undefined && o.stop.kind === undefined)).toBe(true);
+    run.fill(byTag(s2, "in2:A"), 4, "2", "102");
+    const last = run.fill(byTag(s2, "in2:B"), 5, "4", "50");
+    // BTC average 101 → TP 104.03: dời giá kích hoạt, không huỷ, không đặt TP mới (TP gốc đóng cả vị thế).
+    expect(cancels(last)).toEqual([]);
+    expect(places(last).filter((o) => o.tag.endsWith(":tps"))).toEqual([]);
+    expect(last.filter((x) => x.type === "modifyStop")).toContainEqual({
+      type: "modifyStop",
+      clOrdID: must(tps[0]).clOrdID,
+      stopPrice: "104.03",
+    });
+    expect(run.state.prot.A.tpPrice).toBe("104.03");
+    expect(run.state.prot.B.tpQty).toBe("8");
+    expect(run.state.phase).toBe("holding");
+  });
+
+  it("treats a native TP fill as the whole leg: closes only the other leg", () => {
+    const run = new Run(ondoCfg(), initialHedgeState(), ondoCtx);
+    run.prices(0, "100", "50");
+    const a = run.timer(1);
+    run.fill(byTag(a, "in1:A"), 2);
+    const s2 = run.fill(byTag(a, "in1:B"), 3);
+    run.fill(byTag(s2, "in2:A"), 4);
+    run.fill(byTag(s2, "in2:B"), 5);
+    const tpB = must(
+      places(run.actions).find((o) => o.tag.endsWith(":tps") && o.market === "ETH-USD"),
+    );
+    // Sàn đóng cả vị thế short ETH (8) dù TP được ghi với khối lượng lúc đặt (4).
+    const u = run.fill(tpB, 100, "8", "48.5");
+    expect(logs(u)[0]).toBe(
+      "Round 1: take profit filled on ETH-USD short | Closed the BTC-USD long right away.",
+    );
+    expect(places(u).map((o) => `${bare(o.tag)} ${o.quantity}`)).toEqual(["hg:1:close:A:0 4"]);
+    expect(run.state.ledgers.B.position).toBe("0");
+  });
+});

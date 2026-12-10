@@ -38,13 +38,20 @@ export function leverageSpecsOf(strategy: string, market: string, config: unknow
   const one = leverageSpecOf(strategy, market, config);
   if (one === null) return [];
   // Hedge (DEC-433): cùng đòn bẩy cho cả 2 leg, isolated (mỗi leg có giá thanh lý riêng cho `marginGuardPct`).
-  // `two_exchanges` chỉ một market SoDEX (leg kia ở Ondo).
+  // `two_exchanges` chỉ một market SoDEX (leg kia ở Ondo). Ondo chỉ có cross (OndoGateway từ chối isolated): Hedge trên
+  // Ondo (#715) đặt cross; `marginGuardPct` vẫn ước tính theo isolated, khoảng thanh lý nhỏ hơn thật nên chốt sớm hơn.
   if (strategy === Strategy.hedge) {
-    const h = (config ?? {}) as { marketA?: unknown; marketB?: unknown; mode?: unknown };
+    const h = (config ?? {}) as {
+      marketA?: unknown;
+      marketB?: unknown;
+      mode?: unknown;
+      venue?: unknown;
+    };
     const markets = [h.marketA, h.mode === "two_exchanges" ? undefined : h.marketB].filter(
       (m): m is string => typeof m === "string" && m.length > 0,
     );
-    return markets.map((m) => ({ market: m, leverage: one.leverage, marginMode: "isolated" }));
+    const marginMode = h.venue === "ondo" && h.mode !== "two_exchanges" ? "cross" : "isolated";
+    return markets.map((m) => ({ market: m, leverage: one.leverage, marginMode }));
   }
   const c = (config ?? {}) as { markets?: unknown; leverageByMarket?: unknown };
   if (strategy === Strategy.copyTrade && Array.isArray(c.markets)) {

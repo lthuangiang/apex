@@ -95,7 +95,7 @@ describe("hedge bots API (#712)", () => {
     expect(bot.market).toBe("BTC-USD");
   });
 
-  it("refuses two_exchanges and Ondo for now, and the same market on both legs", async () => {
+  it("refuses two_exchanges, an Ondo config on a SoDEX bot, and the same market on both legs", async () => {
     flag.enabled = true;
     const team = await user("hedge-phase@example.com", true);
     const two = await team.request("POST", "/api/v1/bots", {
@@ -108,7 +108,8 @@ describe("hedge bots API (#712)", () => {
     const ondo = await team.request("POST", "/api/v1/bots", { body: body({ venue: "ondo" }) });
     expect(errOf(ondo)).toMatchObject({
       code: "VALIDATION_FAILED",
-      details: { fieldErrors: { venue: ["Hedge on Ondo Perps is not available yet."] } },
+      // Bot SoDEX (không có `venue: "ondo"` ở body): config Ondo bị từ chối; Hedge trên Ondo đi đường key Ondo (#715).
+      details: { fieldErrors: { venue: ["Pick SoDEX."] } },
     });
     const same = await team.request("POST", "/api/v1/bots", {
       body: body({ marketB: "BTC-USD" }),
