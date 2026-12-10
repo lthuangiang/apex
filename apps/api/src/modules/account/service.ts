@@ -402,7 +402,13 @@ export async function halt(
       .where(
         or(
           eq(bots.sodexAccountId, a.id),
-          and(eq(bots.userId, userId), eq(bots.venue, "ondo"), isNotNull(bots.ondoAccountId)),
+          // Bot có leg Ondo của chính user: bot Ondo và bot Hedge hai sàn `multi` (DEC-439), kể cả khi account SoDEX
+          // của bot `multi` không phải account đang kết nối mới nhất.
+          and(
+            eq(bots.userId, userId),
+            inArray(bots.venue, ["ondo", "multi"]),
+            isNotNull(bots.ondoAccountId),
+          ),
         ),
       )
       .for("update");

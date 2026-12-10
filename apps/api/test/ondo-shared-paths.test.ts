@@ -152,4 +152,38 @@ describe("Ondo bots on shared paths (#679)", () => {
     );
     expect(ob.map((r) => r.topic)).toEqual([`user.${mine.accountId}.bot`]);
   });
+  it("Emergency halt stops a two-exchange Hedge bot pinned to an older SoDEX account (DEC-439)", async () => {
+    const client = new TestClient(env.app);
+    const me = meSchema.parse((await signIn(env, client, "hedge-multi-halt@example.com")).json());
+    await env.pool.query("update users set role = 'team' where id = $1", [me.id]);
+    const sodex = async (createdAt: string) =>
+      (
+        await env.pool.query<{ id: string }>(
+          "insert into sodex_accounts (id, user_id, address, sodex_account_id, network, status, created_at) values (gen_random_uuid(), $1, $2, $3, 'mainnet', 'connected', $4) returning id",
+          [me.id, ADDRESS, Math.floor(Math.random() * 1e9), createdAt],
+        )
+      ).rows[0]?.id ?? "";
+    const older = await sodex("2026-01-01T00:00:00Z");
+    await sodex("2026-06-01T00:00:00Z");
+    const { rows: oa } = await env.pool.query<{ id: string }>(
+      `insert into ondo_accounts (id, user_id, environment, key_id, secret_ciphertext, kms_key_ref, last4, scopes, status, shard_sodex_account_id)
+       values (gen_random_uuid(), $1, 'mainnet', 'ondoKeyId_TESTONLYmulti1', 'vault:v1:test', 'vault-transit:drift-ondo', 'ONLY', '{}', 'active', $2)
+       returning id`,
+      [me.id, older],
+    );
+    const { rows: hb } = await env.pool.query<{ id: string }>(
+      "insert into bots (id, user_id, venue, sodex_account_id, ondo_account_id, strategy, market, engine, name, state, mode) values (gen_random_uuid(), $1, 'multi', $2, $3, 'hedge', 'ETH-USD', 'perps', 'Hedge two', 'running', 'live') returning id",
+      [me.id, older, oa[0]?.id ?? ""],
+    );
+    const res = await client.request("POST", "/api/v1/risk/halt", {
+      body: {},
+      idempotencyKey: randomUUID(),
+    });
+    expect(res.json()).toEqual({ stopping: 1 });
+    const { rows } = await env.pool.query<{ state: string; reason_code: string | null }>(
+      "select state, reason_code from bots where id = $1",
+      [hb[0]?.id ?? ""],
+    );
+    expect(rows[0]).toEqual({ state: "stopping", reason_code: "EMERGENCY_HALT" });
+  });
 });

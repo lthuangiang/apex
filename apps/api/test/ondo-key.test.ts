@@ -404,4 +404,91 @@ describe("Ondo key routes (#674)", () => {
     );
     expect(events.rows.map((e) => e.payload.botId)).toEqual([running]);
   });
+  it("pins a mainnet key to the user's only connected SoDEX account, and nothing else (DEC-439)", async () => {
+    const sodexOf = async (userId: string, status = "connected", network = "mainnet") =>
+      (
+        await env.pool.query<{ id: string }>(
+          "insert into sodex_accounts (id, user_id, address, sodex_account_id, network, status) values (gen_random_uuid(), $1, $2, $3, $4, $5) returning id",
+          [
+            userId,
+            `0x${randomUUID().replace(/-/g, "").padEnd(40, "0")}`,
+            Math.floor(Math.random() * 1e9),
+            network,
+            status,
+          ],
+        )
+      ).rows[0]?.id ?? "";
+    const pinOf = async (userId: string, environment: string) =>
+      (
+        await env.pool.query<{ pin: string | null }>(
+          "select shard_sodex_account_id as pin from ondo_accounts where user_id = $1 and environment = $2 and status = 'active'",
+          [userId, environment],
+        )
+      ).rows[0]?.pin;
+    const paste = async (client: TestClient, environment: string) => {
+      const k = fakeKey();
+      const res = await client.request("POST", PATH, {
+        body: { environment, keyId: k.keyId, secret: k.secret },
+      });
+      expect(res.statusCode).toBe(200);
+    };
+
+    const one = await user();
+    const only = await sodexOf(one.userId);
+    await sodexOf(one.userId, "disconnected");
+    await paste(one.client, "mainnet");
+    await paste(one.client, "sandbox");
+    expect(await pinOf(one.userId, "mainnet")).toBe(only);
+    expect(await pinOf(one.userId, "sandbox")).toBeNull();
+
+    const two = await user();
+    await sodexOf(two.userId);
+    await sodexOf(two.userId);
+    await paste(two.client, "mainnet");
+    expect(await pinOf(two.userId, "mainnet")).toBeNull();
+
+    const none = await user();
+    await paste(none.client, "mainnet");
+    expect(await pinOf(none.userId, "mainnet")).toBeNull();
+  });
+
+  it("pauses a two-exchange Hedge bot with API_KEY_DELETED when its Ondo key is deleted (DEC-439)", async () => {
+    const { client, userId } = await user();
+    const sodex =
+      (
+        await env.pool.query<{ id: string }>(
+          "insert into sodex_accounts (id, user_id, address, sodex_account_id, network, status) values (gen_random_uuid(), $1, $2, $3, 'mainnet', 'connected') returning id",
+          [
+            userId,
+            `0x${randomUUID().replace(/-/g, "").padEnd(40, "0")}`,
+            Math.floor(Math.random() * 1e9),
+          ],
+        )
+      ).rows[0]?.id ?? "";
+    const k = fakeKey();
+    expect(
+      (
+        await client.request("POST", PATH, {
+          body: { environment: "mainnet", keyId: k.keyId, secret: k.secret },
+        })
+      ).statusCode,
+    ).toBe(200);
+    const [acc] = await rows(userId);
+    const bot =
+      (
+        await env.pool.query<{ id: string }>(
+          "insert into bots (id, user_id, venue, sodex_account_id, ondo_account_id, strategy, market, engine, name, state) values (gen_random_uuid(), $1, 'multi', $2, $3, 'hedge', 'ETH-USD', 'perps', 'Hedge two', 'running') returning id",
+          [userId, sodex, acc?.id],
+        )
+      ).rows[0]?.id ?? "";
+
+    expect(
+      (await client.request("DELETE", PATH, { body: { environment: "mainnet" } })).statusCode,
+    ).toBe(204);
+    const after = await env.pool.query<{ state: string; reason_code: string | null }>(
+      "select state, reason_code from bots where id = $1",
+      [bot],
+    );
+    expect(after.rows[0]).toEqual({ state: "paused", reason_code: "API_KEY_DELETED" });
+  });
 });
