@@ -101,7 +101,8 @@ export function HedgeEdit({ botId }: { botId: string }) {
   const before = hedgeToConfig(base);
   const after = hedgeToConfig(values);
   const label = (k: string) => (th.has(`labels.${k}`) ? th(`labels.${k}`) : k);
-  const shown = (v: unknown) => (v === undefined || v === "" ? "—" : String(v));
+  const shown = (v: unknown) =>
+    typeof v === "string" ? (v === "" ? "—" : v) : typeof v === "number" ? String(v) : "—";
   const changes = [...HEDGE_INPUT_KEYS, "sides"].filter(
     (k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]),
   );

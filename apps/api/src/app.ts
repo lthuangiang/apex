@@ -268,6 +268,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         request.auth !== null &&
         deps.ondo?.enabled() === true &&
         (await isTeamUser(deps.db, request.auth.userId)),
+      // DEC-433: thẻ Hedge (#713), cùng điều kiện với route tạo bot `hedge`.
+      hedgeTeam:
+        request.auth !== null &&
+        deps.hedgeEnabled?.() === true &&
+        (await isTeamUser(deps.db, request.auth.userId)),
       builderFees,
       mmFee,
     };
