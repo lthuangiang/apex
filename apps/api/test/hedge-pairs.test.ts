@@ -158,7 +158,7 @@ describe("GET /api/v1/team/hedge/pairs (#713)", () => {
     expect((await plain.request("GET", URL)).statusCode).toBe(404);
   });
 
-  it("is 404 for venue=ondo (phase 1) and 400 for an unknown venue", async () => {
+  it("is 404 for venue=ondo when Ondo is off and 400 for an unknown venue", async () => {
     const team = await user("team");
     expect((await team.request("GET", "/api/v1/team/hedge/pairs?venue=ondo")).statusCode).toBe(404);
     expect((await team.request("GET", "/api/v1/team/hedge/pairs?venue=x")).statusCode).toBe(400);

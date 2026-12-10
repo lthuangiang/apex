@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   botSummarySchema,
   errorResponseSchema,
+  hedgePairsSchema,
   startChecksSchema,
   type MdInstrumentValue,
 } from "@drift/shared";
@@ -35,6 +36,7 @@ beforeAll(async () => {
       },
       reader: () => ({ getAccount: () => Promise.reject(new Error("not used")) }),
       market: {
+        markets: () => Promise.resolve([...state.instruments.keys()]),
         instrument: (m) => Promise.resolve(state.instruments.get(m) ?? null),
         lastPrice: (m) => Promise.resolve(state.prices.get(m) ?? null),
       },
@@ -233,5 +235,46 @@ describe("Hedge on Ondo bots API (#715)", () => {
     const min = checks.find((c) => c.key === "min_size");
     expect(min?.ok).toBe(false);
     expect(min?.data).toMatchObject({ market: B });
+  });
+});
+
+describe("GET /api/v1/team/hedge/pairs?venue=ondo (#734)", () => {
+  const URL = "/api/v1/team/hedge/pairs?venue=ondo";
+
+  it("lists open Ondo markets with fees and an integer max leverage, no pairs and no funding", async () => {
+    const team = await teamUser();
+    const instrA = state.instruments.get(A);
+    if (instrA !== undefined)
+      state.instruments.set(A, {
+        ...instrA,
+        maxLeverage: "12.5",
+        makerFee: "0.0002",
+        takerFee: "0.0005",
+      });
+    const halted = "TSLA-USD.P";
+    state.instruments.set(halted, {
+      market: halted,
+      tickSize: "0.01",
+      sizeStep: "0.01",
+      minSize: null,
+      maxLeverage: "10",
+      disabled: true,
+      at: env.clock.now.getTime(),
+    });
+    const res = await team.request("GET", URL);
+    expect(res.statusCode).toBe(200);
+    const body = hedgePairsSchema.parse(res.json());
+    expect(body.venue).toBe("ondo");
+    expect(body.pairs).toEqual([]);
+    expect(body.markets).toEqual([
+      { market: B, fundingRate: null, makerFee: null, takerFee: null, maxLeverage: 5 },
+      { market: A, fundingRate: null, makerFee: "0.0002", takerFee: "0.0005", maxLeverage: 12 },
+    ]);
+  });
+
+  it("is 404 when HEDGE_ENABLED is off", async () => {
+    const team = await teamUser();
+    hedgeFlag.enabled = false;
+    expect((await team.request("GET", URL)).statusCode).toBe(404);
   });
 });
