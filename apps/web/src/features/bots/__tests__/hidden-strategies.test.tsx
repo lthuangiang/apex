@@ -144,8 +144,11 @@ describe("/bots/new/<strategy> (#708)", () => {
     expect(nav.redirect).not.toHaveBeenCalled();
   });
 
-  it("keeps 404 for a strategy that does not exist", async () => {
+  it("keeps 404 for a strategy that does not exist, and for team-only Hedge (no form yet)", async () => {
     await expect(open("nope")).rejects.toThrow("NOT_FOUND");
+    await expect(open("hedge")).rejects.toThrow("NOT_FOUND");
+    expect(nav.redirect).not.toHaveBeenCalled();
+    expect(isHiddenStrategy("hedge")).toBe(false);
   });
 });
 

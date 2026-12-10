@@ -94,6 +94,21 @@ export {
   type NewsSignalState,
   type NewsTrade,
 } from "./news-signal";
+export {
+  hedge,
+  stepHedge,
+  initialHedgeState,
+  applyHedgeVersion,
+  hedgeMarketOf,
+  chooseHedgeSides,
+  hedgeHoldMs,
+  hedgeLiquidationPrice,
+  hedgeLiquidationRoomPct,
+  hedgeLegsMismatch,
+  type HedgeState,
+  type HedgeRound,
+  type HedgePhase,
+} from "./hedge";
 export { STRATEGIES, waitingOf, type LaunchedStrategy, type StrategyEntry } from "./registry";
 export * from "./backtest";
 export { fundingArb, futuresDca, futuresGrid, rebalancing, recurringBuy, spotDca, spotGrid, twap };

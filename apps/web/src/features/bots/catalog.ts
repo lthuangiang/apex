@@ -17,12 +17,16 @@ export const DEFAULT_CATALOG_FEATURES: CatalogFeatures = {
   aiDesk: true,
 };
 
-/** Chiến lược có thẻ ở Strategy Lab. `news_signal` (#419) tạo từ trang Signal research, không bao giờ có thẻ. */
-export type CatalogStrategy = Exclude<Strategy, typeof Strategy.newsSignal>;
+/**
+ * Chiến lược có thẻ ở Strategy Lab. `news_signal` (#419) tạo từ trang Signal research, không bao giờ có thẻ. `hedge`
+ * (DEC-433) chưa có thẻ: thẻ chỉ cho role team, làm cùng form (#713).
+ */
+export type CatalogStrategy = Exclude<Strategy, typeof Strategy.newsSignal | typeof Strategy.hedge>;
 
 const VOLUME: readonly Strategy[] = [Strategy.volumeMaker, Strategy.volumeFarm];
 const EXPERIMENTAL: readonly Strategy[] = [Strategy.adaptiveDca, Strategy.copyTrade];
-const isCatalog = (k: Strategy): k is CatalogStrategy => k !== Strategy.newsSignal;
+const isCatalog = (k: Strategy): k is CatalogStrategy =>
+  k !== Strategy.newsSignal && k !== Strategy.hedge;
 
 /**
  * Thứ tự thẻ: Market Making, Volume Builder (DEC-133), các chiến lược chính, rồi chiến lược theo cờ. Chiến lược trong

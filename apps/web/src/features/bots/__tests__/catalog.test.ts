@@ -23,6 +23,8 @@ describe("strategy catalog", () => {
       aiDesk: true,
     });
     for (const h of HIDDEN_STRATEGIES) expect(all).not.toContain(h);
+    // Hedge (DEC-433) chỉ cho team, chưa có thẻ; danh sách ẩn không đụng tới nó.
+    expect(all).not.toContain("hedge");
   });
 
   it("drops Adaptive DCA when the team turns it off for an account", () => {

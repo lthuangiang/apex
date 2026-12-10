@@ -45,6 +45,11 @@ const HOW: Record<ReasonCode, { meaning: string; resumeWhen: string | null }> = 
     meaning: "SoDEX rejected an order of this bot.",
     resumeWhen: "The user reads the reason and resumes.",
   },
+  HEDGE_LEGS_MISMATCH: {
+    meaning:
+      "The two legs of this Hedge bot no longer match in size beyond the slice being entered. The bot stopped new slices; open legs keep their stop loss and take profit on the exchange.",
+    resumeWhen: "You check both positions on the exchange and resume the bot.",
+  },
   INSUFFICIENT_BALANCE: {
     meaning: "The account did not have enough balance for this bot's next order.",
     resumeWhen: "The balance check passes.",
