@@ -2440,6 +2440,8 @@ describe("engine", () => {
         .update(botRuntime)
         .set({ state: { ...st, ledger: { ...st.ledger, position: "2", avgCost: "100" } } })
         .where(eq(botRuntime.botId, botId));
+      // Vị thế thật trên SoDEX khớp sổ cái: Stop đóng theo vị thế thật (DEC-435).
+      gw.perpsPositions.set("BTC-USD", { size: "2", entryPrice: "100" });
       await e.stop();
       await db
         .update(bots)
@@ -2591,6 +2593,8 @@ describe("engine", () => {
         state: { ...st, volume: "200", ledger: { ...st.ledger, position: "2", avgCost: "100" } },
       })
       .where(eq(botRuntime.botId, botId));
+    // Vị thế thật trên SoDEX khớp sổ cái: Stop đóng theo vị thế thật (DEC-435).
+    gw.perpsPositions.set("BTC-USD", { size: "2", entryPrice: "100" });
     await e.stop();
     await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
     const e2 = makeEngine(gw, "settle2");
@@ -2677,6 +2681,8 @@ describe("engine", () => {
       .update(botRuntime)
       .set({ state: { ...st, ledger: { ...st.ledger, position: "2", avgCost: "100" } } })
       .where(eq(botRuntime.botId, botId));
+    // Vị thế thật trên SoDEX khớp sổ cái: Stop đóng theo vị thế thật (DEC-435).
+    gw.perpsPositions.set("BTC-USD", { size: "2", entryPrice: "100" });
     await e.stop();
     await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
     const e2 = makeEngine(gw, "fair2");
@@ -2807,6 +2813,9 @@ describe("engine", () => {
         .set({ state: { ...st, ledger: { ...st.ledger, position: "1", avgCost: "100" } } })
         .where(eq(botRuntime.botId, rt.botId));
     }
+    // Hai bot cùng market: bot dừng trước đóng theo sổ cái (vị thế không chia được), bot còn lại đóng theo vị thế thật
+    // còn lại trên SoDEX (DEC-435).
+    gw.perpsPositions.set("BTC-USD", { size: "1", entryPrice: "100" });
     await e.stop();
     await db
       .update(bots)
@@ -8232,6 +8241,8 @@ describe("lease checks keep saved state and orders in step (DEC-302 review)", ()
       .update(botRuntime)
       .set({ state: { ...st, ledger: { ...st.ledger, position: "2", avgCost: "100" } } })
       .where(eq(botRuntime.botId, botId));
+    // Vị thế thật trên SoDEX khớp sổ cái: Stop đóng theo vị thế thật (DEC-435).
+    gw.perpsPositions.set(market, { size: "2", entryPrice: "100" });
     // Nạp lại runner với sổ cái mới: engine mới cùng worker sau khi engine cũ dừng.
     await f.e.stop();
     await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
@@ -8258,7 +8269,8 @@ describe("lease checks keep saved state and orders in step (DEC-302 review)", ()
     // Không ghi dòng lệnh đóng nào: lần sau gửi mới, không bị unique chặn.
     expect((await ordersOf(botId)).filter((o) => o.tag === "close")).toHaveLength(0);
     ctl.restore();
-    clock += 1;
+    // Lần kiểm tra cuối kế tiếp của Stop SoDEX sau SODEX_FINAL_CHECK_MS (DEC-435).
+    clock += 5_000;
     await e.tick();
     expect(gw.received.filter((o) => o.tag === "close")).toEqual([
       expect.objectContaining({ side: "sell", quantity: "2", reduceOnly: true }),
@@ -9130,6 +9142,8 @@ describe("lost fills (DEC-303)", () => {
       .update(botRuntime)
       .set({ state: { ...st, ledger: { ...st.ledger, position: "2", avgCost: "100" } } })
       .where(eq(botRuntime.botId, botId));
+    // Vị thế thật trên SoDEX khớp sổ cái: Stop đóng theo vị thế thật (DEC-435).
+    gw.perpsPositions.set("BTC-USD", { size: "2", entryPrice: "100" });
     await e.stop();
     // Người dùng Stop + đóng vị thế khi stream vẫn chưa sẵn sàng: lệnh đóng vẫn đi.
     await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
@@ -13372,6 +13386,8 @@ describe("order book depth caps (DEC-402 (5), #590)", () => {
       .update(botRuntime)
       .set({ state: { ...st, ledger: { ...st.ledger, position: "3", avgCost: "100" } } })
       .where(eq(botRuntime.botId, botId));
+    // Vị thế thật trên SoDEX khớp sổ cái: Stop đóng theo vị thế thật (DEC-435).
+    gw.perpsPositions.set("ANT-USD", { size: "3", entryPrice: "100" });
     await e.stop();
     book = null;
     await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
@@ -13848,8 +13864,8 @@ describe("SoDEX Stop with Close: real position, clean book, no late orders (DEC-
       await new Promise((r) => setTimeout(r, 50));
     }
     const entry = gw.received.find((o) => /^vf:\d+:in:/.test(o.tag));
-    expect(entry).toBeDefined();
-    return entry as OrderIntent;
+    if (entry === undefined) throw new Error("no Volume Farm entry was placed");
+    return entry;
   }
   const fill = (quantity: string, price: string): OrderTrade => ({
     tradeId: 70_000n + BigInt(Math.floor(Math.random() * 1e12)),
@@ -13929,9 +13945,11 @@ describe("SoDEX Stop with Close: real position, clean book, no late orders (DEC-
       release = resolve;
     });
     const filling = e.onFill(accountId, entry.clOrdID, qty, price, "0", clock);
-    for (let i = 0; i < 100 && gw.hold !== null; i += 1)
+    // `hold` về null khi lần gửi bị giữ đã bắt đầu (đọc qua hàm để TypeScript không thu hẹp kiểu).
+    const holding = (): Promise<void> | null => gw.hold;
+    for (let i = 0; i < 100 && holding() !== null; i += 1)
       await new Promise((r) => setTimeout(r, 10));
-    expect(gw.hold).toBeNull();
+    expect(holding()).toBeNull();
     const sl = (await ordersOf(botId)).find((o) => /^vf:\d+:sl$/.test(o.tag));
     expect(sl?.status).toBe("unknown");
     // Người dùng bấm Stop + Close đúng lúc này.

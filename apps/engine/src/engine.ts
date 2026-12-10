@@ -3957,7 +3957,7 @@ export class Engine {
    * thật khác (hoặc lệnh `news_signal` đang mở) trên market đó: vị thế không chia được, caller dùng sổ cái. Null khi đọc
    * lỗi / hết ngân sách khẩn (caller giữ `stopping`, quy tắc 1.7 và 1.8).
    */
-  async #sodexPosition(r: Runner, market: string): Promise<string | "shared" | null> {
+  async #sodexPosition(r: Runner, market: string): Promise<{ size: string } | "shared" | null> {
     const others = await this.#d.db
       .select({
         id: bots.id,
@@ -4008,7 +4008,7 @@ export class Engine {
     this.#urgentLog.push({ at: now, weight: ACCOUNT_READ_WEIGHT });
     try {
       const positions = await r.gateway.readPositions(r.account, { urgent: true });
-      return positions.get(market)?.size ?? "0";
+      return { size: positions.get(market)?.size ?? "0" };
     } catch (error) {
       if (error instanceof FencedError) throw error;
       this.#d.log.warn(
@@ -6824,12 +6824,12 @@ export class Engine {
         return;
       }
       if (real !== "shared") {
-        if (!dec(real).eq(ledger.position))
+        if (!dec(real.size).eq(ledger.position))
           this.#d.log.warn(
-            { botId: r.botId, market: r.market, real, ledger: ledger.position },
+            { botId: r.botId, market: r.market, real: real.size, ledger: ledger.position },
             "stop closes the real SoDEX position, which differs from the bot ledger",
           );
-        position = real;
+        position = real.size;
       }
     }
     if (close && position !== null && !dec(position).isZero()) {
