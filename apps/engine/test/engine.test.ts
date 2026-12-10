@@ -59,6 +59,9 @@ import {
   LOOKUP_BUDGET,
   LOOKUP_WEIGHT,
   STREAM_HOLD_MS,
+  STOP_GIVE_UP_MS,
+  NATIVE_STOP_MISSING,
+  clampStopClose,
   TRADES_WEIGHT,
   FencedError,
   GAVE_UP_RETRY_MS,
@@ -85,7 +88,7 @@ import type {
   ReadOptions,
   SubmitResult,
 } from "../src/gateway";
-import { HttpGateway } from "../src/http-gateway";
+import { HttpGateway, NotSentError } from "../src/http-gateway";
 import { PaperGateway } from "../src/paper-gateway";
 
 // Tiêu chí P6 (ROADMAP.md): kill một worker → shard chuyển chủ không trùng lệnh; revoke phí → mọi bot
@@ -2440,6 +2443,8 @@ describe("engine", () => {
         .update(botRuntime)
         .set({ state: { ...st, ledger: { ...st.ledger, position: "2", avgCost: "100" } } })
         .where(eq(botRuntime.botId, botId));
+      // Vị thế thật trên SoDEX khớp sổ cái: Stop đóng theo vị thế thật (DEC-435).
+      gw.perpsPositions.set("BTC-USD", { size: "2", entryPrice: "100" });
       await e.stop();
       await db
         .update(bots)
@@ -2591,6 +2596,8 @@ describe("engine", () => {
         state: { ...st, volume: "200", ledger: { ...st.ledger, position: "2", avgCost: "100" } },
       })
       .where(eq(botRuntime.botId, botId));
+    // Vị thế thật trên SoDEX khớp sổ cái: Stop đóng theo vị thế thật (DEC-435).
+    gw.perpsPositions.set("BTC-USD", { size: "2", entryPrice: "100" });
     await e.stop();
     await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
     const e2 = makeEngine(gw, "settle2");
@@ -2677,6 +2684,8 @@ describe("engine", () => {
       .update(botRuntime)
       .set({ state: { ...st, ledger: { ...st.ledger, position: "2", avgCost: "100" } } })
       .where(eq(botRuntime.botId, botId));
+    // Vị thế thật trên SoDEX khớp sổ cái: Stop đóng theo vị thế thật (DEC-435).
+    gw.perpsPositions.set("BTC-USD", { size: "2", entryPrice: "100" });
     await e.stop();
     await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
     const e2 = makeEngine(gw, "fair2");
@@ -2807,6 +2816,9 @@ describe("engine", () => {
         .set({ state: { ...st, ledger: { ...st.ledger, position: "1", avgCost: "100" } } })
         .where(eq(botRuntime.botId, rt.botId));
     }
+    // Hai bot cùng market, vị thế thật 2 = tổng hai sổ cái: mỗi bot đóng đúng sổ cái của nó (1), vị thế thật chỉ để kẹp
+    // (DEC-435 B1).
+    gw.perpsPositions.set("BTC-USD", { size: "2", entryPrice: "100" });
     await e.stop();
     await db
       .update(bots)
@@ -2824,6 +2836,7 @@ describe("engine", () => {
     const closes = () => gw.received.filter((o) => o.tag === "close");
     expect(closes()).toHaveLength(2);
     expect(new Set(closes().map((o) => o.clOrdID)).size).toBe(2);
+    expect(closes().map((o) => o.quantity)).toEqual(["1", "1"]);
     const sent = await db
       .select()
       .from(orders)
@@ -8232,6 +8245,8 @@ describe("lease checks keep saved state and orders in step (DEC-302 review)", ()
       .update(botRuntime)
       .set({ state: { ...st, ledger: { ...st.ledger, position: "2", avgCost: "100" } } })
       .where(eq(botRuntime.botId, botId));
+    // Vị thế thật trên SoDEX khớp sổ cái: Stop đóng theo vị thế thật (DEC-435).
+    gw.perpsPositions.set(market, { size: "2", entryPrice: "100" });
     // Nạp lại runner với sổ cái mới: engine mới cùng worker sau khi engine cũ dừng.
     await f.e.stop();
     await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
@@ -8258,7 +8273,8 @@ describe("lease checks keep saved state and orders in step (DEC-302 review)", ()
     // Không ghi dòng lệnh đóng nào: lần sau gửi mới, không bị unique chặn.
     expect((await ordersOf(botId)).filter((o) => o.tag === "close")).toHaveLength(0);
     ctl.restore();
-    clock += 1;
+    // Lần kiểm tra cuối kế tiếp của Stop SoDEX sau SODEX_FINAL_CHECK_MS (DEC-435).
+    clock += 5_000;
     await e.tick();
     expect(gw.received.filter((o) => o.tag === "close")).toEqual([
       expect.objectContaining({ side: "sell", quantity: "2", reduceOnly: true }),
@@ -9130,6 +9146,8 @@ describe("lost fills (DEC-303)", () => {
       .update(botRuntime)
       .set({ state: { ...st, ledger: { ...st.ledger, position: "2", avgCost: "100" } } })
       .where(eq(botRuntime.botId, botId));
+    // Vị thế thật trên SoDEX khớp sổ cái: Stop đóng theo vị thế thật (DEC-435).
+    gw.perpsPositions.set("BTC-USD", { size: "2", entryPrice: "100" });
     await e.stop();
     // Người dùng Stop + đóng vị thế khi stream vẫn chưa sẵn sàng: lệnh đóng vẫn đi.
     await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
@@ -13372,6 +13390,8 @@ describe("order book depth caps (DEC-402 (5), #590)", () => {
       .update(botRuntime)
       .set({ state: { ...st, ledger: { ...st.ledger, position: "3", avgCost: "100" } } })
       .where(eq(botRuntime.botId, botId));
+    // Vị thế thật trên SoDEX khớp sổ cái: Stop đóng theo vị thế thật (DEC-435).
+    gw.perpsPositions.set("ANT-USD", { size: "3", entryPrice: "100" });
     await e.stop();
     book = null;
     await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
@@ -13743,6 +13763,594 @@ describe("trading venue (DEC-421, #681)", () => {
   });
 });
 
+describe("SoDEX Stop with Close: reconciled ledger, clean book, no late orders (DEC-435, #719)", () => {
+  useCleanDb("stop_sodex_719");
+
+  /**
+   * SoDEX giả có danh sách lệnh mở (`openOrdersOf`): lệnh `open` trong `book` cộng lệnh mồ côi; huỷ `ok` gỡ khỏi sổ.
+   * `listsStops = false`: như SoDEX nếu open orders KHÔNG trả stop loss gốc chưa kích hoạt (chưa xác minh trên mainnet).
+   */
+  class SweepGateway extends FakeGateway {
+    readonly openReads: string[] = [];
+    readonly orphans: { clOrdID: string; market: string; engine: "spot" | "perps" }[] = [];
+    constructor(readonly listsStops = true) {
+      super();
+    }
+    openOrdersOf(
+      _a: AccountRef,
+      q: { market: string; engine: "spot" | "perps" },
+    ): Promise<{ clOrdID: string; market: string; engine: "spot" | "perps" }[]> {
+      this.openReads.push(`${q.market}/${q.engine}`);
+      const live = this.received
+        .filter(
+          (o) =>
+            o.market === q.market &&
+            o.engine === q.engine &&
+            this.book.get(o.clOrdID)?.status === "open" &&
+            (this.listsStops || !o.tag.endsWith(":sl")),
+        )
+        .map((o) => ({ clOrdID: o.clOrdID, market: o.market, engine: o.engine }));
+      return Promise.resolve([...live, ...this.orphans.filter((o) => o.market === q.market)]);
+    }
+    override cancel(a: AccountRef, list: readonly { clOrdID: string }[]): Promise<CancelResult[]> {
+      return super.cancel(a, list).then((res) => {
+        for (const x of res) {
+          if (x.outcome !== "ok") continue;
+          const b = this.book.get(x.clOrdID);
+          if (b !== undefined && b.status !== "not_found")
+            this.book.set(x.clOrdID, { ...b, status: "cancelled" });
+          const i = this.orphans.findIndex((o) => o.clOrdID === x.clOrdID);
+          if (i >= 0) this.orphans.splice(i, 1);
+        }
+        return res;
+      });
+    }
+  }
+
+  const farmConfig = (market: string) => ({
+    market,
+    leverage: 5,
+    marginMode: "cross",
+    orderSizeMinUsd: "100",
+    orderSizeMaxUsd: "200",
+    minHoldSecs: 120,
+    maxHoldSecs: 180,
+    tpUsd: "0.5",
+    slPct: "5",
+    earlyProfitUsd: "0.15",
+    maxLoss: "20",
+  });
+  async function seedFarm(market: string) {
+    const { eq } = await import("drizzle-orm");
+    const end = clock - (clock % 60_000);
+    await db
+      .insert(candles1m)
+      .values(
+        Array.from({ length: 30 }, (_, i) => {
+          const o = 100 * (1 + 0.0001 * i);
+          const c = 100 * (1 + 0.0001 * (i + 1));
+          return {
+            market,
+            ts: new Date(end - (30 - i) * 60_000),
+            open: o.toFixed(4),
+            high: (c * 1.0002).toFixed(4),
+            low: (o * 0.9998).toFixed(4),
+            close: c.toFixed(4),
+            volume: String(10 + i),
+          };
+        }),
+      )
+      .onConflictDoNothing();
+    const { botId, accountId } = await seedBot("running", {
+      strategy: "volume_farm",
+      market,
+      engine: "perps",
+      config: farmConfig(market),
+    });
+    const [b] = await db.select().from(bots).where(eq(bots.id, botId));
+    await db
+      .update(users)
+      .set({ volumeBots: true })
+      .where(eq(users.id, b?.userId ?? ""));
+    return { botId, accountId };
+  }
+  const farmEngine = (gw: FakeGateway, id: string, into: Db = db) =>
+    new Engine({
+      db: into,
+      redis: newRedis(),
+      gateway: gw,
+      workerId: id,
+      log,
+      now,
+      leaseTtlMs: 30_000,
+      shards: SHARDS,
+      rules: () => Promise.resolve(rules),
+      feeCheckMs: 0,
+      orderbook: () =>
+        Promise.resolve({ bid: "100", ask: "100.05", bidNotional: "50000", askNotional: "40000" }),
+    });
+  async function entryOf(e: Engine, gw: FakeGateway) {
+    for (let i = 0; i < 20 && !gw.received.some((o) => /^vf:\d+:in:/.test(o.tag)); i += 1) {
+      await e.tick();
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const entry = gw.received.find((o) => /^vf:\d+:in:/.test(o.tag));
+    if (entry === undefined) throw new Error("no Volume Farm entry was placed");
+    return entry;
+  }
+  const fill = (quantity: string, price: string): OrderTrade => ({
+    tradeId: 70_000n + BigInt(Math.floor(Math.random() * 1e12)),
+    price,
+    quantity,
+    fee: "0.01",
+    builderFee: "0.001",
+    isMaker: true,
+    at: clock,
+  });
+  const ordersOf = async (botId: string) => {
+    const { eq } = await import("drizzle-orm");
+    return db.select().from(orders).where(eq(orders.botId, botId));
+  };
+  const decisionsOf = async (botId: string) => {
+    const { eq } = await import("drizzle-orm");
+    return (await db.select().from(botEvents).where(eq(botEvents.botId, botId))).map(
+      (x) => x.decision,
+    );
+  };
+  async function stopUntilDone(e: Engine, botId: string) {
+    for (let i = 0; i < 15 && (await botState(botId))?.state !== "stopped"; i += 1) {
+      clock += 6_000;
+      await e.tick();
+    }
+  }
+  /** Bot Volume Farm có vị thế (lệnh vào khớp, fill đã vào sổ cái) và vị thế thật `real` trên "SoDEX". */
+  async function farmWithPosition(
+    gw: FakeGateway,
+    M: string,
+    id: string,
+    real: (q: string) => string,
+  ) {
+    const { botId, accountId } = await seedFarm(M);
+    const e = farmEngine(gw, id);
+    const entry = await entryOf(e, gw);
+    const price = entry.price ?? "100";
+    const signed = entry.side === "buy" ? entry.quantity : `-${entry.quantity}`;
+    gw.book.set(entry.clOrdID, {
+      status: "filled",
+      filledQty: entry.quantity,
+      avgPrice: price,
+      orderId: 79n,
+    });
+    gw.trades.set(entry.clOrdID, [fill(entry.quantity, price)]);
+    gw.perpsPositions.set(M, { size: real(signed), entryPrice: price });
+    await e.onFill(accountId, entry.clOrdID, entry.quantity, price, "0", clock);
+    return { botId, accountId, e, entry, signed };
+  }
+
+  it("sizes the close from the reconciled ledger, clamped by the real position (PM, B1)", () => {
+    expect(clampStopClose("2", "2")).toEqual({ size: "2", mismatch: false });
+    expect(clampStopClose("2", "5")).toEqual({ size: "2", mismatch: true });
+    expect(clampStopClose("2", "1.5")).toEqual({ size: "1.5", mismatch: true });
+    expect(clampStopClose("-3", "-1")).toEqual({ size: "-1", mismatch: true });
+    expect(clampStopClose("2", "-2")).toEqual({ size: "0", mismatch: true });
+    expect(clampStopClose("2", "0")).toEqual({ size: "0", mismatch: true });
+    expect(clampStopClose("0", "4")).toEqual({ size: "0", mismatch: true });
+    expect(clampStopClose("0", "0")).toEqual({ size: "0", mismatch: false });
+  });
+
+  it("closes once the entry fill is reconciled when Stop runs before the fill is booked, and sends no stop loss after Stop (#719)", async () => {
+    const { eq } = await import("drizzle-orm");
+    const M = "XRP-USD";
+    const gw = new SweepGateway();
+    const { botId } = await seedFarm(M);
+    const e = farmEngine(gw, "stop-719-a");
+    const entry = await entryOf(e, gw);
+    const qty = entry.quantity;
+    const price = entry.price ?? "100";
+    // T+0: lệnh vào khớp trên SoDEX; user stream chưa báo, lịch sử REST còn trễ (lookup vẫn thấy `open`).
+    gw.trades.set(entry.clOrdID, [fill(qty, price)]);
+    gw.perpsPositions.set(M, { size: entry.side === "buy" ? qty : `-${qty}`, entryPrice: price });
+    // Người dùng bấm Stop + "Close the position at market"; huỷ lệnh vào gặp OrderNotFound.
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    gw.cancelOutcome = "not_found";
+    clock += 6_000;
+    const sentBefore = gw.received.length;
+    await e.tick();
+    // v2.26.0 kết thúc Stop ở đây, không lệnh đóng. Nay: chờ đối soát lệnh vào.
+    expect((await botState(botId))?.state).toBe("stopping");
+    expect(gw.received.filter((o) => o.tag === "close")).toEqual([]);
+    // Lịch sử REST bắt kịp: lệnh vào đã khớp.
+    gw.book.set(entry.clOrdID, { status: "filled", filledQty: qty, avgPrice: price, orderId: 77n });
+    gw.cancelOutcome = "ok";
+    await stopUntilDone(e, botId);
+    expect((await botState(botId))?.state).toBe("stopped");
+    const close = gw.received.filter((o) => o.tag === "close");
+    expect(close).toHaveLength(1);
+    expect(close[0]).toMatchObject({
+      market: M,
+      side: entry.side === "buy" ? "sell" : "buy",
+      quantity: qty,
+      reduceOnly: true,
+    });
+    // Fill muộn của lệnh vào tới chiến lược khi bot đang dừng: không lệnh nào của chiến lược (kể cả stop loss gốc) đi.
+    expect(gw.received.slice(sentBefore).map((o) => o.tag)).toEqual(["close"]);
+    expect((await ordersOf(botId)).find((o) => o.clOrdId === entry.clOrdID)?.status).toBe("filled");
+    expect(gw.openReads).toContain(`${M}/perps`);
+    expect((await botState(botId))?.needsAttention).toBe(false);
+    await e.stop();
+  });
+
+  it.each([
+    { listsStops: true, M: "LTC-USD" },
+    { listsStops: false, M: "LINK-USD" },
+  ])(
+    "cancels a stop loss that was in flight when Stop started (open orders list stops: $listsStops)",
+    async ({ listsStops, M }) => {
+      const { eq } = await import("drizzle-orm");
+      const gw = new SweepGateway(listsStops);
+      const { botId, accountId } = await seedFarm(M);
+      const e = farmEngine(gw, `stop-719-b-${String(listsStops)}`);
+      const entry = await entryOf(e, gw);
+      const qty = entry.quantity;
+      const price = entry.price ?? "100";
+      gw.book.set(entry.clOrdID, {
+        status: "filled",
+        filledQty: qty,
+        avgPrice: price,
+        orderId: 78n,
+      });
+      gw.trades.set(entry.clOrdID, [fill(qty, price)]);
+      gw.perpsPositions.set(M, { size: entry.side === "buy" ? qty : `-${qty}`, entryPrice: price });
+      // Fill của lệnh vào tới khi bot còn chạy: chiến lược gửi stop loss gốc, lần gửi bị giữ (đang bay tới SoDEX).
+      let release = (): void => undefined;
+      gw.hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const filling = e.onFill(accountId, entry.clOrdID, qty, price, "0", clock);
+      // `hold` về null khi lần gửi bị giữ đã bắt đầu (đọc qua hàm để TypeScript không thu hẹp kiểu).
+      const holding = (): Promise<void> | null => gw.hold;
+      for (let i = 0; i < 100 && holding() !== null; i += 1)
+        await new Promise((r) => setTimeout(r, 10));
+      expect(holding()).toBeNull();
+      const sl = (await ordersOf(botId)).find((o) => /^vf:\d+:sl$/.test(o.tag));
+      expect(sl?.status).toBe("unknown");
+      await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+      clock += 1_000;
+      await e.tick();
+      expect((await botState(botId))?.state).toBe("stopping");
+      expect(gw.received.filter((o) => o.tag === "close")).toEqual([]);
+      release();
+      await filling;
+      expect(gw.book.get(sl?.clOrdId ?? "")?.status).toBe("open");
+      await stopUntilDone(e, botId);
+      expect((await botState(botId))?.state).toBe("stopped");
+      // Stop loss bị huỷ theo dòng `orders` (huỷ theo clOrdID), dù open orders có liệt kê nó hay không.
+      expect(gw.cancelled).toContain(sl?.clOrdId);
+      expect(gw.book.get(sl?.clOrdId ?? "")?.status).toBe("cancelled");
+      expect((await ordersOf(botId)).find((o) => o.id === sl?.id)?.status).toBe("cancelled");
+      const close = gw.received.filter((o) => o.tag === "close");
+      expect(close).toHaveLength(1);
+      expect(close[0]?.quantity).toBe(qty);
+      await e.stop();
+    },
+  );
+
+  it("never sends a stop loss whose step read `running` before Stop started and sends after it (late branch)", async () => {
+    const { eq } = await import("drizzle-orm");
+    const M = "DOGE-USD";
+    const gw = new SweepGateway();
+    // Giữ lần ghi dòng `orders` kế tiếp (stop loss của bước chiến lược) tới khi Stop đã chạy xong.
+    let open = (): void => undefined;
+    const gate: { armed: Promise<void> | null; reached: boolean } = { armed: null, reached: false };
+    type Fn = (...a: unknown[]) => unknown;
+    const wrapTx = (tx: Db): Db =>
+      new Proxy(tx, {
+        get(t, p) {
+          const v: unknown = Reflect.get(t, p);
+          if (p === "insert")
+            return (table: unknown) => {
+              const g = gate.armed;
+              if (table !== orders || g === null) return (v as Fn).call(t, table);
+              gate.armed = null;
+              return {
+                values: (rows: unknown) => ({
+                  onConflictDoNothing: () => ({
+                    returning: (sel: unknown) => {
+                      gate.reached = true;
+                      return g.then(() =>
+                        t
+                          .insert(orders)
+                          .values(rows as typeof orders.$inferInsert)
+                          .onConflictDoNothing()
+                          .returning(sel as { clOrdId: typeof orders.clOrdId }),
+                      );
+                    },
+                  }),
+                }),
+              };
+            };
+          return typeof v === "function" ? (v as Fn).bind(t) : v;
+        },
+      });
+    const gated = new Proxy(db, {
+      get(t, p) {
+        const v: unknown = Reflect.get(t, p);
+        if (p === "transaction")
+          return (cb: (tx: Db) => Promise<unknown>) => t.transaction((tx) => cb(wrapTx(tx as Db)));
+        return typeof v === "function" ? (v as Fn).bind(t) : v;
+      },
+    });
+    const { botId, accountId } = await seedFarm(M);
+    const e = farmEngine(gw, "stop-719-late", gated);
+    const entry = await entryOf(e, gw);
+    const qty = entry.quantity;
+    const price = entry.price ?? "100";
+    gw.book.set(entry.clOrdID, { status: "filled", filledQty: qty, avgPrice: price, orderId: 81n });
+    gw.trades.set(entry.clOrdID, [fill(qty, price)]);
+    gw.perpsPositions.set(M, { size: entry.side === "buy" ? qty : `-${qty}`, entryPrice: price });
+    gate.armed = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    // Bot còn `running`: bước chiến lược của fill qua cổng trạng thái rồi dừng ở lần ghi stop loss.
+    const filling = e.onFill(accountId, entry.clOrdID, qty, price, "0", clock);
+    for (let i = 0; i < 100 && !gate.reached; i += 1) await new Promise((r) => setTimeout(r, 10));
+    expect(gate.reached).toBe(true);
+    // Người dùng Stop + Close; Stop chạy hết trong lúc bước kia còn chờ.
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    await stopUntilDone(e, botId);
+    expect((await botState(botId))?.state).toBe("stopped");
+    open();
+    await filling;
+    expect(gw.received.filter((o) => o.tag.endsWith(":sl"))).toEqual([]);
+    const sl = (await ordersOf(botId)).find((o) => /^vf:\d+:sl$/.test(o.tag));
+    expect(sl).toMatchObject({ status: "rejected", rejectCode: "BOT_NOT_RUNNING" });
+    expect(gw.received.filter((o) => o.tag === "close")).toHaveLength(1);
+    await e.stop();
+  });
+
+  it("keeps stopping while SoDEX still lists an order DeskLabs thinks ended, cancels it and flags the bot (S5)", async () => {
+    const { eq } = await import("drizzle-orm");
+    const M = "BCH-USD";
+    const gw = new SweepGateway();
+    const { botId } = await seedFarm(M);
+    const e = farmEngine(gw, "stop-719-c");
+    const entry = await entryOf(e, gw);
+    // Stop loss của bot vẫn nằm sổ SoDEX, DeskLabs đã ghi nó là `cancelled` (như prod v2.26.0).
+    const ghost = `${clOrdPrefix(botId)}1-ghost-0`;
+    gw.orphans.push({ clOrdID: ghost, market: M, engine: "perps" });
+    await db.update(bots).set({ state: "stopping", closeOnStop: false }).where(eq(bots.id, botId));
+    await e.tick();
+    expect(gw.cancelled).toContain(entry.clOrdID);
+    expect(gw.cancelled).toContain(ghost);
+    expect((await botState(botId))?.state).toBe("stopping");
+    await stopUntilDone(e, botId);
+    expect((await botState(botId))?.state).toBe("stopped");
+    expect(gw.orphans).toEqual([]);
+    expect((await botState(botId))?.needsAttention).toBe(true);
+    expect(await decisionsOf(botId)).toContain("Cancelled an order DeskLabs had lost track of");
+    expect((await teamIncidents(botId)).map((x) => x.kind)).toContain("orphan_cancelled");
+    await e.stop();
+  });
+
+  it("stays stopping while the position can't be read, then gives up after STOP_GIVE_UP_MS with no close (B2)", async () => {
+    const { eq } = await import("drizzle-orm");
+    const M = "ETC-USD";
+    const gw = new SweepGateway();
+    const { botId, e } = await farmWithPosition(gw, M, "stop-719-d", (q) => q);
+    gw.positionError = new Error("RATE_LIMITED");
+    const before = gw.received.length;
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    for (let i = 0; i < 3; i += 1) {
+      clock += 6_000;
+      await e.tick();
+    }
+    expect((await botState(botId))?.state).toBe("stopping");
+    expect(gw.received.slice(before).filter((o) => o.tag === "close")).toEqual([]);
+    clock += STOP_GIVE_UP_MS;
+    await stopUntilDone(e, botId);
+    const b = await botState(botId);
+    expect(b?.state).toBe("stopped");
+    expect(b?.needsAttention).toBe(true);
+    // Không bao giờ đóng mù.
+    expect(gw.received.slice(before).filter((o) => o.tag === "close")).toEqual([]);
+    expect(await decisionsOf(botId)).toContain("Couldn't confirm the stop");
+    expect((await teamIncidents(botId)).map((x) => x.kind)).toContain("close_failed");
+    await e.stop();
+  });
+
+  it("gives up at once when the API key can't sign the cancel (B2)", async () => {
+    const { eq } = await import("drizzle-orm");
+    const M = "AVAX-USD";
+    const gw = new (class extends SweepGateway {
+      broken = false;
+      override cancel(a: AccountRef, list: readonly { clOrdID: string }[]) {
+        return this.broken
+          ? Promise.reject(new NotSentError("key_unusable"))
+          : super.cancel(a, list);
+      }
+    })();
+    const { botId } = await seedFarm(M);
+    const e = farmEngine(gw, "stop-719-key");
+    await entryOf(e, gw);
+    gw.broken = true;
+    await db.update(bots).set({ state: "stopping", closeOnStop: false }).where(eq(bots.id, botId));
+    clock += 1_000;
+    await e.tick();
+    const b = await botState(botId);
+    expect(b?.state).toBe("stopped");
+    expect(b?.needsAttention).toBe(true);
+    expect(await decisionsOf(botId)).toContain("Couldn't confirm the stop");
+    await e.stop();
+  });
+
+  it("closes only the bot's ledger when SoDEX shows more (manual position), and flags the difference (B1)", async () => {
+    const { eq } = await import("drizzle-orm");
+    const gw = new SweepGateway();
+    const { botId, e, entry } = await farmWithPosition(gw, "NEAR-USD", "stop-719-b1", (q) =>
+      dec(q).mul(3).toString(),
+    );
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    await stopUntilDone(e, botId);
+    expect((await botState(botId))?.state).toBe("stopped");
+    const close = gw.received.filter((o) => o.tag === "close");
+    expect(close).toHaveLength(1);
+    expect(close[0]?.quantity).toBe(entry.quantity);
+    expect((await botState(botId))?.needsAttention).toBe(true);
+    expect(await decisionsOf(botId)).toContain("Position differs from SoDEX");
+    await e.stop();
+  });
+
+  it("sends no close when SoDEX shows the opposite side (B1)", async () => {
+    const { eq } = await import("drizzle-orm");
+    const gw = new SweepGateway();
+    const { botId, e } = await farmWithPosition(gw, "ATOM-USD", "stop-719-b1-opp", (q) =>
+      dec(q).neg().toString(),
+    );
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    await stopUntilDone(e, botId);
+    expect((await botState(botId))?.state).toBe("stopped");
+    expect(gw.received.filter((o) => o.tag === "close")).toEqual([]);
+    expect((await botState(botId))?.needsAttention).toBe(true);
+    await e.stop();
+  });
+
+  it("flags a Stop close that only partly filled (S4)", async () => {
+    const { eq } = await import("drizzle-orm");
+    const gw = new SweepGateway();
+    const { botId, e } = await farmWithPosition(gw, "FIL-USD", "stop-719-s4", (q) => q);
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    await stopUntilDone(e, botId);
+    expect((await botState(botId))?.state).toBe("stopped");
+    const close = gw.received.find((o) => o.tag === "close");
+    if (close === undefined) throw new Error("no close order");
+    // IOC đóng chỉ khớp phần nhỏ nhất rồi hết hạn.
+    gw.book.set(close.clOrdID, {
+      status: "cancelled",
+      filledQty: "0.0001",
+      avgPrice: "100",
+      orderId: 82n,
+    });
+    gw.trades.set(close.clOrdID, [fill("0.0001", "100")]);
+    for (
+      let i = 0;
+      i < 5 && !(await decisionsOf(botId)).includes("Close order only partly filled");
+      i += 1
+    ) {
+      clock += 6_000;
+      await e.tick();
+    }
+    expect(await decisionsOf(botId)).toContain("Close order only partly filled");
+    expect((await botState(botId))?.needsAttention).toBe(true);
+    await e.stop();
+  });
+
+  it("reads open orders per market × engine the bot traded: Funding Arb spot and perp legs (S3)", async () => {
+    const { eq } = await import("drizzle-orm");
+    const gw = new SweepGateway();
+    const { botId } = await seedBot("running", {
+      strategy: "funding_arb",
+      market: "BTC-USD",
+      engine: "spot+perps",
+      config: {
+        asset: "BTC",
+        spotMarket: "vBTC_vUSDC",
+        perpMarket: "BTC-USD",
+        leverage: 1,
+        investment: "1000",
+        enterFundingPct: "0.005",
+        exitFundingPct: "0",
+        maxGapPct: "0.5",
+        minMarginRatioPct: "30",
+        maxLoss: "100",
+      },
+    });
+    await db.insert(fundingRates).values(
+      [1, 2, 3].map((h) => ({
+        market: "BTC-USD",
+        fundingTime: new Date(clock - h * 8 * 3_600_000),
+        rate: "0.0001",
+      })),
+    );
+    const e = makeEngine(gw, "stop-719-arb");
+    await e.tick();
+    await e.onPrice("vBTC_vUSDC", "100", clock);
+    await e.onPrice("BTC-USD", "100", clock);
+    await e.onFunding("BTC-USD", "0.0001", clock);
+    expect(gw.received.map((o) => o.tag)).toEqual(["arb:1:open:spot", "arb:1:open:perp"]);
+    await db.update(bots).set({ state: "stopping", closeOnStop: false }).where(eq(bots.id, botId));
+    await stopUntilDone(e, botId);
+    expect((await botState(botId))?.state).toBe("stopped");
+    expect(new Set(gw.openReads)).toEqual(new Set(["vBTC_vUSDC/spot", "BTC-USD/perps"]));
+    await e.stop();
+  });
+
+  describe("native stop not found on SoDEX (S1, S2)", () => {
+    async function nativeStop(id: string, sodexOrderId: bigint) {
+      const gw = new FakeGateway();
+      const { botId, accountId } = await seedBot("running");
+      const e = makeEngine(gw, id);
+      await e.tick();
+      const stopId = `stop-${String(Math.random())}`;
+      await db.insert(orders).values({
+        botId,
+        sodexAccountId: accountId,
+        clOrdId: stopId,
+        market: "BTC-USD",
+        engine: "perps",
+        side: "sell",
+        type: "market",
+        timeInForce: "IOC",
+        size: "1",
+        status: "open",
+        reduceOnly: true,
+        tag: "vf:1:sl",
+        epoch: 1,
+        submittedAt: new Date(clock - 10_000),
+        sodexOrderId,
+      });
+      const statusOf = async () =>
+        (await ordersOf(botId)).find((o) => o.clOrdId === stopId)?.status;
+      return { gw, botId, e, statusOf };
+    }
+
+    it("is not recorded cancelled while the real position is open; recorded once it is flat", async () => {
+      const { eq } = await import("drizzle-orm");
+      const { gw, botId, e, statusOf } = await nativeStop("stop-719-e", 911n);
+      gw.perpsPositions.set("BTC-USD", { size: "1", entryPrice: "100" });
+      for (let i = 0; i < 3; i += 1) {
+        clock += 6_000;
+        await e.tick();
+      }
+      expect(await statusOf()).toBe("open");
+      // Vị thế về 0: SoDEX đã tự huỷ stop (DEC-119), giờ mới ghi `cancelled`.
+      gw.perpsPositions.delete("BTC-USD");
+      for (let i = 0; i < 3 && (await statusOf()) === "open"; i += 1) {
+        clock += 6_000;
+        await e.tick();
+      }
+      expect(await statusOf()).toBe("cancelled");
+      await e.stop();
+      await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+    });
+
+    it("becomes unknown with Needs attention after NATIVE_STOP_MISSING.tries lookups while the position stays open", async () => {
+      const { eq } = await import("drizzle-orm");
+      const { gw, botId, e, statusOf } = await nativeStop("stop-719-f", 912n);
+      gw.perpsPositions.set("BTC-USD", { size: "1", entryPrice: "100" });
+      // Mỗi lệnh mở được tra mỗi OPEN_CHECK_MS (15 s).
+      for (let i = 0; i < NATIVE_STOP_MISSING.tries + 3 && (await statusOf()) === "open"; i += 1) {
+        clock += 16_000;
+        await e.tick();
+      }
+      expect(await statusOf()).toBe("unknown");
+      expect((await botState(botId))?.needsAttention).toBe(true);
+      expect(await decisionsOf(botId)).toContain("Stop loss not found");
+      await e.stop();
+      await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+    });
+  });
+});
+
 describe("hedge (#712)", () => {
   const must = <T>(v: T | undefined): T => {
     if (v === undefined) throw new Error("missing");
@@ -13879,8 +14487,9 @@ describe("hedge (#712)", () => {
     expect((await botState(botId))?.state).toBe("stopping");
     expect(mine(gw, botId).filter((o) => o.tag === "close")).toEqual([]);
     gw.positionError = null;
+    // Lần kiểm tra sổ sạch kế tiếp của Stop SoDEX (DEC-435) chỉ chạy sau SODEX_FINAL_CHECK_MS.
     for (let i = 0; i < 4 && (await botState(botId))?.state !== "stopped"; i += 1) {
-      clock += 1_000;
+      clock += 6_000;
       await e.tick();
     }
     const closes = mine(gw, botId).filter((o) => o.tag === "close");
