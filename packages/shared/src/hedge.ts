@@ -96,6 +96,13 @@ export const hedgeConfigSchema = z
     ).default(HEDGE_LIMITS.marginGuardPct.default),
   })
   .superRefine((c, ctx) => {
+    // Giai đoạn 3 (DEC-433) mới mở `two_exchanges`: tới lúc đó schema chặn luôn, không để bot được tạo rồi mới pause.
+    if (c.mode === HedgeMode.twoExchanges)
+      ctx.addIssue({
+        code: "custom",
+        path: ["mode"],
+        message: "Two exchanges is not available yet.",
+      });
     if (c.mode === HedgeMode.oneExchange) {
       if (c.marketB === undefined || c.marketB.length === 0)
         ctx.addIssue({ code: "custom", path: ["marketB"], message: "Required." });

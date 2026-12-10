@@ -42,9 +42,12 @@ describe("hedge config schema (S14)", () => {
     ]);
   });
 
-  it("takes one market in two_exchanges", () => {
-    expect(issues({ ...base, mode: "two_exchanges", marketB: undefined })).toEqual([]);
+  it("refuses two_exchanges until phase 3, and takes one market there", () => {
+    expect(issues({ ...base, mode: "two_exchanges", marketB: undefined })).toEqual([
+      "mode: Two exchanges is not available yet.",
+    ]);
     expect(issues({ ...base, mode: "two_exchanges" })).toEqual([
+      "mode: Two exchanges is not available yet.",
       "marketB: Leave empty: both exchanges use the same market.",
     ]);
   });

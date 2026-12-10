@@ -101,6 +101,8 @@ export interface HedgeProtection {
   tpId: string | null;
   tpPrice: string | null;
   tpQty: string | null;
+  /** Sàn đã từ chối TP của leg trong vòng này: không đặt lại (tránh vòng lặp từ chối), đã bật Needs attention. */
+  tpRefused: boolean;
 }
 
 export interface HedgeRound {
@@ -139,6 +141,11 @@ export interface HedgeState {
   /** Tổng volume đã khớp (USDC, cả 2 leg, vào và ra). */
   volume: string;
   closeAttempt: number;
+  /**
+   * Bộ đếm lệnh không bao giờ reset (kể cả qua Resume và lần áp version): mọi tag của phần vào / ra, trim, lệnh đóng mang
+   * `:n<seq>`, nên clOrdID không bao giờ trùng một lệnh cũ (engine bỏ lệnh trùng id mà không báo).
+   */
+  orderSeq: number;
   /** Sau khi unwinding xong: null = vòng mới, còn lại = pause. */
   after: StrategyAction | null;
   /** Lý do kết thúc vòng sớm (bảng Rounds). */
@@ -172,6 +179,7 @@ const noProt = (): HedgeProtection => ({
   tpId: null,
   tpPrice: null,
   tpQty: null,
+  tpRefused: false,
 });
 
 export function initialHedgeState(): HedgeState {
@@ -195,6 +203,7 @@ export function initialHedgeState(): HedgeState {
     orders: {},
     volume: "0",
     closeAttempt: 0,
+    orderSeq: 0,
     after: null,
     endedWhy: null,
     roundBase: null,
@@ -207,6 +216,24 @@ export function initialHedgeState(): HedgeState {
 
 type R = StepResult<HedgeState>;
 const none = (s: HedgeState): R => ({ actions: [], state: s });
+
+/** Tag duy nhất cho lệnh mới: `body` + `:n<orderSeq>`, rồi tăng bộ đếm. */
+function uniqueTag(s: HedgeState, body: string): { tag: string; state: HedgeState } {
+  const seq = s.orderSeq + 1;
+  return { tag: `${body}:n${String(seq)}`, state: { ...s, orderSeq: seq } };
+}
+
+/** SL / TP đang theo dõi của hai leg (giữ trên sàn khi pause). */
+function protIds(s: HedgeState): string[] {
+  return LEGS.flatMap((leg) => [s.prot[leg].slId, s.prot[leg].tpId]).filter(
+    (id): id is string => id !== null,
+  );
+}
+
+/** Leg còn lệnh SL / TP (cũ hoặc hiện tại) chưa kết thúc: chưa đặt bản mới tới khi bản cũ kết thúc. */
+function protLive(s: HedgeState, leg: HedgeLeg, role: "sl" | "tp"): boolean {
+  return Object.values(s.orders).some((o) => o.leg === leg && o.role === role && !o.ended);
+}
 
 /* ------------------------------------------------------ Tiện ích ------------------------------------------------------ */
 
@@ -400,7 +427,8 @@ function startSlice(
     if (dir === "in") {
       const qty = roundQty(dec(usdc).div(price), rules);
       if (!meetsMinimum(price, qty, rules)) {
-        const cancelled = cancelAllLive(s, at);
+        // Giữ SL / TP trên sàn (vừa đặt ở `sliceDone`): bot pause, guards không chạy, leg mở vẫn cần stop.
+        const cancelled = cancelAllLive(s, at, protIds(s));
         return halt(
           cancelled.state,
           ReasonCode.orderRejected,
@@ -475,7 +503,12 @@ function placeTry(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): 
     const side = sl.dir === "in" ? openSide(state, leg) : closeSide(state, leg);
     const price = passivePrice(state, market, side, rules);
     if (price === null) continue;
-    const tag = `hg:${String(state.round)}:${sl.dir}${String(sl.index)}:${leg}:t${String(tries)}`;
+    const named = uniqueTag(
+      state,
+      `hg:${String(state.round)}:${sl.dir}${String(sl.index)}:${leg}:t${String(tries)}`,
+    );
+    state = named.state;
+    const tag = named.tag;
     const order: OrderIntent = {
       clOrdID: clOrdId(ctx.botId, ctx.version, tag),
       market,
@@ -617,7 +650,8 @@ function exhausted(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number):
     const all = dec(sl.filled[other(big)]).isZero();
     const closeQty = all ? roundQty(filledQty, rules) : roundQty(qty, rules);
     if (dec(closeQty).gt(0) && (all || meetsMinimum(price, closeQty, rules))) {
-      const tag = `hg:${String(s.round)}:in${String(sl.index)}:trim:${big}`;
+      const named = uniqueTag(s, `hg:${String(s.round)}:in${String(sl.index)}:trim:${big}`);
+      const tag = named.tag;
       const order: OrderIntent = {
         clOrdID: clOrdId(ctx.botId, ctx.version, tag),
         market,
@@ -630,7 +664,7 @@ function exhausted(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number):
         tag,
       };
       const state = track(
-        { ...s, slice: { ...sl, orders: [order.clOrdID], trimming: true } },
+        { ...named.state, slice: { ...sl, orders: [order.clOrdID], trimming: true } },
         order.clOrdID,
         { leg: big, role: "trim", side: order.side, qty: closeQty, round: s.round },
       );
@@ -647,10 +681,13 @@ function exhausted(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number):
       };
     }
   }
+  const gap = hedgeAmount(excess);
   return afterEntry(c, { ...s, slice: null }, ctx, at, {
     type: "log",
     decision: head,
-    why: "Cancelled open orders on both legs. Both legs are the same size.",
+    why: excess.isZero()
+      ? "Cancelled open orders on both legs. Both legs are the same size."
+      : `Cancelled open orders on both legs. The legs differ by ${gap}, below the minimum order, so the bot kept them.`,
   });
 }
 
@@ -794,7 +831,7 @@ function protect(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
     );
     const p = state.prot[leg];
     let next = { ...p };
-    if (p.slId === null) {
+    if (p.slId === null && !protLive(state, leg, "sl")) {
       state = { ...state, protSeq: state.protSeq + 1 };
       // Tag kết thúc bằng `:sl` để engine nhận ra stop gốc (DEC-118).
       const tag = `hg:${String(state.round)}:${leg}:p${String(state.protSeq)}:sl`;
@@ -819,7 +856,7 @@ function protect(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
         round: state.round,
       });
       next = { ...next, slId: order.clOrdID, slPrice: sl };
-    } else if (p.slPrice !== sl) {
+    } else if (p.slId !== null && p.slPrice !== sl) {
       // Stop gốc đóng toàn bộ vị thế lúc kích hoạt: chỉ cần dời giá.
       actions.push({ type: "modifyStop", clOrdID: p.slId, stopPrice: sl });
       next = { ...next, slPrice: sl };
@@ -831,12 +868,14 @@ function protect(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
         ...state,
         orders: { ...state.orders, [next.slId]: { ...slRec, qty: qty.toString() } },
       };
-    if (p.tpId === null || p.tpPrice !== tp || p.tpQty !== qty.toString()) {
-      if (p.tpId !== null) {
-        const cancelled = cancelOrders(state, [p.tpId], at);
-        actions.push(...cancelled.actions);
-        state = cancelled.state;
-      }
+    if (p.tpId !== null && (p.tpPrice !== tp || p.tpQty !== qty.toString())) {
+      // Huỷ TP cũ trước; TP mới đặt khi huỷ đã được xác nhận (`orderEnded` / timer gọi lại `protect`), không bao giờ hai
+      // TP cùng lúc.
+      const cancelled = cancelOrders(state, [p.tpId], at);
+      actions.push(...cancelled.actions);
+      state = cancelled.state;
+      next = { ...next, tpId: null, tpPrice: null, tpQty: null };
+    } else if (p.tpId === null && !p.tpRefused && !protLive(state, leg, "tp")) {
       state = { ...state, protSeq: state.protSeq + 1 };
       const tag = `hg:${String(state.round)}:${leg}:p${String(state.protSeq)}:tp`;
       const order: OrderIntent = {
@@ -864,6 +903,15 @@ function protect(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
     state = { ...state, prot: { ...state.prot, [leg]: next } };
   }
   return { actions, state };
+}
+
+/**
+ * Đặt nốt SL / TP còn thiếu khi bản cũ đã kết thúc (huỷ được xác nhận): chỉ lúc đang vào / đang giữ. Lúc đóng theo phần
+ * TP đã được huỷ có chủ ý, nên không đặt lại.
+ */
+function reprotect(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R {
+  if (s.phase !== "entering" && s.phase !== "holding") return none(s);
+  return protect(c, s, ctx, at);
 }
 
 /* ------------------------------------------------- Đóng cả hai leg / dừng ------------------------------------------------- */
@@ -914,7 +962,12 @@ function placeCloses(c: HedgeConfig, s: HedgeState, ctx: StepContext, skip: Hedg
     if (qty.isZero()) continue;
     const pos = dec(state.ledgers[leg].position);
     const side: Side = pos.isPositive() ? "sell" : "buy";
-    const tag = `hg:${String(state.round)}:close:${leg}:${String(state.closeAttempt)}`;
+    const named = uniqueTag(
+      state,
+      `hg:${String(state.round)}:close:${leg}:${String(state.closeAttempt)}`,
+    );
+    state = named.state;
+    const tag = named.tag;
     const order: OrderIntent = {
       clOrdID: clOrdId(ctx.botId, ctx.version, tag),
       market,
@@ -1039,7 +1092,7 @@ function guards(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R 
       at,
       {
         type: "log",
-        decision: "Closed both legs: low margin",
+        decision: "Closed both legs: low margin.",
         why: `The ${market} ${word} got within ${c.marginGuardPct}% of its liquidation price. The bot closed both legs. Add funds on ${venueName(ctx)} yourself if you want to run again.`,
       },
       { type: "pause", reason: ReasonCode.insufficientBalance },
@@ -1125,8 +1178,8 @@ function checkMismatch(c: HedgeConfig, prev: HedgeState, ctx: StepContext, at: n
   return halt(
     { ...cancelled.state, mismatchStrikes: 0 },
     ReasonCode.hedgeLegsMismatch,
-    `${venueName(ctx)} shows ${mA} ${val(a)} ${word(a.size)}, ${mB} ${val(b)} ${word(b.size)}. The bot stopped new slices and needs you to check.`,
-    "Paused: legs don't match",
+    `${venueName(ctx)} shows ${mA} ${val(a)} ${word(a.size)}, ${mB} ${val(b)} ${word(b.size)}. The bot stopped new slices and needs you to check. Withdraw or transfer: never.`,
+    "Paused: legs don’t match.",
     cancelled.actions,
   );
 }
@@ -1141,12 +1194,17 @@ function onFill(
 ): R {
   const rec = s.orders[e.clOrdID];
   if (rec === undefined) return none(s);
-  const room = dec(rec.qty).sub(rec.filled);
+  // Stop gốc đóng cả vị thế trên sàn: fill của SL chỉ giới hạn bởi vị thế trong sổ cái, không bởi khối lượng ghi lúc đặt.
+  const room =
+    rec.role === "sl" ? dec(s.ledgers[rec.leg].position).abs() : dec(rec.qty).sub(rec.filled);
   const q = Decimal.min(room, e.quantity);
   if (!q.gt(0)) return none(s);
   const fee = q.lt(e.quantity) ? dec(e.fee).mul(q).div(e.quantity).toString() : e.fee;
   const filled = dec(rec.filled).add(q);
-  const ended = filled.gte(rec.qty);
+  const ended =
+    rec.role === "sl"
+      ? dec(s.ledgers[rec.leg].position).abs().sub(q).isZero()
+      : filled.gte(rec.qty);
   let state: HedgeState = {
     ...s,
     ledgers: { ...s.ledgers, [rec.leg]: applyFill(s.ledgers[rec.leg], rec.side, e.price, q, fee) },
@@ -1201,6 +1259,8 @@ function orderEnded(c: HedgeConfig, s: HedgeState, ctx: StepContext, id: string,
   }
   state = prune(state);
   if (state.phase === "unwinding") return unwindSettled(c, state, ctx, at);
+  if (rec !== undefined && (rec.role === "sl" || rec.role === "tp"))
+    return reprotect(c, state, ctx, at);
   const sl = state.slice;
   if (
     (state.phase === "entering" || state.phase === "exiting") &&
@@ -1244,10 +1304,11 @@ function onTimer(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
   switch (state.phase) {
     case "idle":
       return withActions(startRound(c, state, ctx, at));
-    case "holding":
+    case "holding": {
       if (state.holdUntil !== null && at >= state.holdUntil)
         return withActions(startExit(c, state, ctx, at));
-      return withActions(none(state));
+      return withActions(reprotect(c, state, ctx, at));
+    }
     case "entering":
     case "exiting": {
       const sl = state.slice;
@@ -1371,14 +1432,24 @@ function onReject(
     );
   if (rec.role === "tp") {
     const p = ended.prot[rec.leg];
-    const state =
-      p.tpId === e.clOrdID
-        ? {
-            ...ended,
-            prot: { ...ended.prot, [rec.leg]: { ...p, tpId: null, tpPrice: null, tpQty: null } },
-          }
-        : ended;
-    return { actions: [{ type: "log", decision: `Take profit on ${m} not set`, why }], state };
+    const state: HedgeState = {
+      ...ended,
+      prot: {
+        ...ended.prot,
+        [rec.leg]:
+          p.tpId === e.clOrdID
+            ? { ...p, tpId: null, tpPrice: null, tpQty: null, tpRefused: true }
+            : { ...p, tpRefused: true },
+      },
+    };
+    // SL vẫn bảo vệ leg; TP không đặt lại trong vòng này (tránh vòng lặp từ chối), người dùng xem qua Needs attention.
+    return {
+      actions: [
+        { type: "log", decision: `Take profit on ${m} not set`, why },
+        { type: "flag", needsAttention: true },
+      ],
+      state,
+    };
   }
   // Lệnh vào / ra một phần bị từ chối: tính như lần thử đó không khớp.
   const r = orderEnded(c, ended, ctx, e.clOrdID, e.at);
@@ -1433,6 +1504,7 @@ export function applyHedgeVersion(s: HedgeState): HedgeState | null {
     rounds: s.rounds,
     orders: s.orders,
     protSeq: s.protSeq,
+    orderSeq: s.orderSeq,
   };
 }
 
