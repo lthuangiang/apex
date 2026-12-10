@@ -3,7 +3,7 @@ import { dec, Decimal, type HedgeConfig, type HedgeLegView, type HedgeView } fro
 import { netPnl } from "../core/ledger";
 import type { MarketRules } from "../core/types";
 
-import { hedgeLiquidationPrice } from "./guards";
+import { hedgeLiquidationRoomPct } from "./guards";
 import type { HedgeLeg } from "./sides";
 
 import { HEDGE_ROUNDS_KEPT, hedgeMarketOf, type HedgeState } from ".";
@@ -34,6 +34,8 @@ export function hedgeView(
   c: HedgeConfig,
   s: HedgeState,
   rules: Readonly<Record<string, MarketRules | undefined>> | null,
+  /** Lúc state được ghi (ms), từ `bot_runtime.updated_at`; null khi không biết. */
+  stateAt: number | null = null,
 ): HedgeView {
   const legs: HedgeLegView[] = LEGS.map((leg) => {
     const market = hedgeMarketOf(c, leg);
@@ -44,24 +46,21 @@ export function hedgeView(
     const side = flat ? null : pos.isPositive() ? "long" : "short";
     const p = s.prot[leg];
     const r = rules?.[market];
-    // "To liquidation" (bản phác màn F): khoảng từ giá hiện tại tới giá thanh lý ước tính, % giá hiện tại. Khác
-    // `hedgeLiquidationRoomPct` (% khoảng lúc vào) mà chốt ký quỹ của engine dùng.
-    const liq =
+    // "To liquidation": % khoảng thanh lý lúc vào còn lại, đúng số chốt ký quỹ của engine so với `marginGuardPct` (PM,
+    // review #723: cùng đơn vị với "Low margin guard").
+    const room =
       side === null || price === undefined || r === undefined || !dec(price).gt(0)
         ? null
-        : hedgeLiquidationPrice({
+        : hedgeLiquidationRoomPct({
             side,
             entry: l.avgCost,
             qty: l.position,
             leverage: c.leverage,
             rules: r,
+            price,
           });
-    const room =
-      liq === null || side === null || price === undefined
-        ? null
-        : Decimal.max(0, side === "long" ? dec(price).sub(liq) : liq.sub(price))
-            .div(price)
-            .mul(100);
+    const real = s.real[market];
+    const realSize = real === undefined ? null : dec(real.size);
     return {
       market,
       side,
@@ -72,6 +71,14 @@ export function hedgeView(
       fundingRate: s.funding[market] ?? null,
       liquidationRoomPct: room === null ? null : str2(room),
       unrealizedPnl: flat || price === undefined ? null : str(pos.mul(dec(price).sub(l.avgCost))),
+      real:
+        real === undefined || realSize === null
+          ? null
+          : {
+              side: realSize.isZero() ? null : realSize.isPositive() ? "long" : "short",
+              sizeUsdc: realSize.isZero() ? "0" : str2(realSize.abs().mul(real.entryPrice)),
+              at: new Date(real.at).toISOString(),
+            },
     };
   });
 
@@ -111,6 +118,10 @@ export function hedgeView(
     slicesPlanned: s.slicesPlanned,
     holdStartedAt: iso(s.holdStartedAt),
     holdUntil: iso(s.holdUntil),
+    holdMinMin: c.holdMinMin,
+    holdMaxMin: c.holdMaxMin,
+    marginGuardPct: c.marginGuardPct,
+    stateAt: iso(stateAt),
     legs,
     totals: {
       volume: str(volume),

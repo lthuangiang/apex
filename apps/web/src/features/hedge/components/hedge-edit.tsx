@@ -11,6 +11,7 @@ import { z } from "zod";
 import { PageHead } from "@/components/workspace";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import { fieldErrorsOf, useBotErrorText } from "@/features/bots/components/bot-errors";
+import { pendingNoteOf, pendingVersionOf } from "@/features/bots/pending-version";
 import { api } from "@/lib/api";
 import { useFinancialMutation } from "@/lib/financial-action";
 import { formatDateTime } from "@/lib/format";
@@ -27,7 +28,7 @@ import {
 } from "../form";
 
 import { HedgeCreate } from "./hedge-create";
-import { HedgeFields } from "./hedge-fields";
+import { HedgeFields, useHedgeParseText } from "./hedge-fields";
 import { HedgeLegs, HedgeOneRound } from "./hedge-side";
 
 // Sửa bot Hedge (SCREENS 8.4 áp cho Hedge, #713): thay đổi lưu thành version mới; version cũ chạy tiếp tới khi engine xác
@@ -50,19 +51,29 @@ export function HedgeEdit({ botId }: { botId: string }) {
   const detail = useQuery({
     queryKey: ["bot", botId],
     queryFn: () => api("GET", `/api/v1/bots/${botId}`, botDetailSchema),
-    refetchInterval: waitingFor !== null ? 1_000 : false,
+    // Vừa Apply: hỏi mỗi giây. Version còn chờ từ server (bot pause chờ Resume, DEC-304): mỗi 5 s.
+    refetchInterval: (q) =>
+      waitingFor !== null
+        ? 1_000
+        : q.state.data !== undefined && pendingVersionOf(q.state.data.versions) !== undefined
+          ? 5_000
+          : false,
   });
   const errorText = useBotErrorText();
   const bot = detail.data?.bot;
-  const active = detail.data?.versions.find((v) => v.version === bot?.activeVersion);
-  // Version mới nhất (có thể còn chờ áp) là gốc để sửa tiếp.
-  const latest = detail.data?.versions[0];
-  const base = latest === undefined ? null : hedgeFromConfig(latest.config);
+  const active = detail.data?.versions.find((v) => v.status === "active");
+  // Như BotEdit (DEC-304, quy tắc 1.6): version còn chờ áp lấy từ server là gốc để sửa tiếp, và "Applying v{n}…" còn sau
+  // khi tải lại trang. Không có version chờ thì gốc là version active.
+  const pendingV = detail.data === undefined ? undefined : pendingVersionOf(detail.data.versions);
+  const basis = pendingV ?? active;
+  const waiting = waitingFor ?? pendingV?.version ?? null;
+  const base = basis === undefined ? null : hedgeFromConfig(basis.config);
   const [values, setValues] = useState<HedgeFormValues | null>(null);
   useEffect(() => {
     if (values === null && base !== null) setValues(base);
   }, [values, base]);
   const pairs = useHedgePairs(values?.venue ?? "sodex", values !== null);
+  const parseText = useHedgeParseText();
   const apply = useFinancialMutation({
     mutationFn: (_: null, idempotencyKey: string) => {
       if (values === null) throw new Error("not ready");
@@ -80,13 +91,7 @@ export function HedgeEdit({ botId }: { botId: string }) {
     },
   });
 
-  if (
-    bot === undefined ||
-    active === undefined ||
-    latest === undefined ||
-    values === null ||
-    base === null
-  )
+  if (bot === undefined || active === undefined || values === null || base === null)
     return (
       <WorkspaceShell current="bots" isTeam={me.data?.role === UserRole.team}>
         {null}
@@ -95,14 +100,16 @@ export function HedgeEdit({ botId }: { botId: string }) {
   if (bot.state === BotState.draft)
     return <HedgeCreate draft={{ id: bot.id, name: bot.name, values: base }} />;
 
-  const live = waitingFor !== null && active.version >= waitingFor;
-  const next = Math.max(...(detail.data?.versions ?? [latest]).map((v) => v.version)) + 1;
-  const parsed = parseHedge(values);
+  const live = waiting !== null && active.version >= waiting;
+  const note = pendingNoteOf(bot.strategy, bot.state);
+  const next = Math.max(...(detail.data?.versions ?? [active]).map((v) => v.version)) + 1;
+  const parsed = parseHedge(values, parseText, pairs.data?.markets);
   const before = hedgeToConfig(base);
   const after = hedgeToConfig(values);
   const label = (k: string) => (th.has(`labels.${k}`) ? th(`labels.${k}`) : k);
+  const dash = th("dash");
   const shown = (v: unknown) =>
-    typeof v === "string" ? (v === "" ? "—" : v) : typeof v === "number" ? String(v) : "—";
+    typeof v === "string" ? (v === "" ? dash : v) : typeof v === "number" ? String(v) : dash;
   const changes = [...HEDGE_INPUT_KEYS, "sides"].filter(
     (k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]),
   );
@@ -133,7 +140,7 @@ export function HedgeEdit({ botId }: { botId: string }) {
               pairs={pairs.data}
               pairsState={pairs.status}
               setupLocked
-              disabled={waitingFor !== null && !live}
+              disabled={waiting !== null && !live}
             />
           </div>
           <div className="flex min-w-0 flex-[1_1_340px] flex-col gap-[18px]">
@@ -164,12 +171,15 @@ export function HedgeEdit({ botId }: { botId: string }) {
               <h3 className="m-0 text-sm font-bold">{t("whatHappens")}</h3>
               <p className="m-0 text-sm text-ink-2">{t("applyEffect")}</p>
               <div role="status" aria-live="polite">
-                {waitingFor === null ? null : live ? (
-                  <strong>{t("live", { next: waitingFor })}</strong>
+                {waiting === null ? null : live ? (
+                  <strong>{t("live", { next: waiting })}</strong>
                 ) : (
-                  <span>{t("applying", { next: waitingFor })}</span>
+                  <span>{t("applying", { next: waiting })}</span>
                 )}
               </div>
+              {waiting === null || live || note === null ? null : (
+                <p className="m-0 text-sm text-ink-2">{t(note, { next: waiting })}</p>
+              )}
               {apply.error === null ? null : (
                 <p role="alert" className="m-0 text-sm text-neg-ink">
                   {apply.checking ? tc("unconfirmed") : errorText(apply.error)}
@@ -186,7 +196,7 @@ export function HedgeEdit({ botId }: { botId: string }) {
                   {t("discard")}
                 </Button>
                 <Button
-                  disabled={changes.length === 0 || !parsed.ok || (waitingFor !== null && !live)}
+                  disabled={changes.length === 0 || !parsed.ok || (waiting !== null && !live)}
                   onClick={() => {
                     if (live) setWaitingFor(null);
                     setConfirm(true);

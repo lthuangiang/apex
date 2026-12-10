@@ -35,7 +35,7 @@ import {
   type HedgeFormValues,
 } from "../form";
 
-import { HedgeFields, shortName } from "./hedge-fields";
+import { HedgeFields, shortName, useHedgeParseText } from "./hedge-fields";
 import { HedgeLegs, HedgeOneRound } from "./hedge-side";
 
 // Tạo bot Hedge (S14, DEC-433; bản phác docs/mockups/hedge màn C và phần chung của màn B), chỉ role team. Cột trái: Mode,
@@ -81,6 +81,7 @@ export function HedgeCreate({
   const [savedNow, setSavedNow] = useState(false);
   const saveKey = useRef(crypto.randomUUID());
   const pairs = useHedgePairs(values.venue);
+  const parseText = useHedgeParseText();
   const markets = pairs.data?.markets;
 
   const update = (patch: Partial<HedgeFormValues>) => {
@@ -91,12 +92,12 @@ export function HedgeCreate({
     setLevAck(false);
   };
 
-  const parsed = parseHedge(values);
+  const parsed = parseHedge(values, parseText, pairs.data?.markets);
   const config = hedgeToConfig(values);
   const defaultName = t("defaultName", {
     pair:
       values.marketA === "" || values.marketB === ""
-        ? "—"
+        ? t("dash")
         : `${shortName(names.market(values.marketA))} / ${shortName(names.market(values.marketB))}`,
   });
 

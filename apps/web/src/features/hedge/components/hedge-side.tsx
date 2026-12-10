@@ -27,12 +27,14 @@ export function HedgeLegs({
   markets: readonly HedgeMarket[] | undefined;
 }) {
   const t = useTranslations("hedge.form.legs");
+  const tf = useTranslations("hedge.form");
   const names = useMarketNames();
   const fa = marketOf(markets, values.marketA)?.fundingRate ?? null;
   const fb = marketOf(markets, values.marketB)?.fundingRate ?? null;
   const { long } = nextLongLeg(values.sides, fa, fb);
-  const size = values.sizeUsdc.trim() === "" ? "—" : amount(values.sizeUsdc.replace(/,/g, ""));
-  const lev = values.leverage.trim() === "" ? "—" : values.leverage.trim();
+  const dash = tf("dash");
+  const size = values.sizeUsdc.trim() === "" ? dash : amount(values.sizeUsdc.replace(/,/g, ""));
+  const lev = values.leverage.trim() === "" ? dash : values.leverage.trim();
   const legs = (["A", "B"] as const).map((leg) => ({
     leg,
     market: leg === "A" ? values.marketA : values.marketB,

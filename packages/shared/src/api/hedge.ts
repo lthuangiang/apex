@@ -26,12 +26,12 @@ export const hedgePairSchema = z.object({
   marketB: z.string(),
   /**
    * Tỷ lệ số giờ hai market đi cùng chiều (lợi nhuận nến 1h cùng dấu, bỏ giờ một bên đứng yên), 0–1, chuỗi thập phân.
-   * Là số "Moved together X% of the time".
+   * Là số "Moved together X% of the time"; chỉ hiển thị phụ, không dùng để xếp.
    */
   together: decimalStringSchema,
   /** Hệ số tương quan Pearson của lợi nhuận nến 1h, −1..1, chuỗi thập phân. */
   correlation: decimalStringSchema,
-  /** Số giờ hai market cùng có dữ liệu (mẫu của hai số trên). */
+  /** Số giờ hai market cùng có dữ liệu (mẫu của `correlation`). */
   hours: z.number().int().nonnegative(),
 });
 export type HedgePair = z.infer<typeof hedgePairSchema>;
@@ -42,7 +42,10 @@ export const hedgePairsSchema = z.object({
   windowDays: z.number().int().positive(),
   /** Market Perps đang giao dịch của sàn (cho ô chọn cặp và bảng leg). */
   markets: z.array(hedgeMarketSchema),
-  /** Cặp xếp theo `together` giảm dần (hoà thì `correlation`); rỗng khi chưa đủ dữ liệu. */
+  /**
+   * Cặp xếp theo `correlation` giảm dần (S14; hoà thì `together`); bỏ cặp có dưới 200 giờ cả hai cùng biến động. Rỗng khi
+   * chưa đủ dữ liệu.
+   */
   pairs: z.array(hedgePairSchema),
   /** Lúc tính (ISO). */
   asOf: z.string(),
@@ -83,10 +86,24 @@ export const hedgeLegViewSchema = z.object({
   takeProfit: decimalStringSchema.nullable(),
   /** Funding hiện tại (tỷ lệ thô mỗi kỳ) engine đọc gần nhất. */
   fundingRate: decimalStringSchema.nullable(),
-  /** Khoảng cách tới giá thanh lý, % giá hiện tại. */
+  /**
+   * Khoảng tới giá thanh lý còn lại, % khoảng lúc vào (100 = như lúc vào, 0 = chạm giá thanh lý): cùng đơn vị với "Low
+   * margin guard" (PM, review #723).
+   */
   liquidationRoomPct: decimalStringSchema.nullable(),
   /** Lãi chưa chốt theo giá gần nhất, trước phí. */
   unrealizedPnl: decimalStringSchema.nullable(),
+  /**
+   * Vị thế thật trên sàn engine đọc gần nhất (`positionSync`), khác sổ cái ở trên: `sizeUsdc` = |khối lượng| × giá vào của
+   * sàn, `at` = lúc đọc (ISO). null khi engine chưa đọc lần nào. Cảnh báo lệch leg (màn E) render từ đây.
+   */
+  real: z
+    .object({
+      side: z.enum(["long", "short"]).nullable(),
+      sizeUsdc: decimalStringSchema,
+      at: z.string(),
+    })
+    .nullable(),
 });
 export type HedgeLegView = z.infer<typeof hedgeLegViewSchema>;
 
@@ -128,6 +145,16 @@ export const hedgeViewSchema = z.object({
   /** Giữ vòng: lúc bắt đầu giữ và lúc sẽ đóng (ISO); null ngoài lúc giữ. */
   holdStartedAt: z.string().nullable(),
   holdUntil: z.string().nullable(),
+  /** Thời gian giữ ngẫu nhiên của config (phút): "closes in" hiện khoảng như bản phác, không lộ mốc đã bốc. */
+  holdMinMin: z.number().int().nonnegative(),
+  holdMaxMin: z.number().int().nonnegative(),
+  /** "Low margin guard" của config (% khoảng thanh lý lúc vào); cùng đơn vị với `liquidationRoomPct`. */
+  marginGuardPct: decimalStringSchema,
+  /**
+   * Lúc engine ghi state lần cuối (ISO); null khi không biết. Khi bot không chạy, uPnL / Net / Funding / To liquidation là
+   * số tại mốc này.
+   */
+  stateAt: z.string().nullable(),
   /** Hai leg theo thứ tự A, B. */
   legs: z.array(hedgeLegViewSchema),
   totals: z.object({

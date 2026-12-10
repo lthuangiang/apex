@@ -48,8 +48,32 @@ async function hedgeConfigOf(db: Db, botId: string, activeVersionId: string | nu
           .where(eq(botVersions.id, activeVersionId))
           .limit(1);
   if (v === undefined) return null;
-  return hedgeConfigSchema.parse(v.config);
+  // Config hỏng (không nên xảy ra) thì không có view, không 500.
+  const parsed = hedgeConfigSchema.safeParse(v.config);
+  return parsed.success ? parsed.data : null;
 }
+
+/**
+ * Kiểm hình dạng tối thiểu của `bot_runtime.state` trước khi `hedgeView` đọc (jsonb engine ghi; state của version cũ hoặc
+ * hỏng thì trả `{view:null}` thay vì 500). Chỉ các field `hedgeView` dùng; field khác giữ nguyên.
+ */
+const ledgerShape = z.looseObject({ position: z.string(), avgCost: z.string(), fees: z.string() });
+const protShape = z.looseObject({ slPrice: z.string().nullable(), tpPrice: z.string().nullable() });
+const hedgeStateShape = z.looseObject({
+  phase: z.string(),
+  round: z.number(),
+  ledgers: z.object({ A: ledgerShape, B: ledgerShape }),
+  prot: z.object({ A: protShape, B: protShape }),
+  prices: z.record(z.string(), z.string()),
+  funding: z.record(z.string(), z.string()),
+  real: z.record(
+    z.string(),
+    z.looseObject({ size: z.string(), entryPrice: z.string(), at: z.number() }),
+  ),
+  volume: z.string(),
+  rounds: z.array(z.looseObject({ round: z.number() })),
+  slicesPlanned: z.number(),
+});
 
 export function registerHedgeViewRoutes(app: FastifyInstance, deps: HedgeViewDeps): void {
   app.get("/api/v1/bots/:id/hedge", async (request): Promise<HedgeViewResponse> => {
@@ -61,7 +85,7 @@ export function registerHedgeViewRoutes(app: FastifyInstance, deps: HedgeViewDep
     if (bot.strategy !== Strategy.hedge)
       throw new AppError(ErrorCode.botNotFound, "Bot not found.");
     const [rt] = await deps.db
-      .select({ state: botRuntime.state })
+      .select({ state: botRuntime.state, updatedAt: botRuntime.updatedAt })
       .from(botRuntime)
       .where(eq(botRuntime.botId, id))
       .limit(1);
@@ -85,7 +109,15 @@ export function registerHedgeViewRoutes(app: FastifyInstance, deps: HedgeViewDep
         rules = null;
       }
     }
-    // State là jsonb engine ghi (`HedgeState`); engine là nguồn duy nhất ghi cột này.
-    return { view: hedgeView(config, rt.state as HedgeState, rules) };
+    // State là jsonb engine ghi (`HedgeState`); engine là nguồn duy nhất ghi cột này. Hình dạng sai → không có view.
+    if (!hedgeStateShape.safeParse(rt.state).success) return { view: null };
+    try {
+      return {
+        view: hedgeView(config, rt.state as HedgeState, rules, rt.updatedAt.getTime()),
+      };
+    } catch (err) {
+      request.log.warn({ err, botId: id }, "hedge view failed");
+      return { view: null };
+    }
   });
 }

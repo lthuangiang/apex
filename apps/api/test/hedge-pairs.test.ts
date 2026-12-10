@@ -165,7 +165,7 @@ describe("GET /api/v1/team/hedge/pairs (#713)", () => {
     expect((await team.request("GET", "/api/v1/team/hedge/pairs")).statusCode).toBe(400);
   });
 
-  it("ranks pairs by moving together and orients A by lower funding", async () => {
+  it("ranks pairs by 1h-return correlation and orients A by lower funding", async () => {
     const team = await user("team");
     const res = await team.request("GET", URL);
     expect(res.statusCode).toBe(200);
@@ -201,8 +201,9 @@ describe("GET /api/v1/team/hedge/pairs (#713)", () => {
       expect(Number(p.together)).toBeLessThan(0.7);
       expect(p.together).toMatch(/^-?\d+(\.\d{1,4})?$/);
     }
-    const t = body.pairs.map((p) => Number(p.together));
-    expect([...t].sort((a, b) => b - a)).toEqual(t);
+    // S14: xếp theo tương quan lợi nhuận 1h, `together` chỉ hiển thị phụ.
+    const r = body.pairs.map((p) => Number(p.correlation));
+    expect([...r].sort((a, b) => b - a)).toEqual(r);
     // Cặp X–Z: X funding 0.0002 > Z 0.00005 → A = Z.
     expect(
       body.pairs.find(
@@ -215,6 +216,8 @@ describe("GET /api/v1/team/hedge/pairs (#713)", () => {
   });
 
   it("keeps working with null funding when mark prices fail (alphabetical A/B)", async () => {
+    // Funding cache 60 s: qua hạn để đọc lại mark prices.
+    env.clock.now = new Date(env.clock.now.getTime() + 61_000);
     state.markFails = true;
     const team = await user("team");
     const res = await team.request("GET", URL);
@@ -222,6 +225,18 @@ describe("GET /api/v1/team/hedge/pairs (#713)", () => {
     const body = hedgePairsSchema.parse(res.json());
     expect(body.markets.every((m) => m.fundingRate === null)).toBe(true);
     expect(body.pairs[0]).toMatchObject({ marketA: X, marketB: Y });
+  });
+
+  it("reads mark prices at most once per 60 s, shared by concurrent requests", async () => {
+    env.clock.now = new Date(env.clock.now.getTime() + 61_000);
+    const spy = vi.spyOn(SodexRestClient.prototype, "getMarkPrices");
+    spy.mockClear();
+    const team = await user("team");
+    const [a, b] = await Promise.all([team.request("GET", URL), team.request("GET", URL)]);
+    expect(a.statusCode).toBe(200);
+    expect(b.statusCode).toBe(200);
+    expect((await team.request("GET", URL)).statusCode).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -244,10 +259,11 @@ describe("hedge pair stats (pure)", () => {
   it("pairStats computes together over moving hours and Pearson correlation", () => {
     const a = series([0.01, -0.02, 0, 0.03, 0.01]);
     const b = series([0.02, -0.01, 0.01, -0.01, 0]);
-    const s = pairStats(a, b, 5);
+    const s = pairStats(a, b, 5, 1);
     // Cùng động: giờ 0, 1, 3 → cùng dấu ở 0, 1 → 2/3.
     expect(s?.together).toBeCloseTo(2 / 3, 12);
     expect(s?.hours).toBe(5);
+    expect(s?.bothMoved).toBe(3);
     // Pearson tính tay: mx = 0.006, my = 0.002.
     const xs = [0.01, -0.02, 0, 0.03, 0.01].map((v) => v - 0.006);
     const ys = [0.02, -0.01, 0.01, -0.01, 0].map((v) => v - 0.002);
@@ -260,15 +276,25 @@ describe("hedge pair stats (pure)", () => {
   it("pairStats aligns on shared hours and skips thin, flat or never-moving pairs", () => {
     const a = series([0.01, 0.02, 0.03, 0.04]);
     const b = series([0.01, 0.02, 0.03, 0.05], 2); // chung giờ 2, 3
-    expect(pairStats(a, b, 2)?.hours).toBe(2);
-    expect(pairStats(a, b, 3)).toBeNull();
+    expect(pairStats(a, b, 2, 1)?.hours).toBe(2);
+    expect(pairStats(a, b, 3, 1)).toBeNull();
     // Phương sai 0.
-    expect(pairStats(series([0.01, 0.01, 0.01]), series([0.01, 0.02, 0.03]), 3)).toBeNull();
+    expect(pairStats(series([0.01, 0.01, 0.01]), series([0.01, 0.02, 0.03]), 3, 1)).toBeNull();
     // Không giờ nào cả hai cùng động.
-    expect(pairStats(series([0.01, 0, 0.02]), series([0, 0.01, 0]), 3)).toBeNull();
+    expect(pairStats(series([0.01, 0, 0.02]), series([0, 0.01, 0]), 3, 1)).toBeNull();
+    // Cả hai cùng động ít hơn ngưỡng (mặc định 200 giờ): bỏ, dù chiều luôn khớp.
+    const thin = series([0.01, 0, 0, 0.02, 0]);
+    expect(pairStats(thin, thin, 5, 3)).toBeNull();
+    expect(pairStats(thin, thin, 5, 2)?.together).toBe(1);
+    expect(
+      pairStats(
+        series(Array.from({ length: 400 }, (_, i) => (i % 2 ? 0.01 : -0.01))),
+        series(Array.from({ length: 400 }, (_, i) => (i % 3 ? 0.01 : -0.02))),
+      ),
+    ).not.toBeNull();
   });
 
-  it("rankPairs orders by together then correlation", () => {
+  it("rankPairs orders by correlation, then together", () => {
     const base = [0.01, -0.01, 0.02, -0.02, 0.01, 0.03];
     const ranked = rankPairs(
       new Map([
@@ -277,9 +303,12 @@ describe("hedge pair stats (pure)", () => {
         ["C", series([0.01, 0.01, -0.02, 0.02, -0.01, 0.01])],
       ]),
       6,
+      1,
     );
     expect(ranked[0]).toMatchObject({ a: "A", b: "B", together: 1, hours: 6 });
     expect(ranked[0]?.correlation).toBeCloseTo(1, 12);
     expect(ranked).toHaveLength(3);
+    const c = ranked.map((p) => p.correlation);
+    expect([...c].sort((x, y) => y - x)).toEqual(c);
   });
 });

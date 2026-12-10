@@ -78,8 +78,13 @@ export function emptyHedgeValues(): HedgeFormValues {
 }
 
 const clean = (v: string) => v.replace(/,/g, "").trim();
-/** Số nguyên từ ô; không phải số nguyên thì trả NaN để schema báo lỗi đúng ô. */
-const int = (v: string) => (/^\d+$/.test(clean(v)) ? Number(clean(v)) : Number.NaN);
+/** Số nguyên từ ô ("5" hay "5.0" đều là 5); không phải số nguyên thì trả NaN để schema báo lỗi đúng ô. */
+const int = (v: string) => {
+  const c = clean(v);
+  if (!DECIMAL_STRING_PATTERN.test(c)) return Number.NaN;
+  const d = dec(c);
+  return d.isInteger() ? d.toNumber() : Number.NaN;
+};
 
 /** Config gửi api. Ô tuỳ chọn để trống thì bỏ khỏi config (Target volume trống = chạy tới khi dừng). */
 export function hedgeToConfig(v: HedgeFormValues): Record<string, unknown> {
@@ -139,18 +144,44 @@ export function hedgeFromConfig(config: Record<string, unknown>): HedgeFormValue
 export type HedgeParse =
   { ok: true; config: HedgeConfig } | { ok: false; errors: Partial<Record<string, string>> };
 
-/** Kiểm tra form bằng schema chung; lỗi theo field (key đầu của path), câu đầu tiên của mỗi field. */
-export function parseHedge(v: HedgeFormValues): HedgeParse {
+export interface HedgeParseText {
+  /** Câu "Required." (i18n). */
+  required: string;
+  /** Câu lỗi khi đòn bẩy vượt mức tối đa của một market (i18n). */
+  leverageMax: (max: number, market: string) => string;
+}
+
+/**
+ * Kiểm tra form bằng schema chung; lỗi theo field (key đầu của path), câu đầu tiên của mỗi field. `markets` (danh sách của
+ * sàn) để kiểm đòn bẩy ≤ mức tối đa thấp hơn của hai leg ngay ở client; thiếu danh sách thì để api kiểm.
+ */
+export function parseHedge(
+  v: HedgeFormValues,
+  text: HedgeParseText,
+  markets?: readonly HedgeMarket[],
+): HedgeParse {
   const r = hedgeConfigSchema.safeParse(hedgeToConfig(v));
-  if (r.success) return { ok: true, config: r.data };
   const errors: Partial<Record<string, string>> = {};
+  // Đòn bẩy ≤ min(maxLeverage) của hai leg (market không trả mức tối đa thì bỏ qua market đó).
+  const lev = int(v.leverage);
+  if (Number.isFinite(lev)) {
+    const caps = [v.marketA, v.marketB]
+      .map((m) => markets?.find((x) => x.market === m))
+      .filter((m): m is HedgeMarket => m?.maxLeverage != null)
+      .sort((x, y) => (x.maxLeverage ?? 0) - (y.maxLeverage ?? 0));
+    const low = caps[0];
+    if (low?.maxLeverage != null && lev > low.maxLeverage)
+      errors.leverage = text.leverageMax(low.maxLeverage, low.market);
+  }
+  if (r.success)
+    return Object.keys(errors).length === 0 ? { ok: true, config: r.data } : { ok: false, errors };
   for (const i of r.error.issues) {
     const k = String(i.path[0] ?? "");
     if (k !== "" && errors[k] === undefined) errors[k] = i.message;
   }
   // `superRefine` của schema chỉ chạy khi các field khác hợp lệ: báo ngay Market B còn trống.
   if (v.mode === "one_exchange" && v.marketB === "" && errors.marketB === undefined)
-    errors.marketB = "Required.";
+    errors.marketB = text.required;
   return { ok: false, errors };
 }
 

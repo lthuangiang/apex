@@ -23,9 +23,14 @@ const filled = (patch: Partial<HedgeFormValues> = {}): HedgeFormValues => ({
   ...patch,
 });
 
+const TEXT = {
+  required: "Required.",
+  leverageMax: (max: number, market: string) => `Max ${String(max)}× on ${market}.`,
+};
+
 describe("hedge form", () => {
   it("defaults follow S14 and need size, slice, max loss and markets", () => {
-    const r = parseHedge(emptyHedgeValues());
+    const r = parseHedge(emptyHedgeValues(), TEXT);
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(Object.keys(r.errors).sort()).toEqual(
@@ -33,8 +38,30 @@ describe("hedge form", () => {
     );
   });
 
+  it('reads whole numbers written with a decimal point ("5.0")', () => {
+    expect(hedgeToConfig(filled({ leverage: "5.0", holdMinMin: "10.00" }))).toMatchObject({
+      leverage: 5,
+      holdMinMin: 10,
+    });
+    expect(Number.isNaN(hedgeToConfig(filled({ leverage: "5.5" })).leverage)).toBe(true);
+  });
+
+  it("caps leverage at the lower max leverage of the two legs", () => {
+    const markets = [
+      { market: "BTC-USD", fundingRate: null, makerFee: null, takerFee: null, maxLeverage: 50 },
+      { market: "ETH-USD", fundingRate: null, makerFee: null, takerFee: null, maxLeverage: 10 },
+    ];
+    const r = parseHedge(filled({ leverage: "12" }), TEXT, markets);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.errors.leverage).toBe("Max 10× on ETH-USD.");
+    expect(parseHedge(filled({ leverage: "10" }), TEXT, markets).ok).toBe(true);
+    // Không có danh sách market: để api kiểm.
+    expect(parseHedge(filled({ leverage: "12" }), TEXT).ok).toBe(true);
+  });
+
   it("parses a filled one_exchange form; empty target is left out", () => {
-    const r = parseHedge(filled());
+    const r = parseHedge(filled(), TEXT);
     expect(r.ok).toBe(true);
     const c = hedgeToConfig(filled());
     expect(c.sizeUsdc).toBe("2000");
@@ -46,6 +73,7 @@ describe("hedge form", () => {
   it("reports same market, slice above size and hold min above max", () => {
     const r = parseHedge(
       filled({ marketB: "BTC-USD", sliceUsdc: "3000", holdMinMin: "40", holdMaxMin: "30" }),
+      TEXT,
     );
     expect(r.ok).toBe(false);
     if (r.ok) return;

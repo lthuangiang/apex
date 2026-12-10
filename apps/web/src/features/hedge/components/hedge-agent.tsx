@@ -14,7 +14,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 
 import { api } from "@/lib/api";
-import { formatAmount, formatMoney } from "@/lib/format";
+import { formatAmount, formatDateTime, formatMoney } from "@/lib/format";
 import { useMarketNames } from "@/lib/markets";
 
 import { fundingText } from "../form";
@@ -47,31 +47,65 @@ export function useHedgeView(botId: string, live: boolean) {
   });
 }
 
-/** Dòng phụ dưới tên bot: "Round 12 · holding · closes in 9 min · sides follow funding". */
+const clock = (v: string | number) => formatDateTime(v).split(", ").at(-1) ?? "";
+
+/**
+ * Khoảng đóng vòng như bản phác ("closes in 9–21 min"): thời gian giữ là ngẫu nhiên trong [holdMin, holdMax], nên hiện phần
+ * còn lại của khoảng đó tính từ lúc bắt đầu giữ, không lộ mốc engine đã bốc.
+ */
+export function closesInRange(
+  v: Pick<HedgeView, "holdStartedAt" | "holdMinMin" | "holdMaxMin">,
+  now: number,
+): { low: number; high: number } | null {
+  if (v.holdStartedAt === null) return null;
+  const held = Math.max(0, (now - Date.parse(v.holdStartedAt)) / 60_000);
+  return {
+    low: Math.max(0, Math.ceil(v.holdMinMin - held)),
+    high: Math.max(0, Math.ceil(v.holdMaxMin - held)),
+  };
+}
+
+/** Dòng phụ dưới tên bot: "Round 12 · holding · closes in 9–21 min · sides follow funding". */
 export function useHedgeSubline() {
   const t = useTranslations("hedge.agent");
   return (v: HedgeView, now: number): string => {
     const parts = [v.round === 0 ? t("noRound") : t("round", { round: v.round })];
     parts.push(t(`phase.${v.phase}`));
-    if (v.phase === "holding" && v.holdUntil !== null) {
-      const mins = Math.max(0, Math.ceil((Date.parse(v.holdUntil) - now) / 60_000));
-      parts.push(t("closesIn", { mins }));
-    }
+    const range = v.phase === "holding" ? closesInRange(v, now) : null;
+    if (range !== null)
+      parts.push(
+        range.high === 0
+          ? t("closesSoon")
+          : range.low === range.high
+            ? t("closesIn", { mins: range.high })
+            : t("closesInRange", { low: range.low, high: range.high }),
+      );
     parts.push(t(`sides.${v.sides}`));
     return parts.join(" · ");
   };
+}
+
+const liveState = (bot: BotSummary) =>
+  bot.state !== BotState.stopped && bot.state !== BotState.archived && bot.state !== BotState.draft;
+
+/** Dòng phụ đặt ngay dưới tên bot trong hero của trang Agent (bản phác màn F). Cùng query với `HedgeAgent`. */
+export function HedgeSubline({ bot, serverTime }: { bot: BotSummary; serverTime: string }) {
+  const q = useHedgeView(bot.id, liveState(bot));
+  const sub = useHedgeSubline();
+  const v = q.data?.view;
+  if (v === undefined || v === null) return null;
+  return (
+    <span className="text-[13px] font-semibold text-ink-2" data-testid="hedge-subline">
+      {sub(v, Date.parse(serverTime))}
+    </span>
+  );
 }
 
 export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: string }) {
   const t = useTranslations("hedge.agent");
   const tm = useTranslations("common.missing");
   const names = useMarketNames();
-  const live =
-    bot.state !== BotState.stopped &&
-    bot.state !== BotState.archived &&
-    bot.state !== BotState.draft;
-  const q = useHedgeView(bot.id, live);
-  const sub = useHedgeSubline();
+  const q = useHedgeView(bot.id, liveState(bot));
   const v = q.data?.view;
   if (q.isPending) return null;
   if (q.isError)
@@ -121,12 +155,11 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
   const why = (w: HedgeView["rounds"][number]["why"], long: string) =>
     w === "funding_lower" ? t("why.funding_lower", { market: short(long) }) : t(`why.${w}`);
   const mismatch = bot.state === BotState.paused && bot.reasonCode === ReasonCode.hedgeLegsMismatch;
+  // Bot không chạy: giá / funding không cập nhật nữa, nên uPnL, Net, Funding, To liquidation là số tại lần engine ghi cuối.
+  const asOf = bot.state !== BotState.running && v.stateAt !== null ? clock(v.stateAt) : null;
 
   return (
     <div className="flex min-w-0 flex-col gap-5">
-      <p className="m-0 text-sm font-medium text-ink-2" data-testid="hedge-subline">
-        {sub(v, now)}
-      </p>
       {mismatch ? <LegsMismatch legs={v.legs} /> : null}
       <dl className="m-0 grid grid-cols-2 gap-3.5 lg:grid-cols-4">
         <Kpi label={t("kpi.volume")} value={int(v.totals.volume)}>
@@ -139,6 +172,7 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
         </Kpi>
         <Kpi label={t("kpi.net")} value={money(v.totals.net, true)} className={tone(v.totals.net)}>
           {t("kpi.netSub", { maxLoss: int(v.totals.maxLoss) })}
+          {asOf === null ? null : ` · ${t("asOf", { time: asOf })}`}
         </Kpi>
         <Kpi
           label={t("kpi.cost")}
@@ -159,8 +193,12 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
           <h2 id="hedge-open" className="m-0 text-[17px] font-extrabold">
             {v.round === 0 ? t("legs.titleNoRound") : t("legs.title", { round: v.round })}
           </h2>
-          {status === null ? null : (
-            <span className="text-xs font-semibold text-ink-2">{status}</span>
+          {status === null && asOf === null ? null : (
+            <span className="text-xs font-semibold text-ink-2">
+              {[status, asOf === null ? null : t("asOf", { time: asOf })]
+                .filter((x) => x !== null)
+                .join(" · ")}
+            </span>
           )}
         </div>
         {open.length === 0 ? (
@@ -212,7 +250,9 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
                     <td className={TD}>
                       {l.liquidationRoomPct === null
                         ? tm("notAvailable")
-                        : `${dec(l.liquidationRoomPct).toDecimalPlaces(1).toFixed(1)}%`}
+                        : t("legs.liqLeft", {
+                            pct: dec(l.liquidationRoomPct).toDecimalPlaces(0).toFixed(0),
+                          })}
                     </td>
                     <td className={cx(TD, tone(l.unrealizedPnl))}>
                       {money(l.unrealizedPnl, true)}
@@ -230,6 +270,13 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
               short: short(shortLeg.market),
               why: t(`legs.because.${v.sidesWhy}`, { market: short(longLeg.market) }),
               upnl: money(combined, true),
+            })}
+          </p>
+        )}
+        {open.length === 0 ? null : (
+          <p className="m-0 text-[12.5px] leading-normal font-medium text-ink-2">
+            {t("legs.liqNote", {
+              guard: dec(v.marginGuardPct).toDecimalPlaces(0).toFixed(0),
             })}
           </p>
         )}
@@ -315,26 +362,38 @@ function Kpi({
   );
 }
 
-/** Màn E: "Paused: legs don’t match." kèm vị thế hai leg engine đọc được. */
+/**
+ * Màn E: vị thế thật hai leg engine đọc trên sàn (`real`, không phải sổ cái), kèm lúc đọc. Tiêu đề "Paused: legs don’t
+ * match." đã có ở hero (lý do pause), nên ở đây không lặp lại. Chưa đọc được leg nào thì "Not available".
+ */
 function LegsMismatch({ legs }: { legs: readonly HedgeLegView[] }) {
   const t = useTranslations("hedge.agent.mismatch");
+  const tm = useTranslations("common.missing");
   const names = useMarketNames();
   const size = (l: HedgeLegView | undefined) =>
-    l === undefined
-      ? "—"
+    l?.real == null
+      ? tm("notAvailable")
       : t("leg", {
-          size: formatAmount(dec(l.sizeUsdc).toDecimalPlaces(0).toString(), 0)?.text ?? l.sizeUsdc,
-          side: l.side === null ? t("flat") : t(l.side),
+          size:
+            formatAmount(dec(l.real.sizeUsdc).toDecimalPlaces(0).toString(), 0)?.text ??
+            l.real.sizeUsdc,
+          side: l.real.side === null ? t("flat") : t(l.real.side),
         });
-  const market = (l: HedgeLegView | undefined) => (l === undefined ? "—" : names.market(l.market));
+  const market = (l: HedgeLegView | undefined) =>
+    l === undefined ? tm("notAvailable") : names.market(l.market);
+  const reads = legs.flatMap((l) => (l.real == null ? [] : [Date.parse(l.real.at)]));
   return (
     <div
       role="alert"
       className="rounded-[14px] bg-neg-bg px-4 py-3.5 text-[13px] leading-normal font-semibold text-neg-text"
     >
-      <b>{t("title")}</b>
-      <br />
       {t("body", { ma: market(legs[0]), a: size(legs[0]), mb: market(legs[1]), b: size(legs[1]) })}
+      {reads.length === 0 ? null : (
+        <>
+          <br />
+          <span className="text-xs">{t("readAt", { time: clock(Math.min(...reads)) })}</span>
+        </>
+      )}
     </div>
   );
 }

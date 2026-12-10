@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import messages from "../../../../messages/en.json";
-import { HedgeAgent } from "../components/hedge-agent";
+import { closesInRange, HedgeAgent, HedgeSubline } from "../components/hedge-agent";
 
 // #714 (bản phác docs/mockups/hedge màn F, E): số liệu, leg đang mở, bảng các vòng, pause "legs don’t match". API giả.
 
@@ -36,6 +36,10 @@ const VIEW: HedgeView = {
   slicesPlanned: 10,
   holdStartedAt: "2026-12-10T10:00:00.000Z",
   holdUntil: "2026-12-10T10:13:00.000Z",
+  holdMinMin: 13,
+  holdMaxMin: 25,
+  marginGuardPct: "40",
+  stateAt: "2026-12-10T10:03:30.000Z",
   legs: [
     {
       market: "BTC-USD",
@@ -45,8 +49,9 @@ const VIEW: HedgeView = {
       stopLoss: "93977.2",
       takeProfit: "88502.8",
       fundingRate: "0.000013",
-      liquidationRoomPct: "19.1",
+      liquidationRoomPct: "97.2",
       unrealizedPnl: "-0.85",
+      real: null,
     },
     {
       market: "ETH-USD",
@@ -56,8 +61,9 @@ const VIEW: HedgeView = {
       stopLoss: "1423.62",
       takeProfit: "1511.68",
       fundingRate: "-0.000008",
-      liquidationRoomPct: "19.4",
+      liquidationRoomPct: "98.6",
       unrealizedPnl: "1.2",
+      real: null,
     },
   ],
   totals: {
@@ -126,11 +132,17 @@ afterEach(() => {
 describe("Hedge Trading Agent (screen F)", () => {
   it("shows subline, KPIs, open legs and rounds with reasons", async () => {
     page.view = VIEW;
-    wrap(<HedgeAgent bot={bot()} serverTime="2026-12-10T10:04:00.000Z" />);
-    expect(await screen.findByTestId("hedge-subline")).toHaveTextContent(
-      "Round 12 · holding · closes in 9 min · sides follow funding",
+    wrap(
+      <>
+        <HedgeSubline bot={bot()} serverTime="2026-12-10T10:04:00.000Z" />
+        <HedgeAgent bot={bot()} serverTime="2026-12-10T10:04:00.000Z" />
+      </>,
     );
-    expect(screen.getByText("96,000")).toBeInTheDocument();
+    // Giữ 4 phút trong khoảng 13–25 phút: còn 9–21 phút (như bản phác).
+    expect(await screen.findByTestId("hedge-subline")).toHaveTextContent(
+      "Round 12 · holding · closes in 9–21 min · sides follow funding",
+    );
+    expect(await screen.findByText("96,000")).toBeInTheDocument();
     expect(screen.getByText("no target · runs until you stop it")).toBeInTheDocument();
     expect(screen.getByText("+3.18")).toBeInTheDocument();
     expect(screen.getByText("−33")).toBeInTheDocument();
@@ -138,7 +150,12 @@ describe("Hedge Trading Agent (screen F)", () => {
     const legs = screen.getByRole("region", { name: "Round 12 · open legs" });
     expect(within(legs).getByText("All 10 slices filled · held 4 min")).toBeInTheDocument();
     expect(within(legs).getByText("+0.0013%")).toBeInTheDocument();
-    expect(within(legs).getByText("19.4%")).toBeInTheDocument();
+    expect(within(legs).getByText("99% left")).toBeInTheDocument();
+    expect(
+      within(legs).getByText(/The low margin guard closes both legs at 40%\./),
+    ).toBeInTheDocument();
+    // Bot đang chạy: không ghi "as of".
+    expect(screen.queryByText(/as of/)).toBeNull();
     expect(
       within(legs).getByText(
         "This round: long ETH, short BTC, because ETH funding was lower. Combined uPnL +0.35.",
@@ -167,7 +184,7 @@ describe("Hedge Trading Agent (screen F)", () => {
       totals: { ...VIEW.totals, net: null, costPerMillion: null },
     };
     wrap(<HedgeAgent bot={bot()} serverTime="2026-12-10T10:04:00.000Z" />);
-    await screen.findByTestId("hedge-subline");
+    await screen.findByText("96,000");
     expect(screen.getAllByText("Not available").length).toBeGreaterThanOrEqual(8);
     expect(screen.queryByText("0.00")).toBeNull();
   });
@@ -181,19 +198,57 @@ describe("Hedge Trading Agent (screen F)", () => {
   });
 });
 
+describe("closesInRange", () => {
+  it("is the rest of the hold window, never below 0", () => {
+    const v = { holdStartedAt: "2026-12-10T10:00:00.000Z", holdMinMin: 13, holdMaxMin: 25 };
+    expect(closesInRange(v, Date.parse("2026-12-10T10:04:00.000Z"))).toEqual({ low: 9, high: 21 });
+    expect(closesInRange(v, Date.parse("2026-12-10T10:20:00.000Z"))).toEqual({ low: 0, high: 5 });
+    expect(closesInRange({ ...v, holdStartedAt: null }, 0)).toBeNull();
+  });
+});
+
 describe("pause states (screen E)", () => {
-  it("legs don’t match shows both legs and never offers to move money", async () => {
-    page.view = { ...VIEW, legs: [{ ...VIEW.legs[0], sizeUsdc: "1400" }, VIEW.legs[1]] };
-    wrap(
-      <HedgeAgent
-        bot={bot({ state: "paused", reasonCode: "HEDGE_LEGS_MISMATCH" })}
-        serverTime="2026-12-10T10:04:00.000Z"
-      />,
-    );
+  const paused = bot({ state: "paused", reasonCode: "HEDGE_LEGS_MISMATCH" });
+
+  it("legs don’t match shows the exchange positions, not the ledger, and never offers to move money", async () => {
+    page.view = {
+      ...VIEW,
+      legs: [
+        {
+          ...VIEW.legs[0],
+          real: { side: "short", sizeUsdc: "1400", at: "2026-12-10T10:03:10.000Z" },
+        },
+        {
+          ...VIEW.legs[1],
+          real: { side: "long", sizeUsdc: "1200", at: "2026-12-10T10:03:12.000Z" },
+        },
+      ],
+    };
+    wrap(<HedgeAgent bot={paused} serverTime="2026-12-10T10:04:00.000Z" />);
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Paused: legs don’t match.");
+    // Tiêu đề đã ở hero (lý do pause): không lặp.
+    expect(alert).not.toHaveTextContent("Paused: legs don’t match.");
     expect(alert).toHaveTextContent(
-      "BTC-USD shows 1,400 short, ETH-USD 2,000 long. The bot stopped new slices and needs you to check. Withdraw or transfer: never.",
+      "BTC-USD shows 1,400 short, ETH-USD 1,200 long. The bot stopped new slices and needs you to check. Withdraw or transfer: never.",
     );
+    // Giờ theo múi giờ hiển thị của app (Asia/Ho_Chi_Minh).
+    expect(alert).toHaveTextContent(/Exchange positions read at 17:03/);
+    // Sổ cái (2,000) không xuất hiện trong cảnh báo.
+    expect(alert).not.toHaveTextContent("2,000");
+  });
+
+  it("says Not available when a leg has never been read on the exchange", async () => {
+    page.view = VIEW;
+    wrap(<HedgeAgent bot={paused} serverTime="2026-12-10T10:04:00.000Z" />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("BTC-USD shows Not available, ETH-USD Not available.");
+    expect(alert).not.toHaveTextContent("read at");
+  });
+
+  it("stamps stale numbers with the last engine write while paused", async () => {
+    page.view = VIEW;
+    wrap(<HedgeAgent bot={paused} serverTime="2026-12-10T10:04:00.000Z" />);
+    await screen.findByRole("alert");
+    expect(screen.getAllByText(/as of 17:03/).length).toBeGreaterThanOrEqual(2);
   });
 });

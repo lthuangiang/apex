@@ -107,7 +107,7 @@ describe("Hedge card (screen A)", () => {
         <HedgeCard />
       </ul>,
     );
-    const link = screen.getByRole("link", { name: "Set up Hedge" });
+    const link = screen.getByRole("link", { name: /Opens a long and a short of the same size/ });
     expect(link).toHaveAttribute("href", "/bots/new/hedge");
     expect(within(link).getByText("Team")).toBeInTheDocument();
     expect(within(link).getByText("SoDEX")).toBeInTheDocument();

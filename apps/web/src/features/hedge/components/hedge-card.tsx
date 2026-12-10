@@ -14,7 +14,6 @@ export function HedgeCard() {
     <li className="relative flex min-w-0">
       <Link
         href="/bots/new/hedge"
-        aria-label={t("setUp")}
         className="flex w-full min-w-0 flex-col gap-2 rounded-[22px] border-2 border-accent bg-surface px-5 py-[18px] text-ink no-underline"
       >
         <span className="absolute -top-3 right-3 rounded-full bg-warn-bar px-[9px] py-[3px] text-[11px] font-extrabold text-ink">

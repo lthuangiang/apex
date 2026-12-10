@@ -137,7 +137,11 @@ async function user(role: "team" | "user") {
 
 async function insertBot(
   u: { userId: string; accountId: string },
-  opts: { strategy?: string; config?: unknown; runtime?: HedgeState | null } = {},
+  opts: {
+    strategy?: string;
+    config?: unknown;
+    runtime?: HedgeState | Record<string, unknown> | null;
+  } = {},
 ) {
   const botId = randomUUID();
   const versionId = randomUUID();
@@ -242,11 +246,16 @@ describe("GET /api/v1/bots/:id/hedge (#714)", () => {
       fundingRate: "-0.00002",
       unrealizedPnl: "1",
     });
-    // "To liquidation" theo % giá hiện tại: 5× nên khoảng 10–25%.
+    // "To liquidation" = % khoảng thanh lý lúc vào còn lại (cùng đơn vị guard); giá đi có lợi cho cả hai leg nên > 100%.
     for (const l of view?.legs ?? []) {
-      expect(Number(l.liquidationRoomPct)).toBeGreaterThan(10);
-      expect(Number(l.liquidationRoomPct)).toBeLessThan(25);
+      expect(Number(l.liquidationRoomPct)).toBeGreaterThan(100);
+      expect(Number(l.liquidationRoomPct)).toBeLessThan(110);
     }
+    expect(view?.legs.map((l) => l.real)).toEqual([null, null]);
+    expect(view?.holdMinMin).toBe(5);
+    expect(view?.holdMaxMin).toBe(30);
+    // Lúc engine ghi state (bot_runtime.updated_at).
+    expect(Number.isNaN(Date.parse(view?.stateAt ?? ""))).toBe(false);
     expect(view?.rounds).toEqual([
       {
         round: 1,
@@ -260,6 +269,18 @@ describe("GET /api/v1/bots/:id/hedge (#714)", () => {
         ended: null,
       },
     ]);
+  });
+
+  it("returns a null view, not 500, for a stored state or config of the wrong shape", async () => {
+    const u = await user("team");
+    const bad = await insertBot(u, { runtime: { phase: "holding", round: "x" } });
+    const res = await u.client.request("GET", url(bad));
+    expect(res.statusCode).toBe(200);
+    expect(hedgeViewResponseSchema.parse(res.json())).toEqual({ view: null });
+    const badConfig = await insertBot(u, { config: { marketA: "BTC-USD" } });
+    const res2 = await u.client.request("GET", url(badConfig));
+    expect(res2.statusCode).toBe(200);
+    expect(hedgeViewResponseSchema.parse(res2.json())).toEqual({ view: null });
   });
 
   it("keeps the view with null liquidation room when the SoDEX market list fails", async () => {

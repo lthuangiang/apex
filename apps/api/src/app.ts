@@ -240,6 +240,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       request.auth === null || !on
         ? null
         : await cachedMmFeeOf(deps.db, request.auth.userId, now());
+    // Role team đọc một lần cho mọi cờ team-only (Ondo, Hedge); cả hai công tắc tắt thì không truy vấn role.
+    const team =
+      request.auth !== null &&
+      (deps.ondo?.enabled() === true || deps.hedgeEnabled?.() === true) &&
+      (await isTeamUser(deps.db, request.auth.userId));
     return {
       volumeMaker: on,
       volumeFarm: on,
@@ -265,15 +270,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       depthCapMarkets: depthCapMarkets.all ? ["*"] : [...depthCapMarkets.markets],
       // #678 (DEC-421): thẻ Settings › Ondo Perps. Chỉ khi `ONDO_ENABLED` bật và user là team (cùng điều kiện với route
       // `/team/venues/ondo/key`); cờ tắt thì không truy vấn role.
-      ondoTeam:
-        request.auth !== null &&
-        deps.ondo?.enabled() === true &&
-        (await isTeamUser(deps.db, request.auth.userId)),
+      ondoTeam: team && deps.ondo?.enabled() === true,
       // DEC-433: thẻ Hedge (#713), cùng điều kiện với route tạo bot `hedge`.
-      hedgeTeam:
-        request.auth !== null &&
-        deps.hedgeEnabled?.() === true &&
-        (await isTeamUser(deps.db, request.auth.userId)),
+      hedgeTeam: team && deps.hedgeEnabled?.() === true,
       builderFees,
       mmFee,
     };

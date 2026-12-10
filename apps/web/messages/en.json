@@ -3164,7 +3164,6 @@
     "hedge.card.team",
     "hedge.card.new",
     "hedge.card.body",
-    "hedge.card.setUp",
     "hedge.form.crumbLabel",
     "hedge.form.crumbLab",
     "hedge.form.crumbHedge",
@@ -3341,12 +3340,24 @@
     "hedge.agent.rounds.cols.volume",
     "hedge.agent.rounds.cols.fees",
     "hedge.agent.rounds.cols.net",
-    "hedge.agent.mismatch.title",
     "hedge.agent.mismatch.leg",
     "hedge.agent.mismatch.long",
     "hedge.agent.mismatch.short",
     "hedge.agent.mismatch.flat",
-    "hedge.agent.mismatch.body"
+    "hedge.agent.mismatch.body",
+    "hedge.form.required",
+    "hedge.form.leverageMax",
+    "hedge.form.pair",
+    "hedge.form.dash",
+    "hedge.form.units.usdc",
+    "hedge.form.units.sec",
+    "hedge.form.units.min",
+    "hedge.agent.closesInRange",
+    "hedge.agent.closesSoon",
+    "hedge.agent.asOf",
+    "hedge.agent.legs.liqLeft",
+    "hedge.agent.legs.liqNote",
+    "hedge.agent.mismatch.readAt"
   ],
   "beta": {
     "label": "Beta",
@@ -11701,8 +11712,7 @@
       "name": "Hedge",
       "team": "Team",
       "new": "New",
-      "body": "Opens a long and a short of the same size at once, so price moves mostly cancel out. Builds volume on one exchange or two.",
-      "setUp": "Set up Hedge"
+      "body": "Opens a long and a short of the same size at once, so price moves mostly cancel out. Builds volume on one exchange or two."
     },
     "form": {
       "crumbLabel": "Breadcrumb",
@@ -11818,6 +11828,15 @@
         "maxLossUsdc": "Max loss",
         "targetVolumeUsdc": "Target volume",
         "marginGuardPct": "Low margin guard"
+      },
+      "required": "Required.",
+      "leverageMax": "Allowed up to {max}× on {market}.",
+      "pair": "{a} / {b}",
+      "dash": "—",
+      "units": {
+        "usdc": "USDC",
+        "sec": "s",
+        "min": "min"
       }
     },
     "agent": {
@@ -11879,7 +11898,9 @@
           "funding_missing": "funding wasn’t available and the bot picked at random",
           "random": "sides are picked at random",
           "fixed": "sides are fixed"
-        }
+        },
+        "liqLeft": "{pct}% left",
+        "liqNote": "To liquidation: how much of the distance to the liquidation price at entry is still left (100% = as at entry). The low margin guard closes both legs at {guard}%."
       },
       "why": {
         "funding_lower": "{market} funding lower",
@@ -11905,13 +11926,16 @@
         }
       },
       "mismatch": {
-        "title": "Paused: legs don’t match.",
         "leg": "{size} {side}",
         "long": "long",
         "short": "short",
         "flat": "flat",
-        "body": "{ma} shows {a}, {mb} {b}. The bot stopped new slices and needs you to check. Withdraw or transfer: never."
-      }
+        "body": "{ma} shows {a}, {mb} {b}. The bot stopped new slices and needs you to check. Withdraw or transfer: never.",
+        "readAt": "Exchange positions read at {time}."
+      },
+      "closesInRange": "closes in {low}–{high} min",
+      "closesSoon": "closes any moment",
+      "asOf": "as of {time}"
     }
   }
 }

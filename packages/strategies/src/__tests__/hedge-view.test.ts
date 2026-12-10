@@ -2,7 +2,7 @@ import { hedgeConfigSchema, hedgeViewSchema, type HedgeConfig } from "@drift/sha
 import { describe, expect, it } from "vitest";
 
 import { emptyLedger } from "../core/ledger";
-import { hedgeLiquidationPrice, initialHedgeState, type HedgeState } from "../hedge";
+import { hedgeLiquidationRoomPct, initialHedgeState, type HedgeState } from "../hedge";
 import { hedgeView } from "../hedge/view";
 
 // #714: view thuần của màn Trading Agent bot Hedge.
@@ -83,7 +83,9 @@ function holding(): HedgeState {
 
 describe("hedgeView (#714)", () => {
   it("maps legs, totals and rounds from a holding state", () => {
-    const v = hedgeViewSchema.parse(hedgeView(cfg(), holding(), RULES));
+    const v = hedgeViewSchema.parse(
+      hedgeView(cfg(), holding(), RULES, Date.UTC(2026, 11, 10, 8, 5, 0)),
+    );
     expect(v).toMatchObject({
       phase: "holding",
       round: 3,
@@ -94,6 +96,9 @@ describe("hedgeView (#714)", () => {
       slicesPlanned: 2,
       holdStartedAt: "2026-12-10T08:00:00.000Z",
       holdUntil: "2026-12-10T08:20:00.000Z",
+      holdMinMin: 5,
+      holdMaxMin: 30,
+      stateAt: "2026-12-10T08:05:00.000Z",
     });
     const [a, b] = v.legs;
     expect(a).toMatchObject({
@@ -118,22 +123,21 @@ describe("hedgeView (#714)", () => {
       // 0.1 × (2010 − 2000) = 1
       unrealizedPnl: "1",
     });
-    const liqA = hedgeLiquidationPrice({
+    // "To liquidation": % khoảng thanh lý lúc vào còn lại, đúng số chốt ký quỹ so với guard (PM, review #723).
+    const roomA = hedgeLiquidationRoomPct({
       side: "short",
       entry: "50000",
       qty: "-0.004",
       leverage: 5,
       rules,
+      price: "49900",
     });
-    // "To liquidation": (giá thanh lý − giá hiện tại) / giá hiện tại × 100.
-    expect(a?.liquidationRoomPct).toBe(
-      liqA?.sub("49900").div("49900").mul(100).toDecimalPlaces(2).toFixed(),
-    );
-    // 5×: khoảng tới thanh lý khoảng 10–25% giá.
-    expect(Number(a?.liquidationRoomPct)).toBeGreaterThan(10);
-    expect(Number(a?.liquidationRoomPct)).toBeLessThan(25);
-    expect(Number(b?.liquidationRoomPct)).toBeGreaterThan(10);
-    expect(Number(b?.liquidationRoomPct)).toBeLessThan(25);
+    expect(a?.liquidationRoomPct).toBe(roomA?.toDecimalPlaces(2).toFixed());
+    // Short, giá đi xuống 0.2%: còn hơn 100% khoảng lúc vào. Long ETH, giá lên 0.5%: cũng hơn 100%.
+    expect(Number(a?.liquidationRoomPct)).toBeGreaterThan(100);
+    expect(Number(b?.liquidationRoomPct)).toBeGreaterThan(100);
+    // Chưa đọc vị thế thật lần nào.
+    expect(a?.real).toBeNull();
     // net = (1.5 + 0.4 − 0.2 − 0.05) + (−1 + 1 − 0.3) = 1.65 − 0.3 = 1.35; fees = 0.5
     expect(v.totals).toEqual({
       volume: "2000",
@@ -156,6 +160,27 @@ describe("hedgeView (#714)", () => {
       net: "-0.4",
       ended: "SL hit",
     });
+  });
+
+  it("shows the real exchange positions, not the ledger, for the legs-mismatch alert", () => {
+    const s: HedgeState = {
+      ...holding(),
+      phase: "halted",
+      real: {
+        "BTC-USD": { size: "-0.028", entryPrice: "50000", at: Date.UTC(2026, 11, 10, 8, 4, 0) },
+        "ETH-USD": { size: "0", entryPrice: "0", at: Date.UTC(2026, 11, 10, 8, 4, 5) },
+      },
+    };
+    const v = hedgeViewSchema.parse(hedgeView(cfg(), s, RULES));
+    expect(v.legs[0]?.real).toEqual({
+      side: "short",
+      sizeUsdc: "1400",
+      at: "2026-12-10T08:04:00.000Z",
+    });
+    expect(v.legs[1]?.real).toEqual({ side: null, sizeUsdc: "0", at: "2026-12-10T08:04:05.000Z" });
+    // Sổ cái vẫn như cũ.
+    expect(v.legs[0]?.sizeUsdc).toBe("200");
+    expect(v.stateAt).toBeNull();
   });
 
   it("returns nulls, not zeros, when data is missing", () => {

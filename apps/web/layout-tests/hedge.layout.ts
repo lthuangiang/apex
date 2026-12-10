@@ -87,6 +87,7 @@ const leg = (market: string, side: "long" | "short", size: string, extra: object
   fundingRate: null,
   liquidationRoomPct: null,
   unrealizedPnl: null,
+  real: null,
   entry: null,
   stopLoss: null,
   takeProfit: null,
@@ -103,13 +104,17 @@ const VIEW = {
   slicesPlanned: 10,
   holdStartedAt: "2026-12-10T10:00:00.000Z",
   holdUntil: "2026-12-10T10:13:00.000Z",
+  holdMinMin: 13,
+  holdMaxMin: 25,
+  marginGuardPct: "40",
+  stateAt: "2026-12-10T10:03:30.000Z",
   legs: [
     leg("BTC-USD", "short", "2000", {
       entry: "91240",
       stopLoss: "93977.2",
       takeProfit: "88502.8",
       fundingRate: "0.000013",
-      liquidationRoomPct: "19.1",
+      liquidationRoomPct: "97.2",
       unrealizedPnl: "-0.85",
     }),
     leg("ETH-USD", "long", "2000", {
@@ -117,7 +122,7 @@ const VIEW = {
       stopLoss: "1423.62",
       takeProfit: "1511.68",
       fundingRate: "-0.000008",
-      liquidationRoomPct: "19.4",
+      liquidationRoomPct: "98.6",
       unrealizedPnl: "1.2",
     }),
   ],
@@ -213,8 +218,14 @@ async function routes(page: Page, baseURL: string | undefined) {
                 ...VIEW,
                 phase: "halted",
                 legs: [
-                  { ...VIEW.legs[0], sizeUsdc: "1400" },
-                  { ...VIEW.legs[1], sizeUsdc: "1200" },
+                  {
+                    ...VIEW.legs[0],
+                    real: { side: "short", sizeUsdc: "1400", at: "2026-12-10T10:03:10.000Z" },
+                  },
+                  {
+                    ...VIEW.legs[1],
+                    real: { side: "long", sizeUsdc: "1200", at: "2026-12-10T10:03:12.000Z" },
+                  },
                 ],
               }
             : VIEW,
@@ -267,7 +278,9 @@ for (const narrow of [false, true]) {
     if (narrow) await page.setViewportSize({ width: 390, height: 844 });
     await routes(page, baseURL);
     await page.goto("/bots?tab=catalog");
-    await expect(page.getByRole("link", { name: "Set up Hedge" })).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: /Opens a long and a short of the same size/ }),
+    ).toBeVisible();
     expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
     await shot(page, "hedge-a-card", narrow, info.project.name);
   });
