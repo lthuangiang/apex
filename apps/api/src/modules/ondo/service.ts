@@ -1,7 +1,8 @@
-import { bots, ondoAccounts, outbox, type Db } from "@drift/db";
+import { bots, ondoAccounts, outbox, sodexAccounts, type Db } from "@drift/db";
 import type { OndoAccount, OndoRestSignInput, OndoSigner } from "@drift/ondo";
 import {
   AppError,
+  BotVenue,
   applyReason,
   ErrorCode,
   ReasonCode,
@@ -144,10 +145,13 @@ export async function connectOndoKey(
   }
 
   markSideEffect();
+  const pin = await shardPinOf(deps.db, userId, body.environment);
   const [row] = await deps.db
     .update(ondoAccounts)
     .set({
       status: "active",
+      // DEC-439 (S2): ghim lúc dán key, dòng mới chưa có writer nào nên không dời writer của engine.
+      shardSodexAccountId: pin,
       // DEC-427: Ondo không cho API key đọc scope / IP whitelist; để trống, UI hiện "Not available".
       scopes: [],
       whitelistedIps: null,
@@ -198,14 +202,43 @@ export async function deleteOndoKey(
   }
 }
 
-/** Bot `venue = 'ondo'` của account → trạng thái theo `API_KEY_DELETED` (running → paused…); trả số bot đã đổi. */
+/**
+ * Account SoDEX để ghim account Ondo vào cùng shard engine (DEC-439, S2): cùng quy tắc với backfill của migration 0073, chỉ
+ * khi key Ondo mainnet và user có đúng một account SoDEX `connected` mainnet; còn lại null (shard theo id dòng Ondo).
+ */
+async function shardPinOf(db: Db, userId: string, environment: string): Promise<string | null> {
+  if (environment !== "mainnet") return null;
+  const rows = await db
+    .select({ id: sodexAccounts.id })
+    .from(sodexAccounts)
+    .where(
+      and(
+        eq(sodexAccounts.userId, userId),
+        eq(sodexAccounts.status, "connected"),
+        eq(sodexAccounts.network, "mainnet"),
+        eq(sodexAccounts.venue, Venue.sodex),
+      ),
+    )
+    .limit(2);
+  return rows.length === 1 ? (rows[0]?.id ?? null) : null;
+}
+
+/**
+ * Bot có leg Ondo của account (`venue = 'ondo'`, và `multi` của Hedge hai sàn, DEC-439) → trạng thái theo
+ * `API_KEY_DELETED` (running → paused…); trả số bot đã đổi.
+ */
 export async function pauseOndoBots(db: Db, ondoAccountId: string): Promise<number> {
   const reason = ReasonCode.apiKeyDeleted;
   return db.transaction(async (tx) => {
     const list = await tx
       .select({ id: bots.id, state: bots.state })
       .from(bots)
-      .where(and(eq(bots.venue, Venue.ondo), eq(bots.ondoAccountId, ondoAccountId)))
+      .where(
+        and(
+          inArray(bots.venue, [BotVenue.ondo, BotVenue.multi]),
+          eq(bots.ondoAccountId, ondoAccountId),
+        ),
+      )
       .for("update");
     let count = 0;
     for (const b of list) {

@@ -367,7 +367,8 @@ export async function loadSnapshots(
     .leftJoin(botVersions, eq(botVersions.id, bots.activeVersionId))
     .where(
       and(
-        // Bất biến đối chiếu với SoDEX: chỉ bot SoDEX (bot Ondo: P8 #679, DEC-422).
+        // Bất biến đối chiếu với SoDEX: chỉ bot SoDEX (bot Ondo: P8 #679, DEC-422). Bot Hedge hai sàn `multi` (DEC-439)
+        // cũng bỏ qua có chủ đích: sổ cái của bot gồm cả leg Ondo nên không đối chiếu được riêng với SoDEX.
         eq(bots.venue, Venue.sodex),
         or(
           inArray(bots.state, ["running", "stopping", "paused"]),
