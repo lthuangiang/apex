@@ -80,6 +80,21 @@ const PAIRS = {
   ],
 };
 
+// #734: Hedge trên Ondo Perps: danh sách market Ondo, không cặp gợi ý, không funding.
+const ONDO_PAIRS = {
+  venue: "ondo",
+  windowDays: 30,
+  asOf: NOW,
+  markets: ["AAPL-USD.P", "AMZN-USD.P", "NVDA-USD.P", "TSLA-USD.P"].map((market) => ({
+    market,
+    fundingRate: null,
+    makerFee: "0.0002",
+    takerFee: "0.0005",
+    maxLeverage: 10,
+  })),
+  pairs: [],
+};
+
 const leg = (market: string, side: "long" | "short", size: string, extra: object) => ({
   market,
   side,
@@ -181,7 +196,13 @@ async function routes(page: Page, baseURL: string | undefined) {
     const json = (body: unknown, status = 200) =>
       r.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
     if (p === "/api/v1/features")
-      return json({ volumeMaker: true, volumeFarm: true, aiDesk: true, hedgeTeam: true });
+      return json({
+        volumeMaker: true,
+        volumeFarm: true,
+        aiDesk: true,
+        hedgeTeam: true,
+        ondoTeam: true,
+      });
     if (p === "/api/v1/me")
       return json({
         id: "00000000-0000-4000-8000-0000000000aa",
@@ -195,13 +216,31 @@ async function routes(page: Page, baseURL: string | undefined) {
     if (p === "/api/v1/sodex/connection") return json({ connection: null });
     if (p === "/api/v1/notifications") return json({ items: [], unread: 0 });
     if (p === "/api/v1/markets") return json({ items: [] });
-    if (p === "/api/v1/team/hedge/pairs") return json(PAIRS);
+    if (p === "/api/v1/team/hedge/pairs")
+      return json(
+        new URL(r.request().url()).searchParams.get("venue") === "ondo" ? ONDO_PAIRS : PAIRS,
+      );
+    if (p === "/api/v1/team/venues/ondo/key")
+      return json({
+        keys: [
+          {
+            environment: "mainnet",
+            last4: "ab12",
+            scopes: ["trade"],
+            whitelistedIps: null,
+            connectedAt: NOW,
+          },
+        ],
+      });
     if (p === "/api/v1/bots/checks" && method === "POST")
       return json({
         allOk: true,
         checks: [
           { key: "api_key", ok: true, detail: null },
-          { key: "builder_fee", ok: true, detail: null },
+          // Ondo không có builder fee (DEC-421 mục 5): api không trả check này.
+          ...((r.request().postDataJSON() as { venue?: string } | null)?.venue === "ondo"
+            ? []
+            : [{ key: "builder_fee", ok: true, detail: null }]),
           { key: "balance", ok: true, detail: null },
           { key: "min_size", ok: true, detail: null },
           { key: "risk_limits", ok: true, detail: null },
@@ -297,6 +336,23 @@ for (const narrow of [false, true]) {
     await expect(page.getByText("Slice size", { exact: true }).last()).toBeVisible();
     expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
     await shot(page, "hedge-c-new", narrow, info.project.name);
+  });
+
+  test(`New Hedge bot on Ondo Perps${at}: no side scroll`, async ({ page, baseURL }, info) => {
+    if (narrow) await page.setViewportSize({ width: 390, height: 844 });
+    await routes(page, baseURL);
+    await page.goto("/bots/new/hedge");
+    await page.getByRole("radio", { name: "Ondo Perps", exact: true }).click();
+    await expect(page.getByText(/Ondo Perps has no pair suggestions/)).toBeVisible();
+    await page.getByRole("combobox", { name: "Market A" }).selectOption("NVDA-USD.P");
+    await page.getByRole("combobox", { name: "Market B" }).selectOption("AAPL-USD.P");
+    await page.getByRole("textbox", { name: /Size per leg/ }).fill("400");
+    await page.getByRole("textbox", { name: /Slice size/ }).fill("200");
+    await page.getByRole("textbox", { name: /Max loss/ }).fill("50");
+    await expect(page.getByText(/DeskLabs builder fee: none\. Slippage/)).toBeVisible();
+    await expect(page.getByText("Ondo Perps API key")).toBeVisible();
+    expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
+    await shot(page, "hedge-c-ondo", narrow, info.project.name);
   });
 
   test(`Trading Agent for a Hedge bot${at}: no side scroll`, async ({ page, baseURL }, info) => {

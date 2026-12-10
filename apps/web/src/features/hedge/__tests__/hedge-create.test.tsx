@@ -17,11 +17,15 @@ import { HedgeGate } from "../components/hedge-gate";
 const page = vi.hoisted(
   (): {
     hedgeTeam: boolean;
+    ondoTeam: boolean;
     pairs: unknown;
+    ondoPairs: unknown;
     calls: { method: string; path: string; body?: unknown }[];
   } => ({
     hedgeTeam: true,
+    ondoTeam: false,
     pairs: null,
+    ondoPairs: null,
     calls: [] as { method: string; path: string; body?: unknown }[],
   }),
 );
@@ -42,7 +46,10 @@ vi.mock("@/features/public/components/not-found-page", () => ({
 vi.mock("@/lib/queries", () => ({
   ME_KEY: ["me"],
   useMe: () => ({ data: { role: "team", timezone: "UTC" } }),
-  useFeatures: () => ({ isPending: false, data: { hedgeTeam: page.hedgeTeam } }),
+  useFeatures: () => ({
+    isPending: false,
+    data: { hedgeTeam: page.hedgeTeam, ondoTeam: page.ondoTeam },
+  }),
   useBuilderFeeRate: () => 10,
   useTwoFactorNeeded: () => false,
 }));
@@ -50,7 +57,12 @@ vi.mock("@/lib/api", () => ({
   ApiError: class extends Error {},
   api: (method: string, path: string, _schema: unknown, opts?: { body?: unknown }) => {
     page.calls.push({ method, path, body: opts?.body });
+    if (path === "/api/v1/team/hedge/pairs?venue=ondo") return Promise.resolve(page.ondoPairs);
     if (path.startsWith("/api/v1/team/hedge/pairs")) return Promise.resolve(page.pairs);
+    if (path === "/api/v1/team/venues/ondo/key")
+      return Promise.resolve({
+        keys: [{ environment: "mainnet", last4: "ab12", status: "active" }],
+      });
     return new Promise(() => undefined);
   },
 }));
@@ -97,6 +109,7 @@ function wrap(node: ReactNode) {
 afterEach(() => {
   cleanup();
   page.hedgeTeam = true;
+  page.ondoTeam = false;
   page.calls = [];
 });
 
@@ -137,7 +150,7 @@ describe("Hedge create (screen C)", () => {
     const xau = screen.getByText("Moved together 84% of the time · last 30 days").closest("button");
     expect(xau).not.toBeNull();
     expect(within(xau as HTMLElement).getByText("Not available")).toBeInTheDocument();
-    // Two exchanges and Ondo Perps are locked in phase 1.
+    // Two exchanges is locked; Ondo Perps too while Ondo is off for the team.
     expect(screen.getAllByText("Coming soon").length).toBeGreaterThan(0);
     expect(screen.getByRole("radio", { name: "Ondo Perps" })).toBeDisabled();
   });
@@ -164,5 +177,97 @@ describe("Hedge create (screen C)", () => {
     expect(within(round).getByText("4.00 USDC")).toBeInTheDocument();
     // No target volume: Rounds to target hidden.
     expect(within(round).queryByText("Rounds to target")).toBeNull();
+  });
+});
+
+describe("Hedge on Ondo Perps (#734)", () => {
+  const ONDO_PAIRS = {
+    venue: "ondo",
+    windowDays: 30,
+    asOf: "2026-12-10T00:00:00.000Z",
+    markets: [
+      {
+        market: "AAPL-USD.P",
+        fundingRate: null,
+        makerFee: "0.0002",
+        takerFee: "0.0005",
+        maxLeverage: 10,
+      },
+      {
+        market: "NVDA-USD.P",
+        fundingRate: null,
+        makerFee: "0.0002",
+        takerFee: "0.0005",
+        maxLeverage: 10,
+      },
+    ],
+    pairs: [],
+  };
+
+  it("lets the team pick Ondo Perps: Ondo markets, key, no builder fee, venue sent to checks", async () => {
+    page.ondoTeam = true;
+    page.pairs = PAIRS;
+    page.ondoPairs = ONDO_PAIRS;
+    const user = userEvent.setup();
+    wrap(<HedgeCreate />);
+    await screen.findByText("Moved together 91% of the time · last 30 days, 1h candles");
+    await user.click(screen.getByRole("radio", { name: "Ondo Perps" }));
+    expect(await screen.findByText(/Ondo Perps has no pair suggestions/)).toBeInTheDocument();
+    // No Ondo funding yet (rule 1.8): Follow funding is locked and the default switches to Random.
+    expect(screen.getByRole("radio", { name: "Follow funding" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Random" })).toHaveAttribute("aria-checked", "true");
+    expect(
+      screen.getByText("Follow funding: not available on Ondo Perps yet."),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("••ab12")).toBeInTheDocument();
+    expect(screen.getByText(/No suggestions yet/)).toBeInTheDocument();
+    expect(screen.queryByText("Ondo Perps: coming soon")).toBeNull();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Market A" }), "NVDA-USD.P");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Market B" }), "AAPL-USD.P");
+    await user.type(screen.getByRole("textbox", { name: /Size per leg/ }), "400");
+    await user.type(screen.getByRole("textbox", { name: /Slice size/ }), "200");
+    await user.type(screen.getByRole("textbox", { name: /Max loss/ }), "50");
+    const round = screen.getByRole("region", { name: "One round" });
+    expect(within(round).getByText(/DeskLabs builder fee: none/)).toBeInTheDocument();
+    expect(screen.getByText(/Ondo Perps trading fee per fill/)).toBeInTheDocument();
+    expect(screen.getByText(/positions on my Ondo Perps mainnet account/)).toBeInTheDocument();
+    expect(screen.queryByText(/my SoDEX mainnet account/)).toBeNull();
+    await vi.waitFor(
+      () => {
+        const dry = page.calls.find((c) => c.path === "/api/v1/bots/checks");
+        expect(dry?.body).toMatchObject({
+          strategy: "hedge",
+          venue: "ondo",
+          config: {
+            venue: "ondo",
+            marketA: "NVDA-USD.P",
+            marketB: "AAPL-USD.P",
+            sides: "random",
+          },
+        });
+      },
+      { timeout: 3000 },
+    );
+  });
+
+  it("back on SoDEX, Follow funding is offered again", async () => {
+    page.ondoTeam = true;
+    page.pairs = PAIRS;
+    page.ondoPairs = ONDO_PAIRS;
+    const user = userEvent.setup();
+    wrap(<HedgeCreate />);
+    await screen.findByText("Moved together 91% of the time · last 30 days, 1h candles");
+    await user.click(screen.getByRole("radio", { name: "Ondo Perps" }));
+    await user.click(screen.getByRole("radio", { name: "SoDEX" }));
+    expect(screen.getByRole("radio", { name: "Follow funding" })).toBeEnabled();
+    expect(screen.queryByText("Follow funding: not available on Ondo Perps yet.")).toBeNull();
+  });
+
+  it("keeps Ondo Perps locked when Ondo is off for the team", async () => {
+    page.pairs = PAIRS;
+    wrap(<HedgeCreate />);
+    await screen.findByText("Moved together 91% of the time · last 30 days, 1h candles");
+    expect(screen.getByRole("radio", { name: "Ondo Perps" })).toBeDisabled();
+    expect(screen.getByText("Ondo Perps: coming soon")).toBeInTheDocument();
   });
 });

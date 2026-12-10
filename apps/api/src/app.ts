@@ -470,6 +470,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     enabled: deps.hedgeEnabled ?? (() => false),
     now,
     rest: deps.sodex.rest,
+    // #734: Hedge trên Ondo dùng danh sách market Ondo (cùng nguồn Redis với ô chọn market Ondo).
+    ondo: {
+      enabled: ondo?.enabled ?? (() => false),
+      markets: om?.markets ?? (() => Promise.resolve([])),
+      instrument: om?.instrument ?? (() => Promise.resolve(null)),
+    },
   });
   // #714: Trading Agent của bot Hedge (state engine đã lưu). Cùng công tắc + role team như gợi ý cặp.
   registerHedgeViewRoutes(app, {

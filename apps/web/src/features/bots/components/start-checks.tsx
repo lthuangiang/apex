@@ -83,9 +83,13 @@ export function CheckList({
   variant?: "hedge";
 }) {
   const tb = useTranslations("createBot.beforeStart");
+  // Hedge trên Ondo (#734): nhãn `hedge.api_key` nói "SoDEX API key", nên với Ondo dùng `ondo.api_key`; nhãn Hedge khác
+  // (ví dụ "Slice size") vẫn ưu tiên.
+  const hedgeKey = (key: string) =>
+    variant === "hedge" && tb.has(`hedge.${key}`) && !(venue === "ondo" && key === "api_key");
   const t = (key: string, values?: Record<string, string | number>) =>
     tb(
-      variant === "hedge" && tb.has(`hedge.${key}`)
+      hedgeKey(key)
         ? `hedge.${key}`
         : venue === "ondo" && tb.has(`ondo.${key}`)
           ? `ondo.${key}`

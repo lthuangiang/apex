@@ -19,11 +19,12 @@ import { NotConnected, useSodexMissing } from "@/components/not-connected";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import { fieldErrorsOf, useBotErrorText } from "@/features/bots/components/bot-errors";
 import { CheckList, leverageWarning } from "@/features/bots/components/start-checks";
+import { useOndoMainnetKey } from "@/features/bots/ondo";
 import { api, ApiError } from "@/lib/api";
 import { uncertainOutcome, useFinancialMutation } from "@/lib/financial-action";
 import { feeLabels } from "@/lib/format";
 import { useMarketNames } from "@/lib/markets";
-import { ME_KEY, useBuilderFeeRate, useMe, useTwoFactorNeeded } from "@/lib/queries";
+import { ME_KEY, useBuilderFeeRate, useFeatures, useMe, useTwoFactorNeeded } from "@/lib/queries";
 
 import { useHedgePairs } from "../api";
 import {
@@ -66,11 +67,25 @@ export function HedgeCreate({
   const t = useTranslations("hedge.form");
   const tb = useTranslations("createBot");
   const tc = useTranslations("common.errors");
+  const tv = useTranslations("common.venue");
   const qc = useQueryClient();
   const me = useMe();
   const names = useMarketNames();
-  const builderRate = useBuilderFeeRate(Strategy.hedge);
-  const [values, setValues] = useState<HedgeFormValues>(() => draft?.values ?? emptyHedgeValues());
+  const sodexRate = useBuilderFeeRate(Strategy.hedge);
+  const features = useFeatures();
+  const [values, setValues] = useState<HedgeFormValues>(() =>
+    // Draft Ondo lưu trước #734 có thể là Follow funding: Ondo chưa có funding nên mở lại với Random.
+    draft?.values.venue === "ondo" && draft.values.sides === "funding"
+      ? { ...draft.values, sides: "random" }
+      : (draft?.values ?? emptyHedgeValues()),
+  );
+  // Ondo Perps (#734, DEC-438): chỉ khi team bật `ondoTeam` (ONDO_ENABLED); draft Ondo đã lưu thì luôn hiện. Bot Ondo dùng key
+  // Ondo của team, không builder fee (DEC-421 mục 5).
+  const ondo = values.venue === "ondo";
+  const ondoAvailable = features.data?.ondoTeam === true || ondo;
+  const ondoKey = useOndoMainnetKey(ondo);
+  const builderRate = ondo ? 0 : sodexRate;
+  const engine = ondo ? tv("ondo") : t("engine");
   const [botId, setBotId] = useState<string | null>(draft?.id ?? null);
   const [dirty, setDirty] = useState(draft === undefined);
   const [touched, setTouched] = useState(false);
@@ -110,6 +125,7 @@ export function HedgeCreate({
         body: {
           strategy: Strategy.hedge,
           config: JSON.parse(key ?? "{}") as Record<string, unknown>,
+          ...(ondo ? { venue: "ondo" } : {}),
         },
       }),
     enabled: key !== null,
@@ -128,6 +144,7 @@ export function HedgeCreate({
             name: defaultName,
             paramSource: "manual",
             config,
+            ...(ondo ? { venue: "ondo" } : {}),
           },
         });
         return bot.id;
@@ -188,8 +205,8 @@ export function HedgeCreate({
   // Nhãn check như trong danh sách (bản riêng của Hedge nếu có, `createBot.beforeStart.hedge.*`).
   const checkLabel = (k: string) =>
     tb.has(`beforeStart.hedge.${k}`)
-      ? tb(`beforeStart.hedge.${k}`, { engine: t("engine") })
-      : tb(`beforeStart.${k}`, { engine: t("engine") });
+      ? tb(`beforeStart.hedge.${k}`, { engine })
+      : tb(`beforeStart.${k}`, { engine });
   const missing: { label: string; target: string }[] = [
     ...invalid.map((k) => ({
       label: tb("beforeStart.missing.field", { field: label(k) }),
@@ -257,7 +274,7 @@ export function HedgeCreate({
           </h1>
           <p className="m-0 text-sm font-medium text-ink-2">{t("sub")}</p>
         </header>
-        {sodexMissing ? <NotConnected message={tb("notConnected")} /> : null}
+        {sodexMissing && !ondo ? <NotConnected message={tb("notConnected")} /> : null}
         <div className="flex flex-wrap items-start gap-[18px]">
           <div id="hedge-settings" className="flex min-w-0 flex-[1.35_1_480px] flex-col gap-[18px]">
             <HedgeFields
@@ -268,11 +285,25 @@ export function HedgeCreate({
               pairsState={pairs.status}
               disabled={started}
               setupLocked={botId !== null}
+              ondoAvailable={ondoAvailable}
+              ondoKey={
+                ondo
+                  ? {
+                      last4: ondoKey.key?.last4 ?? null,
+                      missing: ondoKey.query.isSuccess && ondoKey.key === null,
+                    }
+                  : undefined
+              }
             />
           </div>
           <div className="flex min-w-0 flex-[1_1_340px] flex-col gap-[18px]">
             <HedgeLegs values={values} markets={markets} />
-            <HedgeOneRound values={values} markets={markets} builderRate={builderRate} />
+            <HedgeOneRound
+              values={values}
+              markets={markets}
+              builderRate={builderRate}
+              venue={values.venue}
+            />
             <section
               aria-labelledby="hedge-before"
               className="flex flex-col gap-2.5 rounded-card border border-border bg-surface p-[18px] lg:px-[22px] lg:py-5"
@@ -309,13 +340,21 @@ export function HedgeCreate({
                           : tb("beforeStart.checksLoading")}
                     </p>
                   ) : (
-                    <CheckList checks={checks.data} engine={t("engine")} variant="hedge" />
+                    <CheckList
+                      checks={checks.data}
+                      engine={engine}
+                      venue={values.venue}
+                      variant="hedge"
+                    />
                   )}
                   <p className="m-0 rounded-[14px] bg-surface-2 px-3.5 py-3 text-[13px] leading-normal text-ink-2 tabular-nums">
-                    {tb("beforeStart.fee", {
-                      fee: t("feeSides"),
-                      rate: feeLabels(builderRate).pct,
-                    })}
+                    {/* Ondo (DEC-421 mục 5): không builder fee. */}
+                    {ondo
+                      ? tb("beforeStart.ondo.fee")
+                      : tb("beforeStart.fee", {
+                          fee: t("feeSides"),
+                          rate: feeLabels(builderRate).pct,
+                        })}
                   </p>
                   {levWarn === null ? null : (
                     <div className="flex flex-col gap-2.5 rounded-[14px] border border-warn-bar bg-warn-bg px-4 py-3.5 text-sm text-warn">
@@ -358,7 +397,7 @@ export function HedgeCreate({
                         setAck(!ack);
                       }}
                     />
-                    <span>{t("ack")}</span>
+                    <span>{ondo ? t("ackOndo") : t("ack")}</span>
                   </label>
                   {twoFactorNeeded ? (
                     <div id="hedge-2fa">

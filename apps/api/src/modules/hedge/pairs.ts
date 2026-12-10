@@ -6,6 +6,7 @@ import {
   type HedgeMarket,
   type HedgePair,
   type HedgePairs,
+  type MdInstrumentValue,
 } from "@drift/shared";
 import type { SodexRestClient } from "@drift/sodex";
 import { sql } from "drizzle-orm";
@@ -17,8 +18,9 @@ import { requireAuth } from "../../plugins/session";
 import { isTeamUser } from "../bots/service";
 
 // Gợi ý cặp cho Hedge `one_exchange` (S14, DEC-433, #713): `GET /api/v1/team/hedge/pairs?venue=sodex`. Chỉ role team khi
-// `HEDGE_ENABLED` bật; ngoài ra 404 (chiến lược phải trông như không tồn tại, không 403). Giai đoạn 1 chỉ SoDEX:
-// `venue=ondo` cũng 404.
+// `HEDGE_ENABLED` bật; ngoài ra 404 (chiến lược phải trông như không tồn tại, không 403). `venue=ondo` (#734, DEC-438):
+// chỉ danh sách market Ondo (`md:instr:ondo:*`, phí và đòn bẩy từ instrument), không có cặp gợi ý (chưa lưu nến Ondo 30
+// ngày) và funding null (marketdata chưa ghi funding Ondo); `ONDO_ENABLED` tắt thì 404.
 //
 // Market = Perps SoDEX đang TRADING (phí / đòn bẩy từ danh sách symbol, funding hiện tại từ mark prices cache ~60 s dùng
 // chung mọi request; mark prices lỗi thì funding null, không làm hỏng request). Cặp = đo từ `candles_1m` 30 ngày gộp thành nến 1h (close cuối mỗi giờ), lợi
@@ -29,6 +31,12 @@ export interface HedgePairsDeps {
   enabled: () => boolean;
   now: () => Date;
   rest: Pick<SodexRestClient, "getPerpsSymbols" | "getMarkPrices">;
+  /** #734: market Ondo do marketdata ghi Redis. Thiếu hoặc `enabled()` sai = `venue=ondo` 404. */
+  ondo?: {
+    enabled: () => boolean;
+    markets: () => Promise<string[]>;
+    instrument: (market: string) => Promise<MdInstrumentValue | null>;
+  };
 }
 
 export const HEDGE_WINDOW_DAYS = 30;
@@ -297,6 +305,42 @@ export async function hedgePairs(deps: HedgePairsDeps): Promise<HedgePairs> {
   };
 }
 
+/** Đòn bẩy tối đa nguyên (sàn xuống) từ instrument; null / < 1 = không có. */
+function intLeverage(v: string | null): number | null {
+  if (v === null) return null;
+  const n = dec(v).floor();
+  return n.gte(1) ? n.toNumber() : null;
+}
+
+/**
+ * Hedge trên Ondo (#734): market Ondo đang mở (`disabled` false), phí maker / taker và đòn bẩy từ instrument, funding null.
+ * Không có cặp gợi ý: chưa lưu nến Ondo đủ 30 ngày nên không đo được (rỗng, UI hiện "no pairs", không bịa số).
+ */
+export async function hedgeOndoMarkets(
+  ondo: NonNullable<HedgePairsDeps["ondo"]>,
+  now: Date,
+): Promise<HedgePairs> {
+  const symbols = await ondo.markets();
+  const instruments = await Promise.all(symbols.map((m) => ondo.instrument(m)));
+  const markets: HedgeMarket[] = instruments
+    .filter((i): i is MdInstrumentValue => i !== null && !i.disabled)
+    .map((i) => ({
+      market: i.market,
+      fundingRate: null,
+      makerFee: i.makerFee ?? null,
+      takerFee: i.takerFee ?? null,
+      maxLeverage: intLeverage(i.maxLeverage),
+    }))
+    .sort((x, y) => x.market.localeCompare(y.market));
+  return {
+    venue: "ondo",
+    windowDays: HEDGE_WINDOW_DAYS,
+    markets,
+    pairs: [],
+    asOf: now.toISOString(),
+  };
+}
+
 export function registerHedgePairRoutes(app: FastifyInstance, deps: HedgePairsDeps): void {
   app.get("/api/v1/team/hedge/pairs", async (request) => {
     if (!deps.enabled()) throw new AppError(ErrorCode.notFound, "Not found.");
@@ -304,8 +348,10 @@ export function registerHedgePairRoutes(app: FastifyInstance, deps: HedgePairsDe
     if (!(await isTeamUser(deps.db, auth.userId)))
       throw new AppError(ErrorCode.notFound, "Not found.");
     const q = parseOrThrow(querySchema, request.query);
-    // Giai đoạn 1 (DEC-433) chỉ SoDEX; Ondo chưa có nguồn nến / funding cho phần này.
-    if (q.venue !== "sodex") throw new AppError(ErrorCode.notFound, "Not found.");
+    if (q.venue === "ondo") {
+      if (deps.ondo?.enabled() !== true) throw new AppError(ErrorCode.notFound, "Not found.");
+      return hedgeOndoMarkets(deps.ondo, deps.now());
+    }
     return hedgePairs(deps);
   });
 }

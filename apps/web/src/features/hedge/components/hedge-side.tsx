@@ -78,10 +78,13 @@ export function HedgeOneRound({
   values,
   markets,
   builderRate,
+  venue = "sodex",
 }: {
   values: HedgeFormValues;
   markets: readonly HedgeMarket[] | undefined;
   builderRate: number;
+  /** Ondo Perps (#734): không builder fee (DEC-421 mục 5), câu chú thích bỏ phần builder fee. */
+  venue?: "sodex" | "ondo";
 }) {
   const t = useTranslations("hedge.form.round");
   const names = useMarketNames();
@@ -149,9 +152,13 @@ export function HedgeOneRound({
         </table>
       )}
       <p className={NOTE}>
-        {rates.length === 0
-          ? t("noteNoMarkets", { builder: feeLabels(builderRate).pct })
-          : t("note", { rates: rates.join(", "), builder: feeLabels(builderRate).pct })}
+        {venue === "ondo"
+          ? rates.length === 0
+            ? t("noteNoMarketsOndo")
+            : t("noteOndo", { rates: rates.join(", ") })
+          : rates.length === 0
+            ? t("noteNoMarkets", { builder: feeLabels(builderRate).pct })
+            : t("note", { rates: rates.join(", "), builder: feeLabels(builderRate).pct })}
       </p>
     </section>
   );

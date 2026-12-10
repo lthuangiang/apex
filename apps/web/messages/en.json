@@ -3175,6 +3175,8 @@
     "hedge.form.engine",
     "hedge.form.comingSoon",
     "hedge.form.ondoSoon",
+    "hedge.form.ondoNote",
+    "hedge.form.ackOndo",
     "hedge.form.mode.title",
     "hedge.form.mode.two",
     "hedge.form.mode.twoBody",
@@ -3198,6 +3200,7 @@
     "hedge.form.setupLocked",
     "hedge.form.sides.title",
     "hedge.form.sides.funding",
+    "hedge.form.sides.fundingOndo",
     "hedge.form.sides.random",
     "hedge.form.sides.fixed",
     "hedge.form.sides.note",
@@ -3247,6 +3250,8 @@
     "hedge.form.round.rateMissing",
     "hedge.form.round.note",
     "hedge.form.round.noteNoMarkets",
+    "hedge.form.round.noteOndo",
+    "hedge.form.round.noteNoMarketsOndo",
     "hedge.form.feeSides",
     "hedge.form.ack",
     "hedge.form.labels.mode",
@@ -11728,6 +11733,7 @@
       "engine": "SoDEX Perps",
       "comingSoon": "Coming soon",
       "ondoSoon": "Ondo Perps: coming soon",
+      "ondoNote": "Ondo Perps has no pair suggestions or funding data yet: pick your own pair. Ondo Perps uses cross margin, and each market can hold one team bot.",
       "mode": {
         "title": "Mode",
         "two": "Two exchanges",
@@ -11756,6 +11762,7 @@
         "funding": "Follow funding",
         "random": "Random",
         "fixed": "Fixed",
+        "fundingOndo": "Follow funding: not available on Ondo Perps yet.",
         "note": "<b>Follow funding:</b> before each round the bot longs the market with the lower funding and shorts the higher one; when the two are within 0.001%, it picks at random. <b>Random:</b> a coin flip each round. <b>Fixed:</b> always long A, short B."
       },
       "warn": "Two different markets don’t move one-for-one. On some days both legs lose. Each leg’s stop loss on the exchange limits that.",
@@ -11810,10 +11817,13 @@
         "rate": "{market} {maker} / {taker}",
         "rateMissing": "{market} not available",
         "note": "Fees from each market’s maker / taker rate: {rates} + builder fee {builder}. Slippage and funding are not included. Not a profit forecast.",
-        "noteNoMarkets": "Fees from each market’s maker / taker rate + builder fee {builder}. Slippage and funding are not included. Not a profit forecast."
+        "noteNoMarkets": "Fees from each market’s maker / taker rate + builder fee {builder}. Slippage and funding are not included. Not a profit forecast.",
+        "noteOndo": "Fees from each market’s maker / taker rate: {rates}. DeskLabs builder fee: none. Slippage and funding are not included. Not a profit forecast.",
+        "noteNoMarketsOndo": "Fees from each market’s maker / taker rate. DeskLabs builder fee: none. Slippage and funding are not included. Not a profit forecast."
       },
       "feeSides": "both legs",
       "ack": "I understand this bot opens real leveraged positions on my SoDEX mainnet account, a leg can lose more than the other gains when prices jump, and DeskLabs charges its builder fee on both legs.",
+      "ackOndo": "I understand this bot opens real leveraged positions on my Ondo Perps mainnet account, and a leg can lose more than the other gains when prices jump.",
       "labels": {
         "mode": "Mode",
         "venue": "Exchange",

@@ -2,6 +2,7 @@
 
 import type { HedgePairs } from "@drift/shared";
 import { ComingSoonChip, cx, Field, inputClassName, SegmentedControl, Select } from "@drift/ui";
+import Link from "next/link";
 import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 
@@ -17,8 +18,8 @@ import {
 } from "../form";
 
 // Cột trái của form Hedge (bản phác docs/mockups/hedge màn C + phần chung của màn B): Mode (chọn sàn, cặp gợi ý, tự chọn
-// cặp, Sides each round), Size and slices, Exits. Giai đoạn 1 (DEC-433) chỉ `one_exchange` trên SoDEX: "Two exchanges" và
-// Ondo Perps hiện nhưng khoá "Coming soon" (api cũng từ chối).
+// cặp, Sides each round), Size and slices, Exits. `one_exchange` trên SoDEX, hoặc trên Ondo Perps khi team bật Ondo (#734,
+// DEC-438); "Two exchanges" hiện nhưng khoá "Coming soon" (api cũng từ chối).
 
 const CARD =
   "flex flex-col gap-3.5 rounded-card border border-border bg-surface p-[18px] lg:px-[22px] lg:py-5";
@@ -35,6 +36,10 @@ export interface HedgeFieldsProps {
   /** Sửa bot: chế độ, sàn và hai market khoá (như khoá market của mọi bot, SCREENS 8.4). */
   setupLocked?: boolean;
   disabled?: boolean;
+  /** Team bật Ondo Perps (`ondoTeam`): chọn được Ondo. Tắt thì Ondo hiện nhưng khoá "Coming soon". */
+  ondoAvailable?: boolean;
+  /** Key Ondo mainnet khi đang chọn Ondo (`missing` = đã đọc mà không có key). */
+  ondoKey?: { last4: string | null; missing: boolean } | undefined;
 }
 
 /** Câu lỗi i18n cho `parseHedge`. */
@@ -65,9 +70,12 @@ function ModeCard({
   pairsState,
   setupLocked = false,
   disabled = false,
+  ondoAvailable = false,
+  ondoKey,
 }: HedgeFieldsProps) {
   const t = useTranslations("hedge.form");
   const tv = useTranslations("common.venue");
+  const tk = useTranslations("createBot.venue");
   const names = useMarketNames();
   const locked = setupLocked || disabled;
   const markets = pairs?.markets ?? [];
@@ -115,15 +123,39 @@ function ModeCard({
             disabled={locked}
             options={[
               { value: "sodex", label: tv("sodex") },
-              // Ondo Perps: giai đoạn 2 (#715).
-              { value: "ondo", label: tv("ondo"), disabled: true },
+              { value: "ondo", label: tv("ondo"), disabled: !ondoAvailable },
             ]}
             onValueChange={(v) => {
-              onChange({ venue: v });
+              // Tên market khác nhau giữa hai sàn: đổi sàn thì bỏ cặp đang chọn. Ondo chưa có funding (#734, quy tắc 1.8):
+              // Follow funding khoá, đang chọn thì chuyển sang Random.
+              if (v !== values.venue)
+                onChange({
+                  venue: v,
+                  marketA: "",
+                  marketB: "",
+                  ...(v === "ondo" && values.sides === "funding" ? { sides: "random" } : {}),
+                });
             }}
           />
-          <ComingSoonChip label={t("ondoSoon")} />
+          {ondoAvailable ? null : <ComingSoonChip label={t("ondoSoon")} />}
         </div>
+        {values.venue === "ondo" && typeof ondoKey?.last4 === "string" ? (
+          <p className={NOTE}>
+            {tk.rich("usesKey", { b: (c: ReactNode) => <b>{c}</b>, last4: ondoKey.last4 })}
+          </p>
+        ) : null}
+        {values.venue === "ondo" && ondoKey?.missing === true ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-tile bg-warn-bg px-4 py-3 text-[13px] font-semibold text-warn"
+          >
+            <span>{tk("noKey")}</span>
+            <Link href="/settings?tab=ondo" className="font-extrabold text-warn">
+              {tk("noKeyLink")} →
+            </Link>
+          </div>
+        ) : null}
+        {values.venue === "ondo" ? <p className={NOTE}>{t("ondoNote")}</p> : null}
       </div>
 
       <div className="flex flex-col gap-2">
@@ -252,7 +284,7 @@ function ModeCard({
           disabled={disabled}
           className="self-start"
           options={[
-            { value: "funding", label: t("sides.funding") },
+            { value: "funding", label: t("sides.funding"), disabled: values.venue === "ondo" },
             { value: "random", label: t("sides.random") },
             { value: "fixed", label: t("sides.fixed") },
           ]}
@@ -261,6 +293,7 @@ function ModeCard({
           }}
         />
       </div>
+      {values.venue === "ondo" ? <p className={NOTE}>{t("sides.fundingOndo")}</p> : null}
       <p className={NOTE}>{t.rich("sides.note", { b: (chunks: ReactNode) => <b>{chunks}</b> })}</p>
       <p
         role="note"
