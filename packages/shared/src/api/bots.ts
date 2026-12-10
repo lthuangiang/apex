@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { BotState, ReasonCode, Strategy, Venue } from "../enums";
+import { BotState, BotVenue, ReasonCode, Strategy, Venue } from "../enums";
 import { dec } from "../money";
 import { decimalStringSchema, isoDateTimeSchema, uuidSchema } from "../schemas";
 
@@ -207,8 +207,11 @@ export const botSummarySchema = z.object({
    * dùng ở bộ chọn bot của Trading Agent (DEC-294). null thì UI chỉ hiện capital.
    */
   summary: z.string().nullable().default(null),
-  /** Sàn của bot (`bots.venue`, DEC-421). Thiếu = `sodex` (bản api cũ). UI gắn nhãn "Ondo Perps" cho bot Ondo (#678). */
-  venue: z.enum(Venue).default(Venue.sodex),
+  /**
+   * Sàn của bot (`bots.venue`, DEC-421). Thiếu = `sodex` (bản api cũ). UI gắn nhãn "Ondo Perps" cho bot Ondo (#678).
+   * `multi` = bot Hedge `two_exchanges` gắn cả SoDEX lẫn Ondo (DEC-439); UI hiện cả hai nhãn (H6e).
+   */
+  venue: z.enum(BotVenue).default(BotVenue.sodex),
   createdAt: isoDateTimeSchema,
   updatedAt: isoDateTimeSchema,
 });
