@@ -8,6 +8,7 @@ import {
   VolumeGate,
 } from "@/features/bots";
 import { CopyFlowPage } from "@/features/copy";
+import { HedgeCreate, HedgeGate } from "@/features/hedge";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -27,6 +28,13 @@ export default async function Page({
 }) {
   const { strategy } = await params;
   const { suggestion, market, engine, leader, draft } = await searchParams;
+  // Hedge (#713, DEC-433): form riêng, chỉ role team khi `HEDGE_ENABLED` bật; người khác thấy trang không tồn tại.
+  if (strategy === "hedge")
+    return (
+      <HedgeGate>
+        <HedgeCreate />
+      </HedgeGate>
+    );
   if (!isLaunched(strategy)) notFound();
   // Copy Trade (DEC-163): luồng 3 bước Budget and safety → Review and start, trader chọn ở Find traders.
   if (strategy === "copy_trade")

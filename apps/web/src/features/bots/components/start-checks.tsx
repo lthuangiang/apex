@@ -73,15 +73,25 @@ export function CheckList({
   checks,
   engine,
   venue = "sodex",
+  variant,
 }: {
   checks: StartChecks;
   engine: string;
   /** Bot Ondo (#678): câu chữ nói "Ondo Perps" thay cho SoDEX khi có bản riêng (`beforeStart.ondo.*`). */
   venue?: Venue;
+  /** Bot Hedge (#713, bản phác hedge màn B): nhãn riêng khi có (`beforeStart.hedge.*`, ví dụ "Slice size"). */
+  variant?: "hedge";
 }) {
   const tb = useTranslations("createBot.beforeStart");
   const t = (key: string, values?: Record<string, string | number>) =>
-    tb(venue === "ondo" && tb.has(`ondo.${key}`) ? `ondo.${key}` : key, values);
+    tb(
+      variant === "hedge" && tb.has(`hedge.${key}`)
+        ? `hedge.${key}`
+        : venue === "ondo" && tb.has(`ondo.${key}`)
+          ? `ondo.${key}`
+          : key,
+      values,
+    );
   const detail = (c: Check) => {
     if (c.ok)
       return c.detail === "exempt" ? t("okDetail.builder_fee_exempt") : t(`okDetail.${c.key}`);
