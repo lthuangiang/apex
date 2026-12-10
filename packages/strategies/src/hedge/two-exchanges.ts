@@ -50,7 +50,11 @@ export function hedgePriceGapPct(a: string, b: string): Decimal | null {
   const x = dec(a);
   const y = dec(b);
   if (!x.gt(0) || !y.gt(0)) return null;
-  return x.sub(y).abs().div(x.lt(y) ? x : y).mul(100);
+  return x
+    .sub(y)
+    .abs()
+    .div(x.lt(y) ? x : y)
+    .mul(100);
 }
 
 /** Chiều của một vòng `two_exchanges`. */
