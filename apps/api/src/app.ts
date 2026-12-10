@@ -32,6 +32,7 @@ import { sodexMarketSource } from "./modules/desk/market";
 import { registerDeskRoutes } from "./modules/desk/routes";
 import { startTelegramBriefs } from "./modules/desk/telegram-brief";
 import { registerHedgePairRoutes } from "./modules/hedge/pairs";
+import { registerHedgeViewRoutes } from "./modules/hedge/view";
 import { registerMcpRoutes } from "./modules/mcp/routes";
 import { registerNewsBotRoutes } from "./modules/news-signal-bots/routes";
 import type { CimdDeps } from "./modules/oauth/cimd";
@@ -468,6 +469,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     db: deps.db,
     enabled: deps.hedgeEnabled ?? (() => false),
     now,
+    rest: deps.sodex.rest,
+  });
+  // #714: Trading Agent của bot Hedge (state engine đã lưu). Cùng công tắc + role team như gợi ý cặp.
+  registerHedgeViewRoutes(app, {
+    db: deps.db,
+    enabled: deps.hedgeEnabled ?? (() => false),
     rest: deps.sodex.rest,
   });
   const tg = deps.telegram;
