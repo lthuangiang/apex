@@ -111,6 +111,8 @@ export const featuresSchema = z.object({
    * trường = false (an toàn).
    */
   ondoTeam: z.boolean().default(false),
+  /** DEC-433: thẻ Hedge ở Strategy Lab (#713). Công tắc `HEDGE_ENABLED` của api bật và user thuộc role `team`. */
+  hedgeTeam: z.boolean().default(false),
   /** Builder fee hiệu lực theo chiến lược của user (DEC-159), phần mười bp; thiếu key = mặc định. */
   builderFees: z.record(z.string(), z.number().int()).default({}),
   /** Thẻ builder fee Market Making; null khi chưa đăng nhập. */

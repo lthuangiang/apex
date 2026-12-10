@@ -31,6 +31,7 @@ import type { DeskLlm } from "./modules/desk/llm";
 import { sodexMarketSource } from "./modules/desk/market";
 import { registerDeskRoutes } from "./modules/desk/routes";
 import { startTelegramBriefs } from "./modules/desk/telegram-brief";
+import { registerHedgePairRoutes } from "./modules/hedge/pairs";
 import { registerMcpRoutes } from "./modules/mcp/routes";
 import { registerNewsBotRoutes } from "./modules/news-signal-bots/routes";
 import type { CimdDeps } from "./modules/oauth/cimd";
@@ -150,6 +151,8 @@ export interface AppDeps {
   wealthWatchEnabled?: () => boolean;
   /** #618 / DEC-411: `NEW_LISTINGS_ENABLED` (nhóm thông báo `newListings`). Thiếu = tắt (team vẫn thấy khi US Market bật). */
   newListingsEnabled?: () => boolean;
+  /** DEC-433 (#712): `HEDGE_ENABLED`, chiến lược Hedge cho role team. Thiếu = tắt. */
+  hedgeEnabled?: () => boolean;
   /**
    * #674 (DEC-421): key Ondo Perps cho role team. `enabled` = `ONDO_ENABLED`. Không truyền = tắt: mọi route
    * `/api/v1/team/venues/ondo/key` trả 404.
@@ -454,6 +457,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     instrument: om?.instrument ?? (() => Promise.resolve(null)),
     depth: om?.depth ?? (() => Promise.resolve(null)),
     lastPrice: om?.lastPrice ?? (() => Promise.resolve(null)),
+  });
+  // #713 (DEC-433): gợi ý cặp Hedge cho role team (nến 1h 30 ngày + funding hiện tại của SoDEX). Công tắc tắt = 404.
+  registerHedgePairRoutes(app, {
+    db: deps.db,
+    enabled: deps.hedgeEnabled ?? (() => false),
+    now,
+    rest: deps.sodex.rest,
   });
   const tg = deps.telegram;
   registerTelegramRoutes(app, {

@@ -1,0 +1,247 @@
+import { candles1m, type Db } from "@drift/db";
+import {
+  AppError,
+  dec,
+  ErrorCode,
+  type HedgeMarket,
+  type HedgePair,
+  type HedgePairs,
+} from "@drift/shared";
+import type { SodexRestClient } from "@drift/sodex";
+import { sql } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+
+import { parseOrThrow } from "../../lib/http";
+import { requireAuth } from "../../plugins/session";
+import { isTeamUser } from "../bots/service";
+
+// Gợi ý cặp cho Hedge `one_exchange` (S14, DEC-433, #713): `GET /api/v1/team/hedge/pairs?venue=sodex`. Chỉ role team khi
+// `HEDGE_ENABLED` bật; ngoài ra 404 (chiến lược phải trông như không tồn tại, không 403). Giai đoạn 1 chỉ SoDEX:
+// `venue=ondo` cũng 404.
+//
+// Market = Perps SoDEX đang TRADING (phí / đòn bẩy từ danh sách symbol, funding hiện tại từ mark prices; mark prices lỗi
+// thì funding null, không làm hỏng request). Cặp = đo từ `candles_1m` 30 ngày gộp thành nến 1h (close cuối mỗi giờ), lợi
+// nhuận 1h chỉ giữa hai giờ liền nhau. Số quá khứ, không dự báo; thiếu dữ liệu thì bỏ cặp hoặc null, không bao giờ 0.
+
+export interface HedgePairsDeps {
+  db: Db;
+  enabled: () => boolean;
+  now: () => Date;
+  rest: Pick<SodexRestClient, "getPerpsSymbols" | "getMarkPrices">;
+}
+
+export const HEDGE_WINDOW_DAYS = 30;
+/** Số giờ chung tối thiểu của một cặp (~15 ngày); ít hơn thì bỏ cặp. */
+export const MIN_ALIGNED_HOURS = 360;
+/** Số cặp trả về. */
+export const TOP_PAIRS = 10;
+/** Truy vấn nến nặng: chạy tối đa mỗi giờ. */
+const PAIRS_CACHE_MS = 3_600_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 86_400_000;
+
+const querySchema = z.object({ venue: z.enum(["sodex", "ondo"]) });
+
+/** Thống kê một cặp (số thực: thống kê, không phải tiền), chưa định hướng A/B. */
+export interface PairStats {
+  together: number;
+  correlation: number;
+  hours: number;
+}
+
+/**
+ * Lợi nhuận 1h từ close cuối mỗi giờ (`hourMs` → close). r_t = close_t / close_{t−1} − 1, chỉ khi giờ t−1 có close (liền
+ * nhau); close ≤ 0 coi như thiếu.
+ */
+export function hourlyReturns(closes: ReadonlyMap<number, number>): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const [h, close] of closes) {
+    const prev = closes.get(h - HOUR_MS);
+    if (prev === undefined || !(prev > 0) || !(close > 0)) continue;
+    out.set(h, close / prev - 1);
+  }
+  return out;
+}
+
+/**
+ * Thống kê hai chuỗi lợi nhuận 1h trên các giờ cả hai cùng có. Null khi: ít hơn `minHours` giờ chung, không giờ nào cả hai
+ * cùng động (mẫu số của `together` = 0), hoặc phương sai một bên = 0 (Pearson không xác định).
+ */
+export function pairStats(
+  a: ReadonlyMap<number, number>,
+  b: ReadonlyMap<number, number>,
+  minHours = MIN_ALIGNED_HOURS,
+): PairStats | null {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const [h, ra] of a) {
+    const rb = b.get(h);
+    if (rb === undefined) continue;
+    xs.push(ra);
+    ys.push(rb);
+  }
+  const n = xs.length;
+  if (n < minHours || n === 0) return null;
+  let moving = 0;
+  let same = 0;
+  let sumX = 0;
+  let sumY = 0;
+  for (let i = 0; i < n; i++) {
+    const x = xs[i] ?? 0;
+    const y = ys[i] ?? 0;
+    sumX += x;
+    sumY += y;
+    if (x !== 0 && y !== 0) {
+      moving++;
+      if (Math.sign(x) === Math.sign(y)) same++;
+    }
+  }
+  if (moving === 0) return null;
+  const mx = sumX / n;
+  const my = sumY / n;
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = (xs[i] ?? 0) - mx;
+    const dy = (ys[i] ?? 0) - my;
+    sxx += dx * dx;
+    syy += dy * dy;
+    sxy += dx * dy;
+  }
+  if (sxx === 0 || syy === 0) return null;
+  const r = Math.max(-1, Math.min(1, sxy / Math.sqrt(sxx * syy)));
+  return { together: same / moving, correlation: r, hours: n };
+}
+
+/** Mọi cặp đủ dữ liệu, xếp `together` giảm dần rồi `correlation` giảm dần; tên trong cặp theo thứ tự chữ cái. */
+export function rankPairs(
+  returns: ReadonlyMap<string, ReadonlyMap<number, number>>,
+  minHours = MIN_ALIGNED_HOURS,
+): ({ a: string; b: string } & PairStats)[] {
+  const names = [...returns.keys()].sort();
+  const out: ({ a: string; b: string } & PairStats)[] = [];
+  for (let i = 0; i < names.length; i++) {
+    for (let j = i + 1; j < names.length; j++) {
+      const a = names[i] ?? "";
+      const b = names[j] ?? "";
+      const s = pairStats(returns.get(a) ?? new Map(), returns.get(b) ?? new Map(), minHours);
+      if (s !== null) out.push({ a, b, ...s });
+    }
+  }
+  return out.sort((x, y) => y.together - x.together || y.correlation - x.correlation);
+}
+
+/** Chuỗi thập phân 4 chữ số (không mũ, không "-0"). */
+function fixed4(x: number): string {
+  const d = dec(x.toString()).toDecimalPlaces(4);
+  return d.isZero() ? "0" : d.toFixed();
+}
+
+/** Close cuối mỗi giờ của các market trong 30 ngày (DISTINCT ON: chạy cả Postgres thường, không cần hàm Timescale). */
+async function hourlyCloses(db: Db, markets: string[], now: number) {
+  const since = new Date(now - HEDGE_WINDOW_DAYS * DAY_MS);
+  const res = await db.execute<{ market: string; h: Date | string; close: string }>(sql`
+    select distinct on (${candles1m.market}, date_trunc('hour', ${candles1m.ts}))
+      ${candles1m.market} as market, date_trunc('hour', ${candles1m.ts}) as h, ${candles1m.close}::text as close
+    from ${candles1m}
+    where ${candles1m.market} in (${sql.join(
+      markets.map((m) => sql`${m}`),
+      sql`, `,
+    )})
+      and ${candles1m.ts} > ${since}
+      and ${candles1m.ts} <= ${new Date(now)}
+    order by ${candles1m.market}, date_trunc('hour', ${candles1m.ts}), ${candles1m.ts} desc`);
+  const byMarket = new Map<string, Map<number, number>>();
+  for (const row of res.rows) {
+    const h = new Date(row.h).getTime();
+    const close = Number(row.close);
+    if (!Number.isFinite(h) || !Number.isFinite(close)) continue;
+    const m = byMarket.get(row.market) ?? new Map<number, number>();
+    m.set(h, close);
+    byMarket.set(row.market, m);
+  }
+  return byMarket;
+}
+
+interface PairsCacheValue {
+  at: number;
+  markets: string;
+  ranked: ({ a: string; b: string } & PairStats)[];
+}
+/** Cache theo client SoDEX (mỗi app một client), như `bots/funding.ts`. */
+const pairsCache = new WeakMap<object, PairsCacheValue>();
+
+async function rankedPairs(deps: HedgePairsDeps, markets: string[], now: number) {
+  const key = [...markets].sort().join(",");
+  const cached = pairsCache.get(deps.rest);
+  if (cached?.markets === key && now - cached.at < PAIRS_CACHE_MS) return cached;
+  const closes =
+    markets.length < 2
+      ? new Map<string, Map<number, number>>()
+      : await hourlyCloses(deps.db, markets, now);
+  const returns = new Map<string, Map<number, number>>();
+  for (const [m, c] of closes) returns.set(m, hourlyReturns(c));
+  const value: PairsCacheValue = { at: now, markets: key, ranked: rankPairs(returns) };
+  pairsCache.set(deps.rest, value);
+  return value;
+}
+
+export async function hedgePairs(deps: HedgePairsDeps): Promise<HedgePairs> {
+  const now = deps.now().getTime();
+  const symbols = (await deps.rest.getPerpsSymbols()).filter((s) => s.status === "TRADING");
+  const funding = new Map<string, string>();
+  try {
+    for (const p of await deps.rest.getMarkPrices()) funding.set(p.symbol, p.fundingRate);
+  } catch {
+    // Mark prices lỗi: funding null cho mọi market, vẫn trả danh sách và cặp.
+  }
+  const markets: HedgeMarket[] = symbols
+    .map((s) => ({
+      market: s.name,
+      fundingRate: funding.get(s.name) ?? null,
+      makerFee: s.makerFee ?? null,
+      takerFee: s.takerFee ?? null,
+      maxLeverage: s.maxLeverage,
+    }))
+    .sort((x, y) => x.market.localeCompare(y.market));
+  const { at, ranked } = await rankedPairs(
+    deps,
+    markets.map((m) => m.market),
+    now,
+  );
+  const pairs: HedgePair[] = ranked.slice(0, TOP_PAIRS).map((p) => {
+    const fa = funding.get(p.a);
+    const fb = funding.get(p.b);
+    // A = funding thấp hơn lúc đọc; thiếu funding một bên hoặc bằng nhau thì theo chữ cái (p.a < p.b sẵn).
+    const swap = fa !== undefined && fb !== undefined && dec(fb).lt(fa);
+    return {
+      marketA: swap ? p.b : p.a,
+      marketB: swap ? p.a : p.b,
+      together: fixed4(p.together),
+      correlation: fixed4(p.correlation),
+      hours: p.hours,
+    };
+  });
+  return {
+    venue: "sodex",
+    windowDays: HEDGE_WINDOW_DAYS,
+    markets,
+    pairs,
+    asOf: new Date(at).toISOString(),
+  };
+}
+
+export function registerHedgePairRoutes(app: FastifyInstance, deps: HedgePairsDeps): void {
+  app.get("/api/v1/team/hedge/pairs", async (request) => {
+    if (!deps.enabled()) throw new AppError(ErrorCode.notFound, "Not found.");
+    const auth = requireAuth(request);
+    if (!(await isTeamUser(deps.db, auth.userId)))
+      throw new AppError(ErrorCode.notFound, "Not found.");
+    const q = parseOrThrow(querySchema, request.query);
+    // Giai đoạn 1 (DEC-433) chỉ SoDEX; Ondo chưa có nguồn nến / funding cho phần này.
+    if (q.venue !== "sodex") throw new AppError(ErrorCode.notFound, "Not found.");
+    return hedgePairs(deps);
+  });
+}

@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  emptyHedgeValues,
+  fundingText,
+  hedgeFromConfig,
+  hedgeToConfig,
+  nextLongLeg,
+  oneRound,
+  parseHedge,
+  sliceCountOf,
+  togetherText,
+  type HedgeFormValues,
+} from "../form";
+
+const filled = (patch: Partial<HedgeFormValues> = {}): HedgeFormValues => ({
+  ...emptyHedgeValues(),
+  marketA: "BTC-USD",
+  marketB: "ETH-USD",
+  sizeUsdc: "2,000",
+  sliceUsdc: "200",
+  maxLossUsdc: "50",
+  ...patch,
+});
+
+describe("hedge form", () => {
+  it("defaults follow S14 and need size, slice, max loss and markets", () => {
+    const r = parseHedge(emptyHedgeValues());
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(Object.keys(r.errors).sort()).toEqual(
+      ["marketA", "marketB", "maxLossUsdc", "sizeUsdc", "sliceUsdc"].sort(),
+    );
+  });
+
+  it("parses a filled one_exchange form; empty target is left out", () => {
+    const r = parseHedge(filled());
+    expect(r.ok).toBe(true);
+    const c = hedgeToConfig(filled());
+    expect(c.sizeUsdc).toBe("2000");
+    expect(c.leverage).toBe(5);
+    expect("targetVolumeUsdc" in c).toBe(false);
+    expect(hedgeToConfig(filled({ targetVolumeUsdc: "200,000" })).targetVolumeUsdc).toBe("200000");
+  });
+
+  it("reports same market, slice above size and hold min above max", () => {
+    const r = parseHedge(
+      filled({ marketB: "BTC-USD", sliceUsdc: "3000", holdMinMin: "40", holdMaxMin: "30" }),
+    );
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.errors.marketB).toBe("Pick two different markets.");
+    expect(r.errors.sliceUsdc).toBe("Must be at most the size per leg.");
+    expect(r.errors.holdMaxMin).toBe("Must be at least the minimum hold.");
+  });
+
+  it("round-trips a saved config", () => {
+    const c = hedgeToConfig(filled({ sides: "fixed", targetVolumeUsdc: "1000" }));
+    expect(hedgeToConfig(hedgeFromConfig(c))).toEqual(c);
+  });
+
+  it("counts slices, the last one being the remainder", () => {
+    expect(sliceCountOf({ sizeUsdc: "2,000", sliceUsdc: "200" })).toBe(10);
+    expect(sliceCountOf({ sizeUsdc: "1000", sliceUsdc: "300" })).toBe(4);
+    expect(sliceCountOf({ sizeUsdc: "", sliceUsdc: "300" })).toBeNull();
+    expect(sliceCountOf({ sizeUsdc: "100", sliceUsdc: "300" })).toBeNull();
+  });
+});
+
+describe("one round", () => {
+  const sodex = { makerFee: "0.00012", takerFee: "0.0004" };
+  it("volume = size × 2 legs × open and close; fees include builder fee", () => {
+    // 2,000 per leg: each leg fills 4,000; maker (0.012% + 0.01%) × 8,000 = 1.76; taker (0.04% + 0.01%) × 8,000 = 4.00.
+    const r = oneRound({ sizeUsdc: "2000", targetVolumeUsdc: "200000" }, [sodex, sodex], 10);
+    expect(r).toEqual({ volume: "8000", makerFees: "1.76", takerFees: "4", roundsToTarget: 25 });
+  });
+  it("no target hides rounds; missing fee is not available, never 0", () => {
+    const r = oneRound({ sizeUsdc: "2000", targetVolumeUsdc: "" }, [sodex, null], 10);
+    expect(r?.roundsToTarget).toBeNull();
+    expect(r?.makerFees).toBeNull();
+    expect(r?.takerFees).toBeNull();
+    expect(oneRound({ sizeUsdc: "", targetVolumeUsdc: "" }, [sodex, sodex], 10)).toBeNull();
+  });
+});
+
+describe("sides of the next round", () => {
+  it("follow funding longs the lower funding", () => {
+    expect(nextLongLeg("funding", "0.00002", "-0.00001")).toEqual({ long: "B", undecided: false });
+    expect(nextLongLeg("funding", "-0.00001", "0.00002")).toEqual({ long: "A", undecided: false });
+  });
+  it("within 0.001% or missing funding is random", () => {
+    expect(nextLongLeg("funding", "0.000010", "0.000005").undecided).toBe(true);
+    expect(nextLongLeg("funding", null, "0.00002").undecided).toBe(true);
+  });
+  it("fixed always longs A; random is undecided", () => {
+    expect(nextLongLeg("fixed", "0.001", "-0.001")).toEqual({ long: "A", undecided: false });
+    expect(nextLongLeg("random", "0.001", "-0.001").undecided).toBe(true);
+  });
+});
+
+describe("text", () => {
+  it("formats funding and together like the mockup", () => {
+    expect(fundingText("-0.000009")).toBe("−0.0009%");
+    expect(fundingText("0.000013")).toBe("+0.0013%");
+    expect(fundingText(null)).toBeNull();
+    expect(togetherText("0.9134")).toBe("91%");
+  });
+});

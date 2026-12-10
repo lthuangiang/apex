@@ -38,7 +38,7 @@ export type HedgePair = z.infer<typeof hedgePairSchema>;
 
 export const hedgePairsSchema = z.object({
   venue: z.enum(["sodex", "ondo"]),
-  /** Cửa sổ đo (ngày) và cỡ nến (giờ). */
+  /** Cửa sổ đo (ngày); nến 1h. */
   windowDays: z.number().int().positive(),
   /** Market Perps đang giao dịch của sàn (cho ô chọn cặp và bảng leg). */
   markets: z.array(hedgeMarketSchema),
@@ -48,3 +48,104 @@ export const hedgePairsSchema = z.object({
   asOf: z.string(),
 });
 export type HedgePairs = z.infer<typeof hedgePairsSchema>;
+
+// Trading Agent của bot Hedge `one_exchange` (bản phác docs/mockups/hedge màn F, #714): `GET /api/v1/bots/:id/hedge`. Chỉ
+// chủ bot thuộc role team khi `HEDGE_ENABLED` bật; ngoài ra 404. Số đọc từ state engine đã lưu (`bot_runtime`): sổ cái của
+// từng leg cập nhật theo fill thật, nên volume / phí / PnL là số đo, không ước lượng. Thiếu dữ liệu thì null.
+
+export const HEDGE_PHASES = [
+  "idle",
+  "entering",
+  "holding",
+  "exiting",
+  "unwinding",
+  "halted",
+  "stopped",
+] as const;
+
+/** Lý do chọn chiều của vòng (`HedgeSideWhy` của packages/strategies). */
+export const HEDGE_SIDE_WHY = [
+  "funding_lower",
+  "funding_tie",
+  "funding_missing",
+  "random",
+  "fixed",
+] as const;
+
+export const hedgeLegViewSchema = z.object({
+  market: z.string(),
+  /** null khi leg đang phẳng. */
+  side: z.enum(["long", "short"]).nullable(),
+  /** Giá trị vị thế theo giá vào (USDC, |khối lượng| × giá vào trung bình). "0" khi phẳng. */
+  sizeUsdc: decimalStringSchema,
+  entry: decimalStringSchema.nullable(),
+  stopLoss: decimalStringSchema.nullable(),
+  takeProfit: decimalStringSchema.nullable(),
+  /** Funding hiện tại (tỷ lệ thô mỗi kỳ) engine đọc gần nhất. */
+  fundingRate: decimalStringSchema.nullable(),
+  /** Khoảng cách tới giá thanh lý, % giá hiện tại. */
+  liquidationRoomPct: decimalStringSchema.nullable(),
+  /** Lãi chưa chốt theo giá gần nhất, trước phí. */
+  unrealizedPnl: decimalStringSchema.nullable(),
+});
+export type HedgeLegView = z.infer<typeof hedgeLegViewSchema>;
+
+export const hedgeRoundViewSchema = z.object({
+  round: z.number().int(),
+  /** Market Long / Short của vòng. */
+  long: z.string(),
+  short: z.string(),
+  why: z.enum(HEDGE_SIDE_WHY),
+  heldMs: z.number().int().nullable(),
+  volume: decimalStringSchema,
+  fees: decimalStringSchema,
+  net: decimalStringSchema,
+  /** Vì sao vòng kết thúc sớm (câu Decisions của engine, tiếng Anh); null = đóng theo phần như thường. */
+  ended: z.string().nullable(),
+});
+export type HedgeRoundView = z.infer<typeof hedgeRoundViewSchema>;
+
+export const hedgeViewSchema = z.object({
+  phase: z.enum(HEDGE_PHASES),
+  /** Vòng hiện tại (0 = chưa vòng nào). */
+  round: z.number().int().nonnegative(),
+  sides: z.enum(["funding", "random", "fixed"]),
+  /** Lý do chọn chiều của vòng hiện tại; null trước vòng đầu. */
+  sidesWhy: z.enum(HEDGE_SIDE_WHY).nullable(),
+  /** Market đang Long trong vòng hiện tại; null khi chưa chọn. */
+  longMarket: z.string().nullable(),
+  /** Phần đang vào / ra; null khi không có. */
+  slice: z
+    .object({
+      dir: z.enum(["in", "out"]),
+      index: z.number().int().positive(),
+      of: z.number().int().nonnegative(),
+      tries: z.number().int().nonnegative(),
+      maxTries: z.number().int().positive(),
+    })
+    .nullable(),
+  slicesPlanned: z.number().int().nonnegative(),
+  /** Giữ vòng: lúc bắt đầu giữ và lúc sẽ đóng (ISO); null ngoài lúc giữ. */
+  holdStartedAt: z.string().nullable(),
+  holdUntil: z.string().nullable(),
+  /** Hai leg theo thứ tự A, B. */
+  legs: z.array(hedgeLegViewSchema),
+  totals: z.object({
+    /** Volume đã khớp (USDC, cả 2 leg, vào và ra). */
+    volume: decimalStringSchema,
+    fees: decimalStringSchema,
+    /** PnL ròng sau phí và funding, gồm phần chưa chốt; null khi thiếu giá của leg đang mở. */
+    net: decimalStringSchema.nullable(),
+    /** −net / volume × 1,000,000 (âm = lãi); null khi chưa có volume hoặc thiếu net. */
+    costPerMillion: decimalStringSchema.nullable(),
+    targetVolume: decimalStringSchema.nullable(),
+    maxLoss: decimalStringSchema,
+  }),
+  /** Các vòng gần nhất, mới nhất trước (tối đa 20; lịch sử đầy đủ ở Decisions). */
+  rounds: z.array(hedgeRoundViewSchema),
+});
+export type HedgeView = z.infer<typeof hedgeViewSchema>;
+
+/** `view` null khi bot chưa có state engine (chưa chạy lần nào). */
+export const hedgeViewResponseSchema = z.object({ view: hedgeViewSchema.nullable() });
+export type HedgeViewResponse = z.infer<typeof hedgeViewResponseSchema>;
