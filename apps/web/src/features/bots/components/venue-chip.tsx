@@ -1,9 +1,21 @@
-import type { Venue } from "@drift/shared";
+import type { BotVenue, Venue } from "@drift/shared";
 import { useTranslations } from "next-intl";
 
 // Nhãn sàn (bản phác docs/mockups/ondo-team 04, DEC-421): viền mảnh, chấm màu theo sàn. Người dùng thường chỉ có bot
 // SoDEX và không thấy nhãn này; nơi gọi quyết định khi nào hiện (bot Ondo, hoặc team có `ondoTeam`).
-export function VenueChip({ venue }: { venue: Venue }) {
+// Bot `multi` (Hedge hai sàn, DEC-439): hai nhãn SoDEX + Ondo Perps cạnh nhau như màn D của docs/mockups/hedge.
+export function VenueChip({ venue }: { venue: BotVenue }) {
+  if (venue === "multi")
+    return (
+      <span className="inline-flex flex-none items-center gap-1.5">
+        <OneVenueChip venue="sodex" />
+        <OneVenueChip venue="ondo" />
+      </span>
+    );
+  return <OneVenueChip venue={venue} />;
+}
+
+function OneVenueChip({ venue }: { venue: Venue }) {
   const t = useTranslations("common.venue");
   return (
     <span

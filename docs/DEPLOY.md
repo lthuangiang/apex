@@ -792,6 +792,27 @@ Không có migration. Reason code mới `HEDGE_LEGS_MISMATCH` (cột text, khôn
 - **Bật:** đặt `HEDGE_ENABLED=true` trong `/opt/drift/.env`, rồi `cd /opt/drift && docker compose up -d api`. Compose trên VPS thiếu dòng `HEDGE_ENABLED` thì thêm theo mẫu `deploy/server/docker-compose.yml` (thiếu dòng = tắt). Deploy api và engine cùng tag (engine cần biết chiến lược `hedge`).
 - **Kiểm trên mainnet (người dùng, vốn nhỏ):** một bot Hedge với `sizeUsdc` = `sliceUsdc` nhỏ trên hai market thanh khoản cao; thấy hai lệnh limit ở hai market, stop loss gốc trên SoDEX ở cả hai leg sau khi khớp, và Stop kèm "Close position" đóng cả hai leg theo vị thế thật.
 
+### 2.34 Hedge `two_exchanges`: migration `0073_hedge_multi_venue` và một lần deploy dừng hết engine (#727, #728, DEC-439)
+
+Không có biến mới. Dùng chung `HEDGE_ENABLED` (2.33) và `ONDO_ENABLED` (2.29–2.31). Reason code mới `HEDGE_VENUE_DOWN` (cột text, không cần migration).
+
+- **Migration `0073_hedge_multi_venue` (additive, chạy được với image cũ):** CHECK `bots_venue_account_ck` thêm nhánh `venue = 'multi'` (bot Hedge `two_exchanges`, có cả `sodex_account_id` lẫn `ondo_account_id`); hai nhánh cũ giữ nguyên chữ nên validate ngay (bảng `bots` nhỏ). Cột `ondo_accounts.shard_sodex_account_id` (FK `sodex_accounts`) + backfill: account Ondo mainnet `pending` / `active` được ghim vào account SoDEX của cùng user **chỉ khi** user có đúng một account SoDEX `connected` mainnet; còn lại để null. Không đụng `orders`, `fills`, `ondo_fills`. Engine / api trước #728 không đọc cột mới và không tạo bot `multi`.
+- **Vì sao phải dừng engine:** từ release có #728, engine băm shard của account Ondo theo `shard_sodex_account_id ?? id` (trước là `id`). Account Ondo đã ghim đổi shard đúng lúc engine mới chạy. Nếu engine cũ (shard cũ) và engine mới (shard mới) chạy chồng nhau, hai worker cùng ghi một account Ondo (signer chỉ kiểm epoch của shard nên không chặn). Vì vậy **release đầu tiên có #728** deploy engine theo thứ tự dưới đây, không rolling. Migration 0073 có thể đã chạy ở một release trước đó; bước dừng engine vẫn bắt buộc ở release có #728.
+- **Các bước (release có #728, chạy trên VPS `/opt/drift`):**
+
+```bash
+cd /opt/drift
+sed -i 's/^DRIFT_TAG=.*/DRIFT_TAG=<tag>/' .env
+docker compose pull
+docker compose stop engine          # chờ engine trả lease (tối đa ~30 s, stop_grace_period)
+docker compose run --rm migrate     # 0073 nếu chưa chạy; không làm gì nếu đã chạy
+docker compose up -d                # engine mới nhận shard với epoch mới
+```
+
+  `infra/deploy/build-push.sh --deploy-only <tag>` **không** dừng engine trước khi migrate, nên release này làm tay theo các bước trên (hoặc chạy `docker compose stop engine` trên VPS ngay trước khi gọi script). Kiểm sau deploy: log engine không có `shard lost` lặp lại; `select shard, epoch, owner from shard_epochs order by acquired_at desc limit 5` thấy epoch mới của worker vừa chạy.
+- **Đổi ghim về sau:** sửa `ondo_accounts.shard_sodex_account_id` khi engine đang chạy là dời writer. Chỉ sửa tay khi đã dừng hết engine, hoặc để API đặt lúc dán key mới (dòng mới, chưa có writer nào).
+- **Rollback:** trước khi quay image cũ, Stop + archive mọi bot `venue = 'multi'` (`select id, state from bots where venue = 'multi' and archived_at is null`), rồi quay image theo cách dừng engine như trên: image cũ băm account Ondo theo `id`, nên lại là một lần dời writer. Không quay migration: CHECK mới vẫn đúng với dòng cũ, cột mới để nguyên vô hại.
+
 ## 3. Deploy hằng ngày
 1. PR merge vào `main`, CI xanh.
 2. Người dùng gõ "release" cho PM → PM tạo tag `vX.Y.Z` → `release.yml` build + push image các app đổi (app không đổi được gắn tag mới vào image của tag trước) → PM trả tag (`docs/RELEASE.md`).

@@ -18,7 +18,7 @@ import {
   SYSTEM_GROUPS,
   type NotificationChannel,
   type NotificationType,
-  type Venue,
+  type BotVenue,
 } from "@drift/shared";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -76,7 +76,8 @@ export function emailText(
   type: NotificationType,
   data: Record<string, unknown>,
   botName: string | null,
-  venue: Venue = "sodex",
+  /** Sàn của bot; `multi` (Hedge hai sàn, DEC-439) dùng câu chung, không dùng câu riêng của Ondo. */
+  venue: BotVenue = "sodex",
 ): { subject: string; text: string } {
   const bot = botName ?? "A bot";
   const code = typeof data.reasonCode === "string" ? data.reasonCode : "";
