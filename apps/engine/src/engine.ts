@@ -338,13 +338,21 @@ interface HedgeCloseLeg {
   mismatch: boolean;
 }
 
-/** Hai market Perps của bot Hedge one_exchange (leg A rồi leg B), từ config; thiếu thì bỏ. */
+/**
+ * Hai market Perps của bot Hedge (leg A rồi leg B), từ config; thiếu thì bỏ. `two_exchanges` (DEC-439): leg B là market Ondo
+ * `marketOndo` (luôn khác `marketA`, hậu tố `.P`).
+ */
 function hedgeMarketsOf(config: unknown): string[] {
-  const c = (config ?? {}) as { marketA?: unknown; marketB?: unknown; mode?: unknown };
+  const c = (config ?? {}) as {
+    marketA?: unknown;
+    marketB?: unknown;
+    marketOndo?: unknown;
+    mode?: unknown;
+  };
   const out: string[] = [];
   if (typeof c.marketA === "string" && c.marketA !== "") out.push(c.marketA);
-  if (c.mode !== "two_exchanges" && typeof c.marketB === "string" && c.marketB !== "")
-    out.push(c.marketB);
+  const b = c.mode === "two_exchanges" ? c.marketOndo : c.marketB;
+  if (typeof b === "string" && b !== "") out.push(b);
   return out;
 }
 
@@ -4890,6 +4898,9 @@ export class Engine {
       /** Hedge (#712): hai market Perps (one_exchange). */
       marketA?: string;
       marketB?: string;
+      /** Hedge `two_exchanges` (DEC-439): market Ondo của leg B. */
+      marketOndo?: string;
+      mode?: string;
       /** Rebalancing: mảng `{ market }`; `news_signal`: phạm vi Markets (object, bỏ qua). */
       assets?: unknown;
     };
@@ -4902,6 +4913,8 @@ export class Engine {
     if (c.perpMarket !== undefined) out.add(c.perpMarket);
     if (typeof c.marketA === "string" && c.marketA !== "") out.add(c.marketA);
     if (typeof c.marketB === "string" && c.marketB !== "") out.add(c.marketB);
+    if (c.mode === "two_exchanges" && typeof c.marketOndo === "string" && c.marketOndo !== "")
+      out.add(c.marketOndo);
     for (const a of Array.isArray(c.assets) ? (c.assets as { market?: string }[]) : [])
       if (a.market !== undefined) out.add(a.market);
     return [...out];

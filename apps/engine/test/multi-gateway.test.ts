@@ -261,7 +261,7 @@ describe("MultiVenueGateway (Hedge two_exchanges, #728)", () => {
     expect(await gw.openOrdersOf(ondoAccount, { market: "ETH-USD", engine: "perps" })).toEqual([
       { clOrdID: "a1", market: "ETH-USD", engine: "perps" },
     ]);
-    expect(await gw.builderApproved(ondoAccount)).toBe(true);
+    expect(await gw.builderApproved()).toBe(true);
     expect(sodexCalls.map((c) => c.method)).toEqual(["openOrdersOf", "builderApproved"]);
     expect(ondoCalls.map((c) => c.method)).toEqual(["openOrders"]);
     expect("amend" in gw).toBe(false);
