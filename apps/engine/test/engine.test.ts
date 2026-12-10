@@ -33,6 +33,7 @@ import type { MmOrderContext } from "@drift/shared/mm-quote";
 import type { SignedWriteClient, SodexRestClient } from "@drift/sodex";
 import {
   clOrdId,
+  clOrdPrefix,
   continueRebalancingRun,
   parseDepthCapMarkets,
   rebalancingSchema,
@@ -13739,5 +13740,315 @@ describe("trading venue (DEC-421, #681)", () => {
       .update(bots)
       .set({ state: "stopped" })
       .where(inArray(bots.id, [sodex.botId, ondoBot.botId, ondoAccount.botId]));
+  });
+});
+
+describe("SoDEX Stop with Close: real position, clean book, no late orders (DEC-435, #719)", () => {
+  useCleanDb("stop_sodex_719");
+
+  /** SoDEX giả có danh sách lệnh mở (`openOrdersOf`): lệnh `open` trong `book` cộng lệnh mồ côi; huỷ `ok` gỡ khỏi sổ. */
+  class SweepGateway extends FakeGateway {
+    readonly openReads: string[] = [];
+    readonly orphans: { clOrdID: string; market: string; engine: "spot" | "perps" }[] = [];
+    openOrdersOf(
+      _a: AccountRef,
+      q: { market: string; engine: "spot" | "perps" },
+    ): Promise<{ clOrdID: string; market: string; engine: "spot" | "perps" }[]> {
+      this.openReads.push(q.market);
+      const live = this.received
+        .filter(
+          (o) =>
+            o.market === q.market &&
+            o.engine === q.engine &&
+            this.book.get(o.clOrdID)?.status === "open",
+        )
+        .map((o) => ({ clOrdID: o.clOrdID, market: o.market, engine: o.engine }));
+      return Promise.resolve([...live, ...this.orphans.filter((o) => o.market === q.market)]);
+    }
+    override cancel(a: AccountRef, list: readonly { clOrdID: string }[]): Promise<CancelResult[]> {
+      return super.cancel(a, list).then((res) => {
+        for (const x of res) {
+          if (x.outcome !== "ok") continue;
+          const b = this.book.get(x.clOrdID);
+          if (b !== undefined && b.status !== "not_found")
+            this.book.set(x.clOrdID, { ...b, status: "cancelled" });
+          const i = this.orphans.findIndex((o) => o.clOrdID === x.clOrdID);
+          if (i >= 0) this.orphans.splice(i, 1);
+        }
+        return res;
+      });
+    }
+  }
+
+  const farmConfig = (market: string) => ({
+    market,
+    leverage: 5,
+    marginMode: "cross",
+    orderSizeMinUsd: "100",
+    orderSizeMaxUsd: "200",
+    minHoldSecs: 120,
+    maxHoldSecs: 180,
+    tpUsd: "0.5",
+    slPct: "5",
+    earlyProfitUsd: "0.15",
+    maxLoss: "20",
+  });
+  async function seedFarm(market: string) {
+    const { eq } = await import("drizzle-orm");
+    const end = clock - (clock % 60_000);
+    await db
+      .insert(candles1m)
+      .values(
+        Array.from({ length: 30 }, (_, i) => {
+          const o = 100 * (1 + 0.0001 * i);
+          const c = 100 * (1 + 0.0001 * (i + 1));
+          return {
+            market,
+            ts: new Date(end - (30 - i) * 60_000),
+            open: o.toFixed(4),
+            high: (c * 1.0002).toFixed(4),
+            low: (o * 0.9998).toFixed(4),
+            close: c.toFixed(4),
+            volume: String(10 + i),
+          };
+        }),
+      )
+      .onConflictDoNothing();
+    const { botId, accountId } = await seedBot("running", {
+      strategy: "volume_farm",
+      market,
+      engine: "perps",
+      config: farmConfig(market),
+    });
+    const [b] = await db.select().from(bots).where(eq(bots.id, botId));
+    await db
+      .update(users)
+      .set({ volumeBots: true })
+      .where(eq(users.id, b?.userId ?? ""));
+    return { botId, accountId };
+  }
+  const farmEngine = (gw: FakeGateway, id: string) =>
+    new Engine({
+      db,
+      redis: newRedis(),
+      gateway: gw,
+      workerId: id,
+      log,
+      now,
+      leaseTtlMs: 30_000,
+      shards: SHARDS,
+      rules: () => Promise.resolve(rules),
+      feeCheckMs: 0,
+      orderbook: () =>
+        Promise.resolve({ bid: "100", ask: "100.05", bidNotional: "50000", askNotional: "40000" }),
+    });
+  async function entryOf(e: Engine, gw: FakeGateway) {
+    for (let i = 0; i < 20 && !gw.received.some((o) => /^vf:\d+:in:/.test(o.tag)); i += 1) {
+      await e.tick();
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const entry = gw.received.find((o) => /^vf:\d+:in:/.test(o.tag));
+    expect(entry).toBeDefined();
+    return entry as OrderIntent;
+  }
+  const fill = (quantity: string, price: string): OrderTrade => ({
+    tradeId: 70_000n + BigInt(Math.floor(Math.random() * 1e12)),
+    price,
+    quantity,
+    fee: "0.01",
+    builderFee: "0.001",
+    isMaker: true,
+    at: clock,
+  });
+  const ordersOf = async (botId: string) => {
+    const { eq } = await import("drizzle-orm");
+    return db.select().from(orders).where(eq(orders.botId, botId));
+  };
+  async function stopUntilDone(e: Engine, botId: string) {
+    for (let i = 0; i < 15 && (await botState(botId))?.state !== "stopped"; i += 1) {
+      clock += 6_000;
+      await e.tick();
+    }
+  }
+
+  it("closes the real position when the entry filled but the fill is not booked yet, and sends no stop loss after Stop", async () => {
+    const { eq } = await import("drizzle-orm");
+    const M = "XRP-USD";
+    const gw = new SweepGateway();
+    const { botId } = await seedFarm(M);
+    const e = farmEngine(gw, "stop-719-a");
+    const entry = await entryOf(e, gw);
+    const qty = entry.quantity;
+    const price = entry.price ?? "100";
+    // T+0: lệnh vào khớp trên SoDEX, user stream chưa báo (sổ cái của bot vẫn 0).
+    gw.book.set(entry.clOrdID, { status: "filled", filledQty: qty, avgPrice: price, orderId: 77n });
+    gw.trades.set(entry.clOrdID, [fill(qty, price)]);
+    gw.perpsPositions.set(M, { size: entry.side === "buy" ? qty : `-${qty}`, entryPrice: price });
+    // Người dùng bấm Stop + "Close the position at market"; lệnh vào không còn trên sổ (OrderNotFound khi huỷ).
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    gw.cancelOutcome = "not_found";
+    clock += 6_000;
+    const sentBefore = gw.received.length;
+    await e.tick();
+    // Bot không được `stopped` khi chưa có lệnh đóng mà vị thế còn (v2.26.0: stopped, không lệnh đóng).
+    const close = () => gw.received.filter((o) => o.tag === "close");
+    if (close().length === 0) expect((await botState(botId))?.state).toBe("stopping");
+    gw.cancelOutcome = "ok";
+    await stopUntilDone(e, botId);
+    expect((await botState(botId))?.state).toBe("stopped");
+    expect(close()).toHaveLength(1);
+    expect(close()[0]).toMatchObject({
+      market: M,
+      side: entry.side === "buy" ? "sell" : "buy",
+      quantity: qty,
+      reduceOnly: true,
+    });
+    // Fill muộn của lệnh vào tới chiến lược khi bot đang dừng: không lệnh nào của chiến lược (kể cả stop loss gốc) đi.
+    expect(gw.received.slice(sentBefore).map((o) => o.tag)).toEqual(["close"]);
+    expect((await ordersOf(botId)).find((o) => o.clOrdId === entry.clOrdID)?.status).toBe("filled");
+    // Kiểm tra cuối đọc lệnh mở thật trên SoDEX trước khi kết thúc.
+    expect(gw.openReads).toContain(M);
+    await e.stop();
+  });
+
+  it("cancels a stop loss that was being placed when Stop started, closes, and only then reports stopped", async () => {
+    const { eq } = await import("drizzle-orm");
+    const M = "LTC-USD";
+    const gw = new SweepGateway();
+    const { botId, accountId } = await seedFarm(M);
+    const e = farmEngine(gw, "stop-719-b");
+    const entry = await entryOf(e, gw);
+    const qty = entry.quantity;
+    const price = entry.price ?? "100";
+    gw.book.set(entry.clOrdID, { status: "filled", filledQty: qty, avgPrice: price, orderId: 78n });
+    gw.trades.set(entry.clOrdID, [fill(qty, price)]);
+    gw.perpsPositions.set(M, { size: entry.side === "buy" ? qty : `-${qty}`, entryPrice: price });
+    // Fill của lệnh vào tới khi bot còn chạy: chiến lược gửi stop loss gốc, lần gửi bị giữ (đang bay tới SoDEX).
+    let release = (): void => undefined;
+    gw.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const filling = e.onFill(accountId, entry.clOrdID, qty, price, "0", clock);
+    for (let i = 0; i < 100 && gw.hold !== null; i += 1)
+      await new Promise((r) => setTimeout(r, 10));
+    expect(gw.hold).toBeNull();
+    const sl = (await ordersOf(botId)).find((o) => /^vf:\d+:sl$/.test(o.tag));
+    expect(sl?.status).toBe("unknown");
+    // Người dùng bấm Stop + Close đúng lúc này.
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    clock += 1_000;
+    await e.tick();
+    expect((await botState(botId))?.state).toBe("stopping");
+    expect(gw.received.filter((o) => o.tag === "close")).toEqual([]);
+    // Stop loss tới SoDEX và nằm sổ.
+    release();
+    await filling;
+    expect(gw.book.get(sl?.clOrdId ?? "")?.status).toBe("open");
+    await stopUntilDone(e, botId);
+    expect((await botState(botId))?.state).toBe("stopped");
+    expect(gw.cancelled).toContain(sl?.clOrdId);
+    expect(gw.book.get(sl?.clOrdId ?? "")?.status).toBe("cancelled");
+    expect((await ordersOf(botId)).find((o) => o.id === sl?.id)?.status).toBe("cancelled");
+    const close = gw.received.filter((o) => o.tag === "close");
+    expect(close).toHaveLength(1);
+    expect(close[0]?.quantity).toBe(qty);
+    await e.stop();
+  });
+
+  it("keeps stopping while SoDEX still lists an order of the bot that DeskLabs thinks ended, and cancels it", async () => {
+    const { eq } = await import("drizzle-orm");
+    const M = "BCH-USD";
+    const gw = new SweepGateway();
+    const { botId } = await seedFarm(M);
+    const e = farmEngine(gw, "stop-719-c");
+    const entry = await entryOf(e, gw);
+    // Stop loss của bot vẫn nằm sổ SoDEX, DeskLabs đã ghi nó là `cancelled` (như prod v2.26.0).
+    const ghost = `${clOrdPrefix(botId)}1-ghost-0`;
+    gw.orphans.push({ clOrdID: ghost, market: M, engine: "perps" });
+    await db.update(bots).set({ state: "stopping", closeOnStop: false }).where(eq(bots.id, botId));
+    await e.tick();
+    expect(gw.cancelled).toContain(entry.clOrdID);
+    expect(gw.cancelled).toContain(ghost);
+    expect((await botState(botId))?.state).toBe("stopping");
+    await stopUntilDone(e, botId);
+    expect((await botState(botId))?.state).toBe("stopped");
+    expect(gw.orphans).toEqual([]);
+    await e.stop();
+  });
+
+  it("stays stopping without a close when the position read fails (never closes blind)", async () => {
+    const { eq } = await import("drizzle-orm");
+    const M = "ETC-USD";
+    const gw = new SweepGateway();
+    const { botId } = await seedFarm(M);
+    const e = farmEngine(gw, "stop-719-d");
+    await entryOf(e, gw);
+    gw.positionError = new Error("RATE_LIMITED");
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    for (let i = 0; i < 3; i += 1) {
+      clock += 6_000;
+      await e.tick();
+    }
+    expect((await botState(botId))?.state).toBe("stopping");
+    expect(gw.received.filter((o) => o.tag === "close")).toEqual([]);
+    gw.positionError = null;
+    gw.perpsPositions.set(M, { size: "0", entryPrice: "0" });
+    await stopUntilDone(e, botId);
+    expect((await botState(botId))?.state).toBe("stopped");
+    expect(gw.received.filter((o) => o.tag === "close")).toEqual([]);
+    await e.stop();
+  });
+
+  it("does not record a native stop as cancelled while the real position is still open", async () => {
+    const gw = new FakeGateway();
+    const { botId, accountId } = await seedBot("running");
+    const e = new Engine({
+      db,
+      redis: newRedis(),
+      gateway: gw,
+      workerId: "stop-719-e",
+      log,
+      now,
+      leaseTtlMs: 30_000,
+      shards: SHARDS,
+      rules: () => Promise.resolve(rules),
+      feeCheckMs: 0,
+    });
+    await e.tick();
+    const stopId = `stop-${String(Math.random())}`;
+    await db.insert(orders).values({
+      botId,
+      sodexAccountId: accountId,
+      clOrdId: stopId,
+      market: "BTC-USD",
+      engine: "perps",
+      side: "sell",
+      type: "market",
+      timeInForce: "IOC",
+      size: "1",
+      status: "open",
+      reduceOnly: true,
+      tag: "vf:1:sl",
+      epoch: 1,
+      submittedAt: new Date(clock - 10_000),
+      sodexOrderId: 911n,
+    });
+    gw.perpsPositions.set("BTC-USD", { size: "1", entryPrice: "100" });
+    const statusOf = async () => (await ordersOf(botId)).find((o) => o.clOrdId === stopId)?.status;
+    for (let i = 0; i < 3; i += 1) {
+      clock += 6_000;
+      await e.tick();
+    }
+    expect(await statusOf()).toBe("open");
+    // Vị thế về 0: SoDEX đã tự huỷ stop (DEC-119), giờ mới ghi `cancelled`.
+    gw.perpsPositions.delete("BTC-USD");
+    for (let i = 0; i < 3 && (await statusOf()) === "open"; i += 1) {
+      clock += 6_000;
+      await e.tick();
+    }
+    expect(await statusOf()).toBe("cancelled");
+    await e.stop();
+    const { eq } = await import("drizzle-orm");
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
   });
 });
