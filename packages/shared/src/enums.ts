@@ -20,6 +20,11 @@ export const Strategy = {
    * user có cờ `users.signal_research`. Không có thẻ ở Strategy Lab; tạo từ trang Signal research.
    */
   newsSignal: "news_signal",
+  /**
+   * S14 Hedge (DEC-433): Long + Short cùng giá trị USDC, vào / ra theo phần. Chỉ role team, sau cờ của API; không nằm trong
+   * `BOT_STRATEGIES` cho tới khi có form (H3).
+   */
+  hedge: "hedge",
 } as const;
 export type Strategy = (typeof Strategy)[keyof typeof Strategy];
 
@@ -78,6 +83,11 @@ export const ReasonCode = {
    * mới; người dùng Resume, tuần mới thì chạy tiếp.
    */
   weeklyCostCap: "WEEKLY_COST_CAP",
+  /**
+   * Bot Hedge (DEC-433): hai leg lệch khối lượng ngoài phần đang vào. Bot thôi vào phần mới, giữ SL / TP trên sàn, cần
+   * người dùng xem rồi Resume. Tên mã PM đã duyệt (DEC-437).
+   */
+  hedgeLegsMismatch: "HEDGE_LEGS_MISMATCH",
 } as const;
 export type ReasonCode = (typeof ReasonCode)[keyof typeof ReasonCode];
 
@@ -118,6 +128,7 @@ export const REASON_CODE_META: Readonly<Record<ReasonCode, ReasonCodeMeta>> = {
   BUDGET_DONE: { outcome: BotState.stopped, scope: ReasonScope.bot },
   MAX_CYCLES: { outcome: BotState.stopped, scope: ReasonScope.bot },
   WEEKLY_COST_CAP: { outcome: BotState.paused, scope: ReasonScope.bot },
+  HEDGE_LEGS_MISMATCH: { outcome: BotState.paused, scope: ReasonScope.bot },
 };
 
 // DOMAIN.md mục 7.3.
