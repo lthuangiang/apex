@@ -581,6 +581,11 @@ export const STREAM_HOLD_MS = 60_000;
 /** Khoảng tối thiểu giữa hai lần đọc lệnh mở của bot Ondo đang Stop (lần quét cuối, DEC-432). */
 export const ONDO_FINAL_SWEEP_MS = 5_000;
 /**
+ * Khoảng tối thiểu giữa hai lần kiểm tra cuối của bot SoDEX đang Stop (DEC-435): đọc lệnh mở của bot trên sàn và vị thế
+ * thật trước khi kết thúc. Mỗi lần ≤ 5 weight mỗi market × engine + 5 weight account state, tính vào URGENT_LOOKUP_BUDGET.
+ */
+export const SODEX_FINAL_CHECK_MS = 5_000;
+/**
  * Ngân sách tra lệnh của cả worker (DEC-310): tối đa chừng này weight REST mỗi 60 s cho bước tra lệnh
  * (`#reconcile` + `#reconcileOpen`), = 50% bucket IP 1200 weight / phút của SoDEX. Một lần tra tính `LOOKUP_WEIGHT`
  * (lệnh đang mở 5 + lịch sử lệnh 20; lịch sử khớp dùng chung trong vòng nên không tính riêng).
@@ -965,6 +970,11 @@ interface Runner {
   /** Lệnh đóng của Stop chưa gửi được: nấc thử lại và các lý do đã ghi Decisions (#sendCloses). */
   closeRetry: { since: number; attempts: number; nextAt: number; reasons: Set<string> } | null;
   /**
+   * `#stopBot` đã bắt đầu cho runner này (DEC-435, #719): bước chiến lược đang chạy dở không gửi thêm lệnh nào (kể cả
+   * reduce-only như stop loss gốc). Đặt đồng bộ trước mọi `await` của Stop, kiểm tra đồng bộ ngay trước khi gửi.
+   */
+  stopRun?: boolean;
+  /**
    * Market Perps mà vị thế thật lệch sổ cái sau khi đã đối soát trade (`bots.position_mismatch`,
    * DEC-306): `real` cập nhật mỗi lần kiểm tra. Chỉ được gửi lệnh không làm tăng |real|.
    */
@@ -1301,6 +1311,8 @@ export class Engine {
   readonly #ondoSwept = new Set<string>();
   /** Lần quét cuối gần nhất (`#ondoFinalSweep`) của bot Ondo đang Stop; bỏ khi runner bị bỏ. */
   readonly #ondoFinalAt = new Map<string, number>();
+  /** Lần kiểm tra cuối gần nhất (`#sodexStopClean`) của bot SoDEX đang Stop (DEC-435); bỏ khi runner bị bỏ. */
+  readonly #sodexFinalAt = new Map<string, number>();
   readonly #leases = new Map<number, { lease: Lease; epoch: number }>();
   /** Gia hạn lease shard + heartbeat worker bằng timer riêng, không theo vòng `tick` (DEC-302). */
   readonly #leaseSet: LeaseSet<number>;
@@ -3840,6 +3852,173 @@ export class Engine {
     }
   }
 
+  /**
+   * Vị thế thật của account trên market đã về 0 chưa (DEC-435): `true` = không còn vị thế, `false` = còn, null = đọc lỗi /
+   * hết ngân sách khẩn (DEC-310). Một lần đọc account state.
+   */
+  async #stopPositionFlat(
+    account: VenueAccountRef,
+    market: string,
+    now: number,
+  ): Promise<boolean | null> {
+    if (this.#urgentUsed(now) + ACCOUNT_READ_WEIGHT > URGENT_LOOKUP_BUDGET.weight) return null;
+    this.#urgentLog.push({ at: now, weight: ACCOUNT_READ_WEIGHT });
+    try {
+      const positions = await this.#gatewayOf(account).readPositions(account, { urgent: true });
+      const size = positions.get(market)?.size;
+      return size === undefined || dec(size).isZero();
+    } catch (error) {
+      if (error instanceof FencedError) throw error;
+      this.#d.log.warn(
+        { err: error, accountId: account.id, market },
+        "could not read the position to confirm a native stop ended",
+      );
+      return null;
+    }
+  }
+
+  /** Bot tiền thật trên SoDEX (không paper, không Ondo), trừ `news_signal` (Stop đi qua chiến lược). */
+  #sodexLive(r: Runner): boolean {
+    return r.account.venue === Venue.sodex && !r.paper && r.strategy !== Strategy.newsSignal;
+  }
+
+  /**
+   * Kiểm tra cuối khi Stop bot SoDEX (DEC-435, #719). `true` khi: (1) DeskLabs không còn dòng `orders` open /
+   * partially_filled của bot (lệnh huỷ gặp OrderNotFound đã được #reconcileOpen ghi trạng thái cuối, fill đã vào sổ cái);
+   * (2) một lần đọc lệnh mở thật trên SoDEX (mỗi market × engine của bot) không còn lệnh mang tiền tố clOrdID của bot. Lệnh
+   * còn nằm sổ mà DeskLabs không còn coi là mở (ví dụ stop loss bị ghi nhầm `cancelled`) thì huỷ thẳng theo clOrdID. Còn
+   * lệnh / đọc lỗi / chưa tới nhịp (SODEX_FINAL_CHECK_MS) / hết ngân sách khẩn (DEC-310): `false`, bot giữ `stopping`.
+   * Cổng không có `openOrdersOf` thì chỉ kiểm tra (1).
+   */
+  async #sodexStopClean(r: Runner): Promise<boolean> {
+    const left = await this.#d.db
+      .select({ clOrdId: orders.clOrdId, status: orders.status })
+      .from(orders)
+      .where(and(eq(orders.botId, r.botId), inArray(orders.status, ["open", "partially_filled"])));
+    if (left.length > 0) {
+      this.#d.log.info(
+        { botId: r.botId, clOrdIDs: left.map((o) => o.clOrdId) },
+        "stop waits: orders of the bot are not reconciled yet",
+      );
+      return false;
+    }
+    const now = this.#d.now();
+    const last = this.#sodexFinalAt.get(r.botId);
+    if (last !== undefined && now - last < SODEX_FINAL_CHECK_MS) return false;
+    this.#sodexFinalAt.set(r.botId, now);
+    const read = r.gateway.openOrdersOf?.bind(r.gateway);
+    if (read === undefined) return true;
+    const pairs = this.#marketsOf(r.market, r.config).flatMap((market) =>
+      r.engines.map((engine) => ({ market, engine })),
+    );
+    const weight = pairs.length * ACCOUNT_READ_WEIGHT;
+    if (this.#urgentUsed(now) + weight > URGENT_LOOKUP_BUDGET.weight) {
+      this.#d.log.info({ botId: r.botId }, "stop waits: urgent read budget used up");
+      return false;
+    }
+    this.#urgentLog.push({ at: now, weight });
+    const prefix = clOrdPrefix(r.botId);
+    const found: { clOrdID: string; market: string; engine: "spot" | "perps" }[] = [];
+    try {
+      for (const q of pairs)
+        for (const o of await read(r.account, q, { urgent: true }))
+          if (o.clOrdID.startsWith(prefix)) found.push(o);
+    } catch (error) {
+      if (error instanceof FencedError) throw error;
+      this.#d.log.warn(
+        { err: error, botId: r.botId },
+        "could not read open SoDEX orders on stop; the bot stays stopping and reads again",
+      );
+      return false;
+    }
+    if (found.length === 0) return true;
+    this.#d.log.warn(
+      { botId: r.botId, clOrdIDs: found.map((x) => x.clOrdID) },
+      "sodex final check on stop: the bot still has open orders; cancelling them",
+    );
+    if (this.#cancelBlockedUntil(r.account.id, now) !== null) return false;
+    try {
+      const res = await r.gateway.cancel(r.account, found, { shard: r.shard, epoch: r.epoch });
+      this.#noteCancelResults(r.account.id, res);
+      this.#d.log.info(
+        { botId: r.botId, results: res.map((x) => [x.clOrdID, x.outcome] as const) },
+        "sodex final check cancel results",
+      );
+    } catch (error) {
+      if (error instanceof FencedError) throw error;
+      this.#d.log.warn({ err: error, botId: r.botId }, "sodex final check cancel failed");
+    }
+    // Đọc lại ở lần sau (sau SODEX_FINAL_CHECK_MS), kể cả khi huỷ báo `ok`: chỉ kết thúc khi một lần đọc thấy sổ sạch.
+    return false;
+  }
+
+  /**
+   * Vị thế thật (có dấu) của account SoDEX trên market cho lệnh đóng khi Stop (DEC-435). `"shared"` khi account còn bot
+   * thật khác (hoặc lệnh `news_signal` đang mở) trên market đó: vị thế không chia được, caller dùng sổ cái. Null khi đọc
+   * lỗi / hết ngân sách khẩn (caller giữ `stopping`, quy tắc 1.7 và 1.8).
+   */
+  async #sodexPosition(r: Runner, market: string): Promise<string | "shared" | null> {
+    const others = await this.#d.db
+      .select({
+        id: bots.id,
+        strategy: bots.strategy,
+        market: bots.market,
+        engine: bots.engine,
+        config: botVersions.config,
+      })
+      .from(bots)
+      .leftJoin(botVersions, eq(botVersions.id, bots.activeVersionId))
+      .where(
+        and(
+          eq(bots.sodexAccountId, r.account.id),
+          eq(bots.mode, "live"),
+          inArray(bots.state, [...ENGINE_ACTIVE_STATES, BotState.paused]),
+        ),
+      );
+    const news = await this.#d.db
+      .select({ id: newsSignalTrades.id })
+      .from(newsSignalTrades)
+      .where(
+        and(
+          eq(newsSignalTrades.sodexAccountId, r.account.id),
+          eq(newsSignalTrades.market, market),
+          inArray(newsSignalTrades.status, ["open", "closing"]),
+        ),
+      )
+      .limit(1);
+    if (
+      news.length > 0 ||
+      others.some(
+        (b) =>
+          b.id !== r.botId &&
+          this.#perpMarketsOf(b.strategy, b.market, b.engine, b.config).includes(market),
+      )
+    ) {
+      this.#d.log.info(
+        { botId: r.botId, market },
+        "stop closes from the bot ledger: another bot of the account trades this market",
+      );
+      return "shared";
+    }
+    const now = this.#d.now();
+    if (this.#urgentUsed(now) + ACCOUNT_READ_WEIGHT > URGENT_LOOKUP_BUDGET.weight) {
+      this.#d.log.info({ botId: r.botId }, "stop waits: urgent read budget used up");
+      return null;
+    }
+    this.#urgentLog.push({ at: now, weight: ACCOUNT_READ_WEIGHT });
+    try {
+      const positions = await r.gateway.readPositions(r.account, { urgent: true });
+      return positions.get(market)?.size ?? "0";
+    } catch (error) {
+      if (error instanceof FencedError) throw error;
+      this.#d.log.warn(
+        { err: error, botId: r.botId, market },
+        "could not read the SoDEX position on stop; the bot stays stopping and reads again",
+      );
+      return null;
+    }
+  }
+
   /** Bot tiền thật trên Ondo và cổng Ondo đang bật. */
   #ondoLive(r: Runner): r is Runner & { account: OndoAccountRef } {
     return r.account.venue === Venue.ondo && !r.paper && this.#d.ondo !== null;
@@ -5305,15 +5484,24 @@ export class Engine {
     // đặt được lệnh mua sau lúc Stop, khớp khi bot đã dừng và vị thế nằm lại không ai đóng. Chỉ áp cho bước chiến lược
     // (`source`): lệnh đóng do engine dựng khi Stop (`#stopBot`, Spot không reduce-only) luôn đi. Chỉ khi đang dừng / đã
     // dừng; bot pause giữ hành vi cũ.
-    if (source !== null && places.some((o) => !o.reduceOnly)) {
+    // DEC-435 (#719): chặn cả lệnh reduce-only (stop loss gốc, TP…) của bước chiến lược, vì Stop tự huỷ và tự đóng: stop
+    // loss đặt song song với Stop từng nằm lại trên SoDEX sau khi bot đã `stopped`. Trừ `news_signal` (Stop đi qua chiến
+    // lược, Keep giữ runner quản lý lệnh sau khi dừng).
+    const blockable = (o: OrderIntent) => r.strategy !== Strategy.newsSignal || !o.reduceOnly;
+    if (source !== null && places.some(blockable)) {
       const st = await this.#currentState(r.botId);
-      if (st === BotState.stopping || st === BotState.stopped || st === BotState.archived) {
+      if (
+        r.stopRun === true ||
+        st === BotState.stopping ||
+        st === BotState.stopped ||
+        st === BotState.archived
+      ) {
         // Miễn duy nhất (DEC-409): lệnh bán Spot tag `close:sell:` của chính bot Stock Index đang "Sell and stop", và chỉ
         // khi bot còn `stopping` (đã `stopped` / `archived` thì bỏ như mọi lệnh khác).
         const exempt = (o: OrderIntent) =>
           st === BotState.stopping && this.#sellingStop(r) && isSellStopOrder(o);
-        const dropped = places.filter((o) => !o.reduceOnly && !exempt(o));
-        places = places.filter((o) => o.reduceOnly || exempt(o));
+        const dropped = places.filter((o) => blockable(o) && !exempt(o));
+        places = places.filter((o) => !blockable(o) || exempt(o));
         if (dropped.length > 0)
           this.#d.log.info(
             { botId: r.botId, state: st, dropped: dropped.length },
@@ -5429,7 +5617,34 @@ export class Engine {
         );
         await this.#feed(r, { type: "orderReject", at, clOrdID: o.clOrdID, code });
       }
-      const toSend = places.filter((o) => fresh.has(o.clOrdID) && !blocked.includes(o));
+      const ready = places.filter((o) => fresh.has(o.clOrdID) && !blocked.includes(o));
+      // DEC-435 (#719): Stop bắt đầu trong lúc bước chiến lược này đang ghi lệnh (sau lần đọc trạng thái ở trên). Kiểm tra
+      // đồng bộ, không `await` nào giữa đây và lúc gửi: Stop bắt đầu trước thì lệnh không đi; Stop bắt đầu sau thì dòng
+      // `orders` đã có và Stop thấy nó (huỷ, chờ đối soát). Lệnh chưa rời DeskLabs: ghi `rejected` như lệnh bị chặn khác.
+      const late =
+        source !== null && r.stopRun === true
+          ? ready.filter((o) => blockable(o) && !(this.#sellingStop(r) && isSellStopOrder(o)))
+          : [];
+      for (const o of late) {
+        await this.#fenced(r, (tx) =>
+          tx
+            .update(orders)
+            .set({ status: "rejected", rejectCode: "BOT_NOT_RUNNING" })
+            .where(and(this.#orderAccount(r.account.id), eq(orders.clOrdId, o.clOrdID))),
+        );
+        this.#d.log.info(
+          { botId: r.botId, clOrdID: o.clOrdID, tag: o.tag },
+          "order not sent: the bot started stopping while it was being placed",
+        );
+        if (!(source?.event.type === "orderReject" && source.event.code === "BOT_NOT_RUNNING"))
+          await this.#feed(r, {
+            type: "orderReject",
+            at,
+            clOrdID: o.clOrdID,
+            code: "BOT_NOT_RUNNING",
+          });
+      }
+      const toSend = ready.filter((o) => !late.includes(o));
       if (toSend.length > 0) {
         const results = await r.gateway.submit(
           r.account,
@@ -6436,6 +6651,9 @@ export class Engine {
 
   /** stop huỷ lệnh của bot rồi (nếu cấu hình) đóng vị thế bằng lệnh reduce-only (DOMAIN.md mục 7.2). */
   async #stopBot(r: Runner, reason: Reason | null, closeIn: boolean): Promise<void> {
+    // DEC-435 (#719): từ đây bước chiến lược đang chạy dở không gửi thêm lệnh nào (đặt trước mọi `await`). `news_signal` đi
+    // qua chiến lược khi Stop (và Keep giữ runner quản lý lệnh) nên không chặn.
+    if (r.strategy !== Strategy.newsSignal) r.stopRun = true;
     let close = closeIn;
     // Chiến lược dừng trong lúc người dùng đang Stop kèm "Close position" (bot `stopping`, closeOnStop = true): giữ lựa
     // chọn của người dùng (keep_base của chiến lược không bỏ được lệnh đóng người dùng đã chọn). Chỉ đọc khi `stopping`:
@@ -6463,9 +6681,12 @@ export class Engine {
     const keep = new Set(
       r.strategy === Strategy.newsSignal ? (r.module.keepOnStop?.(r.state) ?? []) : [],
     );
+    // Lệnh SoDEX đã báo không còn trên sổ (`#cancelGone`) không gửi huỷ lại ở mỗi nhịp Stop: #reconcileOpen đọc trạng thái
+    // cuối (và tự huỷ lần cuối), #retryCancels huỷ lại chậm.
+    const gone = this.#cancelGone.get(r.botId);
     await this.#cancel(
       r,
-      open.map((o) => o.clOrdId).filter((id) => !keep.has(id)),
+      open.map((o) => o.clOrdId).filter((id) => !keep.has(id) && gone?.has(id) !== true),
     );
     await this.#ondoStopSweep(r);
     // Lệnh có kết quả `unknown` (timeout) có thể đã nằm trên SoDEX (quy tắc 1.7). Trước đây Stop bỏ qua chúng rồi bỏ
@@ -6518,6 +6739,13 @@ export class Engine {
     if (r.paper && close && !this.#paperPriced(r)) {
       this.#d.log.warn({ botId: r.botId }, "paper close waits: no price for its market yet");
       if (reason === null) return;
+    }
+    // Bot SoDEX (DEC-435, #719): chỉ đóng / kết thúc khi sổ đã sạch, như Ondo (DEC-432). Lệnh huỷ gặp OrderNotFound
+    // (`#cancelGone`, có thể đã khớp mà fill chưa vào sổ cái) phải được đối soát xong, và một lần đọc lệnh mở thật không còn
+    // lệnh nào của bot. Chưa sạch / đọc lỗi: giữ `stopping`, nhịp sau xem lại.
+    if (this.#sodexLive(r) && !(await this.#sodexStopClean(r))) {
+      if (reason !== null) await this.#haltToStopping(r, reason, close);
+      return;
     }
     if (r.strategy === Strategy.copyTrade) {
       // Copy Trade nhiều market (DEC-163): đóng từng market bằng market reduce-only; clOrdID tất định theo thứ tự
@@ -6578,6 +6806,31 @@ export class Engine {
           "stop closes the real Ondo position, which differs from the bot ledger",
         );
       position = real;
+    }
+    // Bot SoDEX Perps (DEC-435, #719): khối lượng đóng theo vị thế thật khi bot là bot duy nhất của account trên market đó
+    // (như DEC-306). Sổ cái từng nói 0 khi lệnh vào vừa khớp mà fill chưa được ghi, nên Stop không gửi lệnh đóng. Market có
+    // bot khác cùng account thì vị thế thật không chia được: dùng sổ cái (đã đối soát xong ở `#sodexStopClean`). Đọc lỗi:
+    // giữ `stopping`, nhịp sau đọc lại, không bao giờ đóng mù.
+    else if (
+      close &&
+      ledger !== undefined &&
+      !arb &&
+      this.#sodexLive(r) &&
+      this.#engineOf(r) === "perps"
+    ) {
+      const real = await this.#sodexPosition(r, r.market);
+      if (real === null) {
+        if (reason !== null) await this.#haltToStopping(r, reason, close);
+        return;
+      }
+      if (real !== "shared") {
+        if (!dec(real).eq(ledger.position))
+          this.#d.log.warn(
+            { botId: r.botId, market: r.market, real, ledger: ledger.position },
+            "stop closes the real SoDEX position, which differs from the bot ledger",
+          );
+        position = real;
+      }
     }
     if (close && position !== null && !dec(position).isZero()) {
       const qty = dec(position).abs().toString();
@@ -6725,6 +6978,7 @@ export class Engine {
     }
     this.#ondoSwept.delete(r.botId);
     this.#ondoFinalAt.delete(r.botId);
+    this.#sodexFinalAt.delete(r.botId);
     this.#runners.delete(r.botId);
   }
 
@@ -7766,6 +8020,16 @@ export class Engine {
               );
               this.#openChecks.delete(o.id);
               this.#missingSince.delete(o.id);
+              return;
+            }
+            // DEC-435 (#719): "SoDEX huỷ stop khi vị thế đóng" chỉ đúng khi vị thế đã về 0. Prod v2.26.0: stop loss còn sống
+            // trên SoDEX (vị thế còn) mà `lookup` không thấy, bị ghi `cancelled`. Chưa có lần huỷ nào của DeskLabs báo lệnh
+            // không còn trên sổ thì đọc vị thế thật: còn vị thế / đọc lỗi thì không ghi gì, lượt sau tra lại.
+            if (!cancelling(o) && (await this.#stopPositionFlat(account, o.market, now)) !== true) {
+              this.#d.log.warn(
+                { botId: o.botId, clOrdID: o.clOrdId, market: o.market },
+                "native stop not found on SoDEX but the position is not confirmed flat; keeping it open",
+              );
               return;
             }
             await this.#fenced({ shard, epoch: held.epoch }, (tx) =>

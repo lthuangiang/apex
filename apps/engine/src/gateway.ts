@@ -240,6 +240,17 @@ export interface Gateway<A extends VenueAccountRef = AccountRef> {
     account: A,
     market: string,
   ): Promise<{ setting: LeverageSetting | null; position: LeverageSetting | null }>;
+  /**
+   * Lệnh đang mở của account trên một market SoDEX (`GET /{engine}/accounts/{addr}/orders?symbol=`, weight 5), chỉ đọc.
+   * Dùng cho lần quét cuối khi Stop bot SoDEX (DEC-435): lệnh mang tiền tố clOrdID của bot thì huỷ. Chưa xác minh SoDEX
+   * có trả stop loss gốc chưa kích hoạt ở đây không (#719), nên Stop vẫn huỷ theo dòng `orders` trước. Không có phương
+   * thức này (cổng Ondo / paper / giả lập) = không quét.
+   */
+  openOrdersOf?(
+    account: A,
+    q: { market: string; engine: "spot" | "perps" },
+    opts?: ReadOptions,
+  ): Promise<{ clOrdID: string; market: string; engine: "spot" | "perps" }[]>;
   /** Approval của DRIFT = 50 trên cả Spot và Perps (đọc lại từ SoDEX). Ondo: luôn true (không có builder code, DEC-421). */
   builderApproved(account: A): Promise<boolean>;
   /**
