@@ -73,6 +73,8 @@ export const HEDGE_SIDE_WHY = [
   "funding_missing",
   "random",
   "fixed",
+  "price_higher",
+  "price_tie",
 ] as const;
 
 export const hedgeLegViewSchema = z.object({

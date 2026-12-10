@@ -135,7 +135,7 @@ describe("hedge two_exchanges entry gate", () => {
 
 describe("hedge two_exchanges venue down (DEC-439, Q4 / Q5)", () => {
   const ok: HedgeVenueHealth = { restFailingSince: null, priceAt: NOW - 1000 };
-  const okOndo: HedgeVenueHealth = { ...ok, wsLoggedIn: true };
+  const okOndo: HedgeVenueHealth = { ...ok, wsDownSince: null };
   const watchSince = NOW - 600_000;
 
   it("is quiet while both exchanges answer", () => {
@@ -186,14 +186,22 @@ describe("hedge two_exchanges venue down (DEC-439, Q4 / Q5)", () => {
     ).toEqual({ venue: "sodex", cause: "price", forMs: 30_000 });
   });
 
-  it("flags the Ondo private WS losing login right away", () => {
+  it("flags the Ondo private WS only after 30 s without login (a reconnect is not a down exchange)", () => {
+    const wsDown = (ms: number): HedgeVenueHealth => ({ ...okOndo, wsDownSince: NOW - ms });
     expect(
       hedgeVenueDown({
-        health: { sodex: ok, ondo: { ...okOndo, wsLoggedIn: false } },
+        health: { sodex: ok, ondo: wsDown(HEDGE_VENUE_DOWN_MS - 1) },
         watchSince,
         now: NOW,
       }),
-    ).toEqual({ venue: "ondo", cause: "ws", forMs: 0 });
+    ).toBeNull();
+    expect(
+      hedgeVenueDown({
+        health: { sodex: ok, ondo: wsDown(HEDGE_VENUE_DOWN_MS) },
+        watchSince,
+        now: NOW,
+      }),
+    ).toEqual({ venue: "ondo", cause: "ws", forMs: HEDGE_VENUE_DOWN_MS });
   });
 
   it("pauses with HEDGE_VENUE_DOWN and Needs attention, never closing a leg (mockup E)", () => {
