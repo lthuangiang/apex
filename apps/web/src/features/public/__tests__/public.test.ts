@@ -1,3 +1,4 @@
+import { HIDDEN_STRATEGIES } from "@drift/shared";
 import { describe, expect, it } from "vitest";
 
 import messages from "../../../../messages/en.json";
@@ -40,18 +41,13 @@ describe("public pages (UI_REVIEW K, L)", () => {
     expect(redirectFor("/signin", true)).toBe("/");
   });
 
-  it("lists the 8 catalog strategies without Volume Maker, filtered by engine", () => {
-    expect(strategiesFor("all")).toHaveLength(8);
+  it("lists the visible catalog strategies without Volume Maker or hidden ones, filtered by engine", () => {
+    // DEC-433 (#708): 7 chiến lược ẩn khỏi UI, Landing chỉ còn Spot Grid ngoài hai chiến lược chủ lực.
+    expect(strategiesFor("all")).toEqual(["spot_grid"]);
     expect(strategiesFor("all")).not.toContain("volume_maker");
-    expect(strategiesFor("spot")).toEqual([
-      "spot_grid",
-      "spot_dca",
-      "recurring_buy",
-      "rebalancing",
-      "funding_arb",
-      "twap",
-    ]);
-    expect(strategiesFor("perps")).toEqual(["futures_grid", "futures_dca", "funding_arb", "twap"]);
+    for (const h of HIDDEN_STRATEGIES) expect(strategiesFor("all")).not.toContain(h);
+    expect(strategiesFor("spot")).toEqual(["spot_grid"]);
+    expect(strategiesFor("perps")).toEqual([]);
   });
 
   it("has copy for every strategy card", () => {

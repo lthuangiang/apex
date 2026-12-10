@@ -1,4 +1,4 @@
-import { Strategy } from "@drift/shared";
+import { isHiddenStrategy, Strategy } from "@drift/shared";
 
 // Danh mục chiến lược theo cờ tính năng của tài khoản: Strategy Lab và Landing đếm cùng một nguồn (báo cáo test E20).
 
@@ -24,18 +24,22 @@ const VOLUME: readonly Strategy[] = [Strategy.volumeMaker, Strategy.volumeFarm];
 const EXPERIMENTAL: readonly Strategy[] = [Strategy.adaptiveDca, Strategy.copyTrade];
 const isCatalog = (k: Strategy): k is CatalogStrategy => k !== Strategy.newsSignal;
 
-/** Thứ tự thẻ: Market Making, Volume Builder (DEC-133), các chiến lược chính, rồi chiến lược theo cờ. */
+/**
+ * Thứ tự thẻ: Market Making, Volume Builder (DEC-133), các chiến lược chính, rồi chiến lược theo cờ. Chiến lược trong
+ * `HIDDEN_STRATEGIES` (DEC-433, #708) không có thẻ.
+ */
 export function catalogFor(
   f: CatalogFeatures,
   base: readonly CatalogStrategy[] = Object.values(Strategy).filter(
     (k): k is CatalogStrategy => isCatalog(k) && !VOLUME.includes(k) && !EXPERIMENTAL.includes(k),
   ),
 ): CatalogStrategy[] {
-  return [
+  const all: CatalogStrategy[] = [
     ...(f.volumeMaker ? [Strategy.volumeMaker] : []),
     ...(f.volumeFarm ? [Strategy.volumeFarm] : []),
     ...base,
     ...(f.adaptiveDca ? [Strategy.adaptiveDca] : []),
     ...(f.aiDesk ? [Strategy.copyTrade] : []),
   ];
+  return all.filter((k) => !isHiddenStrategy(k));
 }

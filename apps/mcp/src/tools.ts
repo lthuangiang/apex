@@ -1,4 +1,5 @@
 import {
+  isHiddenStrategy,
   MCP_PAGE_MAX,
   MCP_PERIODS,
   mcpBotDecisionsSchema,
@@ -199,7 +200,9 @@ const USER_TOOLS: readonly ToolDef[] = [
         .string()
         .min(1)
         .max(40)
-        .describe("Strategy id, for example spot_grid, futures_dca, recurring_buy"),
+        // Chiến lược ẩn khỏi UI (DEC-433, #708): link bản nháp sẽ chỉ về danh mục, nên không nhận.
+        .refine((s) => !isHiddenStrategy(s), "This strategy is not offered in DeskLabs right now.")
+        .describe("Strategy id, for example spot_grid, volume_maker, volume_farm"),
       name: z.string().min(1).max(80).optional().describe("Bot name (optional)"),
       config: z
         .record(z.string(), z.unknown())

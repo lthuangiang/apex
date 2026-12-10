@@ -1,7 +1,8 @@
-import { Strategy } from "@drift/shared";
+import { isHiddenStrategy, Strategy } from "@drift/shared";
 
 // Danh sách chiến lược trên Landing (artboard "Landing · Public"): 8 chiến lược chính, cộng nhóm Volume & Liquidity
-// (Market Making, Volume Farming) mở cho mọi tài khoản từ DEC-94.
+// (Market Making, Volume Farming) mở cho mọi tài khoản từ DEC-94. Chiến lược trong `HIDDEN_STRATEGIES` (DEC-433, #708)
+// không hiện.
 
 export type EngineFilter = "all" | "spot" | "perps";
 
@@ -17,7 +18,7 @@ export const LANDING_STRATEGIES: readonly {
   { key: Strategy.rebalancing, engines: ["spot"] },
   { key: Strategy.fundingArb, engines: ["spot", "perps"] },
   { key: Strategy.twap, engines: ["spot", "perps"] },
-];
+].filter((s) => !isHiddenStrategy(s.key));
 
 export const LANDING_VOLUME_STRATEGIES = [Strategy.volumeMaker, Strategy.volumeFarm] as const;
 

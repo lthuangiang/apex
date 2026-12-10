@@ -1,4 +1,4 @@
-import { US_MARKET_ANTHROPIC, type UsMarketEngine } from "@drift/shared";
+import { isHiddenStrategy, US_MARKET_ANTHROPIC, type UsMarketEngine } from "@drift/shared";
 
 import { formatMoney } from "@/lib/format";
 
@@ -29,10 +29,13 @@ export interface StrategyChip {
   engine: UsMarketEngine;
 }
 
-/** Chip "Futures Grid · ANT-USD" … theo thứ tự market Anthropic (perps trước). */
+/**
+ * Chip "Futures Grid · ANT-USD" … theo thứ tự market Anthropic (perps trước). Bỏ chiến lược ẩn khỏi UI (DEC-433, #708):
+ * chip mở `/bots/new/<strategy>`.
+ */
 export function anthropicStrategyChips(): StrategyChip[] {
   return US_MARKET_ANTHROPIC.flatMap((m) =>
-    US_MARKET_STRATEGIES[m.engine].map((strategy) => ({
+    US_MARKET_STRATEGIES[m.engine].filter((s) => !isHiddenStrategy(s)).map((strategy) => ({
       strategy,
       symbol: m.symbol,
       engine: m.engine,
