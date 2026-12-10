@@ -110,6 +110,29 @@ export {
   type HedgePhase,
 } from "./hedge";
 export { hedgeView } from "./hedge/view";
+export {
+  HEDGE_PRICE_FRESH_MS,
+  HEDGE_VENUE_DOWN_MS,
+  HEDGE_VENUE_LEGS,
+  HEDGE_VENUE_NAME,
+  chooseVenueSides,
+  gapWaitLog,
+  hedgeEntryGate,
+  hedgePriceGapPct,
+  hedgeVenueDown,
+  hedgeVenueMarkets,
+  otherVenue,
+  venueDownActions,
+  venueSideWhyText,
+  type HedgeEntryGate,
+  type HedgeVenueDown,
+  type HedgeVenueDownCause,
+  type HedgeVenueHealth,
+  type HedgeVenueLeg,
+  type HedgeVenueQuote,
+  type HedgeVenueQuotes,
+  type HedgeVenueSides,
+} from "./hedge/two-exchanges";
 export { STRATEGIES, waitingOf, type LaunchedStrategy, type StrategyEntry } from "./registry";
 export * from "./backtest";
 export { fundingArb, futuresDca, futuresGrid, rebalancing, recurringBuy, spotDca, spotGrid, twap };

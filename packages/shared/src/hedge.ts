@@ -54,6 +54,11 @@ export const hedgeConfigSchema = z
     marketA: z.string().min(1, { message: "Required." }),
     /** `one_exchange`: market thứ hai, khác `marketA`. `two_exchanges`: bỏ trống. */
     marketB: z.string().optional(),
+    /**
+     * Chỉ `two_exchanges` (DEC-439): market Ondo của cùng tài sản với `marketA` (market SoDEX), ghép theo base asset
+     * (`hedgePairMarkets`). `one_exchange`: bỏ trống.
+     */
+    marketOndo: z.string().optional(),
     /** Chỉ `one_exchange`. `two_exchanges` luôn theo giá (Short ở sàn giá cao). */
     sides: z
       .enum([HedgeSides.funding, HedgeSides.random, HedgeSides.fixed])
@@ -96,7 +101,8 @@ export const hedgeConfigSchema = z
     ).default(HEDGE_LIMITS.marginGuardPct.default),
   })
   .superRefine((c, ctx) => {
-    // Giai đoạn 3 (DEC-433) mới mở `two_exchanges`: tới lúc đó schema chặn luôn, không để bot được tạo rồi mới pause.
+    // Giai đoạn 3 (DEC-433) mới mở `two_exchanges`: tới lúc đó schema chặn luôn, không để bot được tạo rồi mới pause. Gỡ ở
+    // H6d (#729) cùng lúc API mở; các kiểm tra `marketOndo` bên dưới đã chạy từ H6a (#726).
     if (c.mode === HedgeMode.twoExchanges)
       ctx.addIssue({
         code: "custom",
@@ -112,7 +118,25 @@ export const hedgeConfigSchema = z
           path: ["marketB"],
           message: "Pick two different markets.",
         });
-    } else if (c.marketB !== undefined && c.marketB.length > 0) {
+      if (c.marketOndo !== undefined && c.marketOndo.length > 0)
+        ctx.addIssue({
+          code: "custom",
+          path: ["marketOndo"],
+          message: "Only for Two exchanges.",
+        });
+    } else if (c.marketOndo === undefined || c.marketOndo.length === 0) {
+      ctx.addIssue({ code: "custom", path: ["marketOndo"], message: "Required." });
+    } else if (
+      hedgeMarketBase(c.marketOndo) === null ||
+      hedgeMarketBase(c.marketOndo) !== hedgeMarketBase(c.marketA)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["marketOndo"],
+        message: "Pick the same asset on both exchanges.",
+      });
+    }
+    if (c.mode === HedgeMode.twoExchanges && c.marketB !== undefined && c.marketB.length > 0) {
       ctx.addIssue({
         code: "custom",
         path: ["marketB"],
@@ -142,4 +166,51 @@ export function hedgeMarkets(c: Pick<HedgeConfig, "marketA" | "marketB">): strin
 /** Số phần của một lượt vào (phần cuối là phần dư nếu `sizeUsdc` không chia hết). */
 export function hedgeSliceCount(c: Pick<HedgeConfig, "sizeUsdc" | "sliceUsdc">): number {
   return dec(c.sizeUsdc).div(c.sliceUsdc).ceil().toNumber();
+}
+
+/**
+ * Base + quote của một market Perps, bỏ hậu tố `.P` của Ondo: SoDEX `ETH-USD` và Ondo `ETH-USD.P` đều ra `ETH-USD`. null khi
+ * không đọc được dạng `BASE-QUOTE`.
+ */
+export function hedgeMarketBase(market: string): string | null {
+  const m = /^([A-Z0-9]+)-([A-Z0-9]+)(\.P)?$/.exec(market);
+  return m === null ? null : `${m[1] ?? ""}-${m[2] ?? ""}`;
+}
+
+/** Một market có trên cả hai sàn, cho Hedge `two_exchanges`. */
+export interface HedgeMarketPair {
+  /** `BASE-QUOTE` chung. */
+  asset: string;
+  sodex: string;
+  ondo: string;
+}
+
+/**
+ * Ghép market SoDEX với market Ondo theo base asset (DEC-439, Q1): chỉ tài sản niêm yết trên cả hai sàn, cùng base và cùng
+ * quote; không danh sách giữ tay. Một tài sản khớp nhiều hơn một market ở một bên thì không ghép (mơ hồ). Xếp theo `asset`.
+ */
+export function hedgePairMarkets(
+  sodexMarkets: readonly string[],
+  ondoMarkets: readonly string[],
+): HedgeMarketPair[] {
+  const group = (list: readonly string[]) => {
+    const out = new Map<string, Set<string>>();
+    for (const m of list) {
+      const asset = hedgeMarketBase(m);
+      if (asset === null) continue;
+      const set = out.get(asset) ?? new Set<string>();
+      set.add(m);
+      out.set(asset, set);
+    }
+    return out;
+  };
+  const sodex = group(sodexMarkets);
+  const ondo = group(ondoMarkets);
+  const pairs: HedgeMarketPair[] = [];
+  for (const [asset, s] of sodex) {
+    const o = ondo.get(asset);
+    if (o === undefined || s.size !== 1 || o.size !== 1) continue;
+    pairs.push({ asset, sodex: [...s][0] ?? "", ondo: [...o][0] ?? "" });
+  }
+  return pairs.sort((a, b) => a.asset.localeCompare(b.asset));
 }
