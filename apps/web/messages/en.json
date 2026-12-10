@@ -3200,6 +3200,7 @@
     "hedge.form.setupLocked",
     "hedge.form.sides.title",
     "hedge.form.sides.funding",
+    "hedge.form.sides.fundingOndo",
     "hedge.form.sides.random",
     "hedge.form.sides.fixed",
     "hedge.form.sides.note",
@@ -11732,7 +11733,7 @@
       "engine": "SoDEX Perps",
       "comingSoon": "Coming soon",
       "ondoSoon": "Ondo Perps: coming soon",
-      "ondoNote": "Ondo Perps has no pair suggestions or funding data yet: pick your own pair. Follow funding picks sides at random. Ondo Perps uses cross margin, and each market can hold one team bot.",
+      "ondoNote": "Ondo Perps has no pair suggestions or funding data yet: pick your own pair. Ondo Perps uses cross margin, and each market can hold one team bot.",
       "mode": {
         "title": "Mode",
         "two": "Two exchanges",
@@ -11761,6 +11762,7 @@
         "funding": "Follow funding",
         "random": "Random",
         "fixed": "Fixed",
+        "fundingOndo": "Follow funding: not available on Ondo Perps yet.",
         "note": "<b>Follow funding:</b> before each round the bot longs the market with the lower funding and shorts the higher one; when the two are within 0.001%, it picks at random. <b>Random:</b> a coin flip each round. <b>Fixed:</b> always long A, short B."
       },
       "warn": "Two different markets don’t move one-for-one. On some days both legs lose. Each leg’s stop loss on the exchange limits that.",

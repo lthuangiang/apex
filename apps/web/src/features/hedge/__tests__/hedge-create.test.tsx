@@ -213,6 +213,12 @@ describe("Hedge on Ondo Perps (#734)", () => {
     await screen.findByText("Moved together 91% of the time · last 30 days, 1h candles");
     await user.click(screen.getByRole("radio", { name: "Ondo Perps" }));
     expect(await screen.findByText(/Ondo Perps has no pair suggestions/)).toBeInTheDocument();
+    // No Ondo funding yet (rule 1.8): Follow funding is locked and the default switches to Random.
+    expect(screen.getByRole("radio", { name: "Follow funding" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Random" })).toHaveAttribute("aria-checked", "true");
+    expect(
+      screen.getByText("Follow funding: not available on Ondo Perps yet."),
+    ).toBeInTheDocument();
     expect(await screen.findByText("••ab12")).toBeInTheDocument();
     expect(screen.getByText(/No suggestions yet/)).toBeInTheDocument();
     expect(screen.queryByText("Ondo Perps: coming soon")).toBeNull();
@@ -232,11 +238,29 @@ describe("Hedge on Ondo Perps (#734)", () => {
         expect(dry?.body).toMatchObject({
           strategy: "hedge",
           venue: "ondo",
-          config: { venue: "ondo", marketA: "NVDA-USD.P", marketB: "AAPL-USD.P" },
+          config: {
+            venue: "ondo",
+            marketA: "NVDA-USD.P",
+            marketB: "AAPL-USD.P",
+            sides: "random",
+          },
         });
       },
       { timeout: 3000 },
     );
+  });
+
+  it("back on SoDEX, Follow funding is offered again", async () => {
+    page.ondoTeam = true;
+    page.pairs = PAIRS;
+    page.ondoPairs = ONDO_PAIRS;
+    const user = userEvent.setup();
+    wrap(<HedgeCreate />);
+    await screen.findByText("Moved together 91% of the time · last 30 days, 1h candles");
+    await user.click(screen.getByRole("radio", { name: "Ondo Perps" }));
+    await user.click(screen.getByRole("radio", { name: "SoDEX" }));
+    expect(screen.getByRole("radio", { name: "Follow funding" })).toBeEnabled();
+    expect(screen.queryByText("Follow funding: not available on Ondo Perps yet.")).toBeNull();
   });
 
   it("keeps Ondo Perps locked when Ondo is off for the team", async () => {

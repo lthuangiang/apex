@@ -73,7 +73,12 @@ export function HedgeCreate({
   const names = useMarketNames();
   const sodexRate = useBuilderFeeRate(Strategy.hedge);
   const features = useFeatures();
-  const [values, setValues] = useState<HedgeFormValues>(() => draft?.values ?? emptyHedgeValues());
+  const [values, setValues] = useState<HedgeFormValues>(() =>
+    // Draft Ondo lưu trước #734 có thể là Follow funding: Ondo chưa có funding nên mở lại với Random.
+    draft?.values.venue === "ondo" && draft.values.sides === "funding"
+      ? { ...draft.values, sides: "random" }
+      : (draft?.values ?? emptyHedgeValues()),
+  );
   // Ondo Perps (#734, DEC-438): chỉ khi team bật `ondoTeam` (ONDO_ENABLED); draft Ondo đã lưu thì luôn hiện. Bot Ondo dùng key
   // Ondo của team, không builder fee (DEC-421 mục 5).
   const ondo = values.venue === "ondo";

@@ -126,8 +126,15 @@ function ModeCard({
               { value: "ondo", label: tv("ondo"), disabled: !ondoAvailable },
             ]}
             onValueChange={(v) => {
-              // Tên market khác nhau giữa hai sàn: đổi sàn thì bỏ cặp đang chọn.
-              if (v !== values.venue) onChange({ venue: v, marketA: "", marketB: "" });
+              // Tên market khác nhau giữa hai sàn: đổi sàn thì bỏ cặp đang chọn. Ondo chưa có funding (#734, quy tắc 1.8):
+              // Follow funding khoá, đang chọn thì chuyển sang Random.
+              if (v !== values.venue)
+                onChange({
+                  venue: v,
+                  marketA: "",
+                  marketB: "",
+                  ...(v === "ondo" && values.sides === "funding" ? { sides: "random" } : {}),
+                });
             }}
           />
           {ondoAvailable ? null : <ComingSoonChip label={t("ondoSoon")} />}
@@ -277,7 +284,7 @@ function ModeCard({
           disabled={disabled}
           className="self-start"
           options={[
-            { value: "funding", label: t("sides.funding") },
+            { value: "funding", label: t("sides.funding"), disabled: values.venue === "ondo" },
             { value: "random", label: t("sides.random") },
             { value: "fixed", label: t("sides.fixed") },
           ]}
@@ -286,6 +293,7 @@ function ModeCard({
           }}
         />
       </div>
+      {values.venue === "ondo" ? <p className={NOTE}>{t("sides.fundingOndo")}</p> : null}
       <p className={NOTE}>{t.rich("sides.note", { b: (chunks: ReactNode) => <b>{chunks}</b> })}</p>
       <p
         role="note"
