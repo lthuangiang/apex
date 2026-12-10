@@ -599,6 +599,19 @@ export class HttpGateway implements Gateway {
       }));
   }
 
+  async openOrdersOf(
+    account: AccountRef,
+    q: { market: string; engine: "spot" | "perps" },
+    opts?: ReadOptions,
+  ): Promise<{ clOrdID: string; market: string; engine: "spot" | "perps" }[]> {
+    refuseRoute(account);
+    const rows = await this.#readsFor(opts).getOpenOrders(q.engine, account.address, {
+      accountID: account.sodexAccountId,
+      symbol: q.market,
+    });
+    return rows.map((o) => ({ clOrdID: o.clOrdID, market: o.symbol, engine: q.engine }));
+  }
+
   async lookup(
     account: AccountRef,
     o: { clOrdID: string; market: string; engine: "spot" | "perps" },
