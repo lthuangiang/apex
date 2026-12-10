@@ -309,10 +309,37 @@ export function opensPosition(
   return dec(reducing).add(o.quantity).gt(pos.abs());
 }
 
+/**
+ * Leg của bot Hedge (#712) giao dịch `market`, kèm sổ cái của leg; `undefined` khi state không phải của Hedge. Leg A
+ * thắng khi hai leg cùng market (không xảy ra với one_exchange: API bắt hai market khác nhau).
+ */
+function hedgeLegOf(
+  state: object,
+  market: string,
+): { leg: "A" | "B" | null; ledger: Ledger | undefined } | undefined {
+  const s = state as { legMarkets?: Record<string, string>; ledgers?: Record<string, Ledger> };
+  if (typeof s.legMarkets !== "object" || s.legMarkets === null) return undefined;
+  const leg = s.legMarkets.A === market ? "A" : s.legMarkets.B === market ? "B" : null;
+  return { leg, ledger: leg === null ? undefined : s.ledgers?.[leg] };
+}
+
+/** Hai market Perps của bot Hedge one_exchange (leg A rồi leg B), từ config; thiếu thì bỏ. */
+function hedgeMarketsOf(config: unknown): string[] {
+  const c = (config ?? {}) as { marketA?: unknown; marketB?: unknown; mode?: unknown };
+  const out: string[] = [];
+  if (typeof c.marketA === "string" && c.marketA !== "") out.push(c.marketA);
+  if (c.mode !== "two_exchanges" && typeof c.marketB === "string" && c.marketB !== "")
+    out.push(c.marketB);
+  return out;
+}
+
 /** Vị thế (có dấu) của bot trên market / engine theo sổ cái trong state; null khi state không có sổ cái nhận ra được. */
 function positionOf(state: unknown, market: string, engine: "spot" | "perps"): string | null {
   if (typeof state !== "object" || state === null) return null;
   if (isMultiMarketCopyState(state)) return state.markets[market]?.ledger.position ?? null;
+  // Hedge (#712): sổ cái theo leg A / B, `legMarkets` cho biết market của từng leg.
+  const hl = hedgeLegOf(state, market);
+  if (hl !== undefined) return hl.ledger?.position ?? null;
   // Bot `news_signal` (#419 B2): sổ cái theo từng market.
   const ns = (state as { ledgers?: unknown }).ledgers;
   if (typeof ns === "object" && ns !== null && !Array.isArray(ns))
@@ -324,7 +351,9 @@ function positionOf(state: unknown, market: string, engine: "spot" | "perps"): s
  * Chiến lược vẫn theo dõi lệnh sau khi lệnh kết thúc và nhận fill tới muộn (Volume Farm, DEC-87). Fill tìm thấy sau
  * khi đã báo `orderDone` chỉ được đưa cho các chiến lược này; chiến lược khác bị gắn Needs attention.
  */
-const LATE_FILL_STRATEGIES: ReadonlySet<string> = new Set([Strategy.volumeFarm]);
+// Hedge (#712): slice limit bị huỷ khi retry vẫn có thể khớp muộn; chiến lược giữ các lệnh đã kết thúc gần đây để cộng
+// fill đó vào đúng leg (lệch leg còn lại do kiểm tra vị thế thật bắt).
+const LATE_FILL_STRATEGIES: ReadonlySet<string> = new Set([Strategy.volumeFarm, Strategy.hedge]);
 
 /**
  * Kết quả của một lệnh suy từ các trade SoDEX của nó (lệnh không còn trong lệnh mở / lịch sử). `done`: được kết luận lệnh
@@ -850,7 +879,8 @@ function engineOfBot(strategy: string, config: unknown): "spot" | "perps" {
     VOLUME.has(strategy) ||
     strategy === Strategy.adaptiveDca ||
     strategy === Strategy.copyTrade ||
-    strategy === Strategy.newsSignal
+    strategy === Strategy.newsSignal ||
+    strategy === Strategy.hedge
   )
     return "perps";
   if (strategy === Strategy.twap)
@@ -1105,6 +1135,8 @@ const CLOCKED: ReadonlySet<string> = new Set([
   Strategy.copyTrade,
   // Bot `news_signal`: max hold (#419 engine B1), chạy cả khi bot pause / dừng còn lệnh mở (chế độ quản lý).
   Strategy.newsSignal,
+  // Hedge (#712): retry slice chưa khớp, thời gian giữ, huỷ lại lệnh chưa xác nhận.
+  Strategy.hedge,
 ]);
 
 /**
@@ -1121,7 +1153,11 @@ const SNAPSHOT_EVERY_MS: Readonly<Record<string, number>> = {
 /** Chiến lược nhận kèm đỉnh sổ lệnh của mọi market nó dùng với `timer`, và chu kỳ gửi (Rebalancing: IOC theo ask / bid). */
 const BOOKS_EVERY_MS: Readonly<Record<string, number>> = {
   [Strategy.rebalancing]: 60_000,
+  // Hedge (#712): giá limit của slice đặt theo bid / ask của hai market Perps.
+  [Strategy.hedge]: 3_000,
 };
+/** Engine của sổ lệnh đọc cho `BOOKS_EVERY_MS` (Rebalancing chỉ có market Spot). */
+const BOOKS_ENGINE: Readonly<Record<string, "spot" | "perps">> = { [Strategy.hedge]: "perps" };
 /** Đỉnh sổ lệnh đọc gần đây được dùng chung cho mọi bot cùng market trong chừng này. */
 const BOOK_CACHE_MS = 3_000;
 /**
@@ -2314,9 +2350,9 @@ export class Engine {
     }
     this.#booksFed.set(r.botId, at);
     const books: Record<string, BookTop | null> = {};
-    // Rebalancing chỉ có market Spot.
     const markets = this.#marketsOf(r.market, r.config);
-    for (const m of markets) books[m] = await this.#bookTop(m, at, "spot");
+    const booksEngine = BOOKS_ENGINE[r.strategy] ?? "spot";
+    for (const m of markets) books[m] = await this.#bookTop(m, at, booksEngine);
     if (!this.#sellingStop(r)) {
       await this.#feed(r, { type: "timer", at, books });
       return;
@@ -3015,6 +3051,29 @@ export class Engine {
               ...state.markets,
               [o.market]: { ...slot, ledger: applyFill(slot.ledger, o.side, price, delta, fee) },
             },
+          },
+          updatedAt: new Date(now),
+        })
+        .where(eq(botRuntime.botId, o.botId));
+      return;
+    }
+    const hl = hedgeLegOf(state, o.market);
+    if (hl !== undefined) {
+      // Hedge (#712): sổ cái của leg giao dịch market của lệnh, cộng cả khối lượng của phiên.
+      if (hl.leg === null || hl.ledger === undefined) return;
+      const ledgers = (state as { ledgers: Record<string, Ledger> }).ledgers;
+      await tx
+        .update(botRuntime)
+        .set({
+          state: {
+            ...state,
+            ledgers: {
+              ...ledgers,
+              [hl.leg]: applyFill(hl.ledger, o.side, price, delta, fee),
+            },
+            ...(typeof state.volume === "string"
+              ? { volume: dec(state.volume).add(delta.mul(price)).toString() }
+              : {}),
           },
           updatedAt: new Date(now),
         })
@@ -4445,6 +4504,9 @@ export class Engine {
     const c = config as {
       spotMarket?: string;
       perpMarket?: string;
+      /** Hedge (#712): hai market Perps (one_exchange). */
+      marketA?: string;
+      marketB?: string;
       /** Rebalancing: mảng `{ market }`; `news_signal`: phạm vi Markets (object, bỏ qua). */
       assets?: unknown;
     };
@@ -4455,6 +4517,8 @@ export class Engine {
     for (const m of copyMarkets(config as Record<string, unknown>)) out.add(m);
     if (c.spotMarket !== undefined) out.add(c.spotMarket);
     if (c.perpMarket !== undefined) out.add(c.perpMarket);
+    if (typeof c.marketA === "string" && c.marketA !== "") out.add(c.marketA);
+    if (typeof c.marketB === "string" && c.marketB !== "") out.add(c.marketB);
     for (const a of Array.isArray(c.assets) ? (c.assets as { market?: string }[]) : [])
       if (a.market !== undefined) out.add(a.market);
     return [...out];
@@ -6552,6 +6616,42 @@ export class Engine {
       }
       close = false;
     }
+    if (r.strategy === Strategy.hedge) {
+      // Hedge (#712): đóng từng leg theo vị thế THẬT trên SoDEX (không theo sổ cái: fill tới muộn / lệch leg). Đọc lỗi:
+      // giữ `stopping`, nhịp sau đọc lại, không bao giờ đóng mù (quy tắc 1.7).
+      if (close) {
+        const sizes = await this.#hedgeCloseSizes(r);
+        if (sizes === null) {
+          if (reason !== null) await this.#haltToStopping(r, reason, close);
+          return;
+        }
+        const closes: StrategyAction[] = sizes.flatMap(({ leg, market, size }) =>
+          dec(size).isZero()
+            ? []
+            : [
+                {
+                  type: "place" as const,
+                  order: {
+                    clOrdID: clOrdId(r.botId, r.version, `close:${leg}`),
+                    market,
+                    engine: "perps" as const,
+                    side: dec(size).isPositive() ? ("sell" as const) : ("buy" as const),
+                    type: "market" as const,
+                    quantity: dec(size).abs().toString(),
+                    timeInForce: "IOC" as const,
+                    reduceOnly: true,
+                    tag: "close",
+                  },
+                },
+              ],
+        );
+        if (!(await this.#sendCloses(r, closes))) {
+          await this.#closeNotSent(r, reason);
+          return;
+        }
+      }
+      close = false;
+    }
     // Bot Ondo (DEC-432): lần quét cuối lệnh mở của bot trên sàn TRƯỚC lệnh đóng. Còn lệnh của bot nằm sổ thì huỷ và giữ
     // `stopping` (lần sau đọc lại); lệnh đóng chỉ đi khi sổ đã sạch, để không lệnh nào khớp sau lệnh đóng và mở lại vị thế
     // (lệnh đóng có clOrdID tất định nên không gửi được lần hai). Đọc lỗi: giữ `stopping`, không đoán.
@@ -6890,8 +6990,86 @@ export class Engine {
     });
   }
 
+  /**
+   * Khối lượng đóng từng leg của bot Hedge khi Stop (#712): vị thế thật trên SoDEX của market đó khi bot là bot thật duy
+   * nhất của account giữ market này; có bot khác cùng market thì vị thế thật không chia được, dùng sổ cái của leg (ghi
+   * warn). Bot paper dùng sổ cái. Null khi đọc lỗi (caller giữ `stopping`).
+   */
+  async #hedgeCloseSizes(
+    r: Runner,
+  ): Promise<{ leg: "A" | "B"; market: string; size: string }[] | null> {
+    const legs = hedgeMarketsOf(r.config).map((market, i) => ({
+      leg: i === 0 ? ("A" as const) : ("B" as const),
+      market,
+      ledger: positionOf(r.state, market, "perps") ?? "0",
+    }));
+    if (r.paper) return legs.map(({ leg, market, ledger }) => ({ leg, market, size: ledger }));
+    let positions: Map<string, { size: string; entryPrice: string }>;
+    try {
+      positions = await r.gateway.readPositions(r.account, { urgent: true });
+    } catch (error) {
+      if (error instanceof FencedError) throw error;
+      this.#d.log.warn(
+        { err: error, botId: r.botId },
+        "could not read the SoDEX positions on stop; the hedge bot stays stopping and reads again",
+      );
+      return null;
+    }
+    const shared = await this.#sharedMarkets(
+      r,
+      legs.map((l) => l.market),
+    );
+    return legs.map(({ leg, market, ledger }) => {
+      const real = positions.get(market)?.size ?? "0";
+      if (shared.has(market)) {
+        this.#d.log.warn(
+          { botId: r.botId, market, real, ledger },
+          "hedge stop closes the bot ledger: another bot of this account trades the same market",
+        );
+        return { leg, market, size: ledger };
+      }
+      if (!dec(real).eq(ledger))
+        this.#d.log.warn(
+          { botId: r.botId, market, real, ledger },
+          "hedge stop closes the real SoDEX position, which differs from the bot ledger",
+        );
+      return { leg, market, size: real };
+    });
+  }
+
+  /** Market trong `markets` mà một bot thật khác của cùng account (còn chạy hoặc pause) cũng giữ vị thế. */
+  async #sharedMarkets(r: Runner, markets: string[]): Promise<Set<string>> {
+    const rows = await this.#d.db
+      .select({
+        strategy: bots.strategy,
+        market: bots.market,
+        engine: bots.engine,
+        config: botVersions.config,
+      })
+      .from(bots)
+      .leftJoin(botVersions, eq(botVersions.id, bots.activeVersionId))
+      .where(
+        and(
+          eq(bots.sodexAccountId, r.account.id),
+          ne(bots.id, r.botId),
+          eq(bots.mode, "live"),
+          inArray(bots.state, [...ENGINE_ACTIVE_STATES, BotState.paused, BotState.stopping]),
+        ),
+      );
+    const out = new Set<string>();
+    for (const b of rows)
+      for (const m of this.#perpMarketsOf(b.strategy, b.market, b.engine, b.config))
+        if (markets.includes(m)) out.add(m);
+    return out;
+  }
+
   /** Bot còn vị thế theo sổ cái (cùng nguồn với lệnh đóng khi Stop). */
   #hasPosition(r: Runner): boolean {
+    if (r.strategy === Strategy.hedge)
+      return hedgeMarketsOf(r.config).some((m) => {
+        const p = positionOf(r.state, m, "perps");
+        return p !== null && !dec(p).isZero();
+      });
     if (r.strategy === Strategy.copyTrade)
       return Object.values(
         copyPositions(normalizeCopyState(r.config as CopyTradeConfig, r.state)),
@@ -8353,6 +8531,7 @@ export class Engine {
     if (strategy === Strategy.newsSignal) return [];
     const c = (config ?? {}) as Record<string, unknown>;
     if (typeof c.perpMarket === "string") return [c.perpMarket];
+    if (strategy === Strategy.hedge) return hedgeMarketsOf(c);
     if (strategy === Strategy.copyTrade) return [...new Set([market, ...copyMarkets(c)])];
     return [market];
   }
@@ -8483,7 +8662,8 @@ export class Engine {
         for (const { r, m } of pairs) {
           const p = positions.get(m);
           try {
-            if (r.strategy === Strategy.volumeMaker)
+            // Hedge (#712) tự so hai leg với vị thế thật (pause HEDGE_LEGS_MISMATCH), không sửa sổ cái theo SoDEX.
+            if (r.strategy === Strategy.volumeMaker || r.strategy === Strategy.hedge)
               await this.#feed(r, {
                 type: "positionSync",
                 // #497: lúc đưa cho chiến lược (không phải lúc bắt đầu lượt kiểm tra), kèm lúc đọc và lần đọc lịch sử khớp

@@ -112,6 +112,13 @@ import { verifyTwoFactor, type TwoFactorDeps } from "../security/two-factor";
 
 import { assertDepthFits } from "./depth";
 import {
+  assertHedgeAvailable,
+  assertHedgeLocks,
+  assertHedgePhase,
+  hedgeSodexMarkets,
+  type HedgeSwitch,
+} from "./hedge";
+import {
   activeOndoAccount,
   assertNoWeeklyCap,
   assertOndoAvailable,
@@ -157,6 +164,8 @@ export interface BotDeps extends TwoFactorDeps {
   depthCapMarkets?: DepthCapScope;
   /** Bot Ondo Perps của role team (#677, DEC-423). Thiếu = tắt: `venue: "ondo"` trả 404. */
   ondo?: OndoBotDeps | undefined;
+  /** Bot Hedge của role team (DEC-433): `HEDGE_ENABLED`. Thiếu = tắt: chiến lược `hedge` trả 404. */
+  hedgeEnabled?: HedgeSwitch;
 }
 
 /** Admin đã bật bot khối lượng cho tài khoản này chưa (Users › Volume bots, DEC-80). */
@@ -214,7 +223,13 @@ export async function assertStrategyAvailable(
   db: Db,
   userId: string,
   strategy: string,
+  /** Công tắc Hedge (DEC-433); thiếu = tắt. */
+  hedgeEnabled?: HedgeSwitch,
 ): Promise<void> {
+  if (strategy === Strategy.hedge) {
+    await assertHedgeAvailable(db, hedgeEnabled, userId);
+    return;
+  }
   if (
     (VOLUME_STRATEGIES as readonly string[]).includes(strategy) &&
     !(await volumeBotsOn(db, userId))
@@ -239,9 +254,10 @@ export async function assertStrategyRunnable(
   db: Db,
   userId: string,
   strategy: string,
+  hedgeEnabled?: HedgeSwitch,
 ): Promise<void> {
   try {
-    await assertStrategyAvailable(db, userId, strategy);
+    await assertStrategyAvailable(db, userId, strategy, hedgeEnabled);
   } catch (e) {
     if (e instanceof AppError && e.code === ErrorCode.notFound)
       throw new AppError(
@@ -349,6 +365,8 @@ function heldMarkets(strategy: string, market: string, config: unknown): string[
   const c = (config ?? {}) as Record<string, unknown>;
   const out = new Set<string>([market, ...copyMarkets(c)]);
   if (strategy === Strategy.fundingArb && typeof c.perpMarket === "string") out.add(c.perpMarket);
+  // Hedge (#712): leg B cũng giữ vị thế.
+  for (const m of hedgeSodexMarkets(strategy, c) ?? []) out.add(m);
   return [...out];
 }
 
@@ -528,11 +546,12 @@ async function assertLeverageCap(
 ): Promise<void> {
   if (typeof config.leverage !== "number") return;
   const markets =
-    strategy === Strategy.fundingArb && typeof config.perpMarket === "string"
+    hedgeSodexMarkets(strategy, config) ??
+    (strategy === Strategy.fundingArb && typeof config.perpMarket === "string"
       ? [config.perpMarket]
       : strategy === Strategy.copyTrade
         ? copyMarkets(config)
-        : [config.market];
+        : [config.market]);
   const all = await deps.rest.getPerpsSymbols();
   const symbols = markets.map((m) => all.find((s) => s.name === m));
   if (symbols.some((x) => x === undefined)) {
@@ -721,6 +740,14 @@ export async function botMarks(
 
 /** Market cần giá để tính lãi của bot: `bots.market`, cộng mọi market của bot copy (DEC-163). */
 export function priceMarketsOf(market: string, strategy: string, config: unknown): string[] {
+  // Hedge (DEC-433): hai leg.
+  if (strategy === Strategy.hedge && config !== null && typeof config === "object")
+    return [
+      ...new Set([
+        market,
+        ...(hedgeSodexMarkets(strategy, config as Record<string, unknown>) ?? []),
+      ]),
+    ];
   if (strategy !== Strategy.copyTrade || config === null || typeof config !== "object")
     return [market];
   return [...new Set([market, ...copyMarkets(config as Record<string, unknown>)])];
@@ -850,7 +877,7 @@ export async function createBot(
   body: CreateBotBody,
   ip: string | null,
 ): Promise<BotSummary> {
-  await assertStrategyAvailable(deps.db, userId, body.strategy);
+  await assertStrategyAvailable(deps.db, userId, body.strategy, deps.hedgeEnabled);
   let owner: { venue: Venue; sodexAccountId: string | null; ondoAccountId: string | null };
   let config: Record<string, unknown>;
   if (body.venue === Venue.ondo) {
@@ -866,6 +893,7 @@ export async function createBot(
   } else {
     const a = await account(deps.db, userId);
     config = parseConfig(body.strategy, newBotDefaults(body.strategy, body.config));
+    if (body.strategy === Strategy.hedge) assertHedgePhase(config);
     assertNoWeeklyCap(body.strategy, config);
     assertCopyLeader(body.strategy, config, a.address);
     await assertLeverageCap(deps, a.id, body.strategy, config);
@@ -1442,7 +1470,7 @@ export async function dryRunChecks(
   userId: string,
   body: { strategy: string; config: unknown; venue?: Venue | undefined },
 ): Promise<StartChecks> {
-  await assertStrategyAvailable(deps.db, userId, body.strategy);
+  await assertStrategyAvailable(deps.db, userId, body.strategy, deps.hedgeEnabled);
   if (body.venue === Venue.ondo) {
     // Bot Ondo (#678): cùng kiểm tra với lúc tạo (DEC-423), rồi "Before it starts" của Ondo. Chưa có key thì mục key ✕.
     const ondo = await assertOndoAvailable(deps.db, deps.ondo, userId);
@@ -1456,6 +1484,7 @@ export async function dryRunChecks(
   }
   const a = await account(deps.db, userId);
   const config = parseConfig(body.strategy, newBotDefaults(body.strategy, body.config));
+  if (body.strategy === Strategy.hedge) assertHedgePhase(config);
   assertNoWeeklyCap(body.strategy, config);
   assertCopyLeader(body.strategy, config, a.address);
   return checksFor(deps, userId, a, body.strategy, config);
@@ -1635,6 +1664,27 @@ async function checksFor(
         suggestedCapital: d.suggestedCapital,
       };
     }
+    // Hedge (DEC-433): một phần phải đạt mức tối thiểu ở cả hai market.
+    for (const m of (hedgeSodexMarkets(b.strategy, config) ?? []).filter((x) => x !== req.market)) {
+      const [r2, l2] = await Promise.all([
+        rulesFor(deps, m).catch(() => undefined),
+        deps.lastPrice(m),
+      ]);
+      const ok = r2 !== undefined && l2 !== null && meetsMinSize(b.strategy, config, r2, l2.price);
+      if (!ok && minOk) {
+        minOk = false;
+        if (r2 !== undefined && l2 !== null) {
+          const d = minSizeDetail(b.strategy, config, r2, l2.price);
+          minData = {
+            smallest: d.smallest,
+            required: d.required,
+            capitalField: d.capitalField,
+            suggestedCapital: d.suggestedCapital,
+            market: m,
+          };
+        }
+      }
+    }
   }
 
   const checks = [
@@ -1745,7 +1795,7 @@ export async function startBot(
   }
   const own = await ownBot(deps.db, userId, botId);
   // Team đã tắt chiến lược cho tài khoản: báo rõ, không để bot kẹt Starting (engine không nạp).
-  await assertStrategyRunnable(deps.db, userId, own.strategy);
+  await assertStrategyRunnable(deps.db, userId, own.strategy, deps.hedgeEnabled);
   // Bot Ondo (#677): công tắc + role team, key còn active, market Ondo chưa có bot team khác (kiểm lại dưới khoá).
   if (own.venue === Venue.ondo) await assertOndoRunnable(deps.db, deps.ondo, userId, own);
   // Draft lưu trước khi có quy tắc này vẫn bị chặn lúc Start.
@@ -1810,7 +1860,7 @@ export async function pauseBot(deps: BotDeps, userId: string, botId: string): Pr
 export async function resumeBot(deps: BotDeps, userId: string, botId: string): Promise<BotSummary> {
   const b = await ownBot(deps.db, userId, botId);
   // Team đã tắt chiến lược cho tài khoản: báo rõ, không để bot kẹt Resuming (engine không nạp).
-  await assertStrategyRunnable(deps.db, userId, b.strategy);
+  await assertStrategyRunnable(deps.db, userId, b.strategy, deps.hedgeEnabled);
   if (b.venue === Venue.ondo) {
     // Bot Ondo (#677): key bị xoá (`API_KEY_DELETED`) thì `assertOndoRunnable` báo `ONDO_NOT_CONNECTED`.
     await assertOndoRunnable(deps.db, deps.ondo, userId, b);
@@ -2209,6 +2259,17 @@ export async function checkVersionConfig(
   const config = parseConfig(b.strategy, raw);
   if (b.strategy === Strategy.copyTrade)
     assertCopyLeader(b.strategy, config, (await account(deps.db, userId)).address);
+  // Hedge (DEC-433): role team + công tắc; giai đoạn 1 chỉ `one_exchange` SoDEX; khoá chế độ, sàn và hai market.
+  if (b.strategy === Strategy.hedge) {
+    await assertHedgeAvailable(deps.db, deps.hedgeEnabled, userId);
+    assertHedgePhase(config);
+    const [cur] = await deps.db
+      .select({ config: botVersions.config })
+      .from(botVersions)
+      .where(eq(botVersions.id, b.activeVersionId ?? ""))
+      .limit(1);
+    if (cur !== undefined) assertHedgeLocks(cur.config as Record<string, unknown>, config);
+  }
   // Khoá: strategy, market (SCREENS.md mục 8.4). Copy Trade: khoá cả trader và danh sách market (DEC-163).
   if (b.strategy === Strategy.copyTrade) {
     const [cur] = await deps.db
@@ -2340,9 +2401,10 @@ export async function checkNewBotConfig(
   strategy: string,
   raw: unknown,
 ): Promise<Record<string, unknown>> {
-  await assertStrategyAvailable(deps.db, userId, strategy);
+  await assertStrategyAvailable(deps.db, userId, strategy, deps.hedgeEnabled);
   const a = await account(deps.db, userId);
   const config = parseConfig(strategy, newBotDefaults(strategy, raw));
+  if (strategy === Strategy.hedge) assertHedgePhase(config);
   assertNoWeeklyCap(strategy, config);
   assertCopyLeader(strategy, config, a.address);
   await assertLeverageCap(deps, a.id, strategy, config);

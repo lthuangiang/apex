@@ -150,6 +150,8 @@ export interface AppDeps {
   wealthWatchEnabled?: () => boolean;
   /** #618 / DEC-411: `NEW_LISTINGS_ENABLED` (nhóm thông báo `newListings`). Thiếu = tắt (team vẫn thấy khi US Market bật). */
   newListingsEnabled?: () => boolean;
+  /** DEC-433 (#712): `HEDGE_ENABLED`, chiến lược Hedge cho role team. Thiếu = tắt. */
+  hedgeEnabled?: () => boolean;
   /**
    * #674 (DEC-421): key Ondo Perps cho role team. `enabled` = `ONDO_ENABLED`. Không truyền = tắt: mọi route
    * `/api/v1/team/venues/ondo/key` trả 404.
@@ -265,6 +267,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         request.auth !== null &&
         deps.ondo?.enabled() === true &&
         (await isTeamUser(deps.db, request.auth.userId)),
+      // DEC-433: thẻ Hedge (#713), cùng điều kiện với route tạo bot `hedge`.
+      hedgeTeam:
+        request.auth !== null &&
+        deps.hedgeEnabled?.() === true &&
+        (await isTeamUser(deps.db, request.auth.userId)),
       builderFees,
       mmFee,
     };
@@ -288,6 +295,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     depthCapMarkets,
     newsBotsEnabled,
     ondo: ondoBots,
+    hedgeEnabled: deps.hedgeEnabled,
   });
   const chart = createChartService({
     rest: deps.sodex.rest,

@@ -33,6 +33,7 @@ import type { MmOrderContext } from "@drift/shared/mm-quote";
 import type { SignedWriteClient, SodexRestClient } from "@drift/sodex";
 import {
   clOrdId,
+  clOrdPrefix,
   continueRebalancingRun,
   parseDepthCapMarkets,
   rebalancingSchema,
@@ -13739,5 +13740,167 @@ describe("trading venue (DEC-421, #681)", () => {
       .update(bots)
       .set({ state: "stopped" })
       .where(inArray(bots.id, [sodex.botId, ondoBot.botId, ondoAccount.botId]));
+  });
+});
+
+describe("hedge (#712)", () => {
+  const A = "HGA-USD";
+  const B = "HGB-USD";
+  const hedgeConfig = (over: Record<string, unknown> = {}) => ({
+    mode: "one_exchange",
+    venue: "sodex",
+    marketA: A,
+    marketB: B,
+    sides: "fixed",
+    sizeUsdc: "200",
+    sliceUsdc: "200",
+    leverage: 3,
+    fillRetries: 3,
+    retryWaitSec: 10,
+    maxGapPct: "0.30",
+    slPct: "3",
+    tpPct: "3",
+    holdMinMin: 60,
+    holdMaxMin: 60,
+    maxLossUsdc: "50",
+    marginGuardPct: "40",
+    ...over,
+  });
+  const hedgeEngine = (gw: FakeGateway, id: string) =>
+    new Engine({
+      db,
+      redis: newRedis(),
+      gateway: gw,
+      workerId: id,
+      log,
+      now,
+      leaseTtlMs: 30_000,
+      shards: SHARDS,
+      rules: () => Promise.resolve(rules),
+      feeCheckMs: 0,
+      orderbook: () =>
+        Promise.resolve({ bid: "100", ask: "101", bidNotional: "50000", askNotional: "40000" }),
+    });
+  const mine = (gw: FakeGateway, botId: string) =>
+    gw.received.filter((o) => o.clOrdID.startsWith(clOrdPrefix(botId)));
+  /** Bot Hedge đang chạy, đã vào đủ slice đầu trên cả hai leg (khớp hết). */
+  async function entered(gw: FakeGateway, id: string) {
+    const seeded = await seedBot("running", {
+      strategy: "hedge",
+      market: A,
+      engine: "perps",
+      config: hedgeConfig(),
+    });
+    const e = hedgeEngine(gw, id);
+    await e.tick();
+    await e.onPrice(A, "100", clock);
+    await e.onPrice(B, "100", clock);
+    for (let i = 0; i < 5 && mine(gw, seeded.botId).length < 2; i += 1) {
+      clock += 3_000;
+      await e.tick();
+    }
+    const slices = mine(gw, seeded.botId).filter((o) => /:in1:/.test(o.tag));
+    return { ...seeded, e, slices };
+  }
+  async function stopHedgeBots() {
+    const { eq } = await import("drizzle-orm");
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.strategy, "hedge"));
+  }
+
+  it("sends the first slice on both markets as passive limits with their own clOrdIDs, after isolated leverage on both", async () => {
+    const gw = new FakeGateway();
+    const { botId, e, slices } = await entered(gw, "hedge-slices");
+    expect(slices.map((o) => o.market).sort()).toEqual([A, B]);
+    expect(new Set(slices.map((o) => o.side))).toEqual(new Set(["buy", "sell"]));
+    // Passive: mua ở bid, bán ở ask; khối lượng = slice / giá giữa bid và ask (200 / 100.5, làm tròn xuống bước).
+    expect(
+      slices.map((o) => [o.side, o.type, o.price, o.quantity, o.reduceOnly ?? false]).sort(),
+    ).toEqual(
+      [
+        ["buy", "limit", "100", "1.99", false],
+        ["sell", "limit", "101", "1.99", false],
+      ].sort(),
+    );
+    expect(new Set(slices.map((o) => o.clOrdID)).size).toBe(2);
+    const lev = gw.leverage.filter((l) => l.market === A || l.market === B);
+    expect(lev.map((l) => [l.market, l.leverage, l.marginMode]).sort()).toEqual([
+      [A, 3, "isolated"],
+      [B, 3, "isolated"],
+    ]);
+    expect(lev.every((l) => l.before === 0 || l.before <= gw.received.indexOf(slices[0]!))).toBe(
+      true,
+    );
+    expect((await botState(botId))?.state).toBe("running");
+    await e.stop();
+    await stopHedgeBots();
+  });
+
+  it("puts a stop loss on each leg after the slice fills, and Stop closes both legs by the real SoDEX position", async () => {
+    const { eq } = await import("drizzle-orm");
+    const gw = new FakeGateway();
+    const { botId, accountId, e, slices } = await entered(gw, "hedge-stop");
+    for (const o of slices) {
+      clock += 1;
+      await e.onFill(accountId, o.clOrdID, o.quantity, o.price ?? "100", "0", clock);
+    }
+    const stops = mine(gw, botId).filter((o) => o.tag.endsWith(":sl"));
+    expect(stops.map((o) => o.market).sort()).toEqual([A, B]);
+    expect(stops.every((o) => o.reduceOnly && o.stop !== undefined)).toBe(true);
+    const long = slices.find((o) => o.side === "buy")!;
+    const short = slices.find((o) => o.side === "sell")!;
+    // SoDEX có nhiều hơn sổ cái ở leg long (fill tới muộn chưa vào sổ cái): Stop đóng theo số thật.
+    gw.perpsPositions.set(long.market, { size: "2.5", entryPrice: "100" });
+    gw.perpsPositions.set(short.market, { size: "-2", entryPrice: "100" });
+    // Đọc vị thế lỗi: giữ `stopping`, không gửi lệnh đóng.
+    gw.positionError = new Error("rate limited");
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    clock += 1_000;
+    await e.tick();
+    expect((await botState(botId))?.state).toBe("stopping");
+    expect(mine(gw, botId).filter((o) => o.tag === "close")).toEqual([]);
+    gw.positionError = null;
+    for (let i = 0; i < 4 && (await botState(botId))?.state !== "stopped"; i += 1) {
+      clock += 1_000;
+      await e.tick();
+    }
+    const closes = mine(gw, botId).filter((o) => o.tag === "close");
+    expect(
+      closes.map((o) => [o.market, o.side, o.quantity, o.reduceOnly, o.type]).sort(),
+    ).toEqual(
+      [
+        [long.market, "sell", "2.5", true, "market"],
+        [short.market, "buy", "2", true, "market"],
+      ].sort(),
+    );
+    expect((await botState(botId))?.state).toBe("stopped");
+    await e.stop();
+    await stopHedgeBots();
+  });
+
+  it("pauses with HEDGE_LEGS_MISMATCH when SoDEX shows one leg missing on two position checks, keeping the stop losses", async () => {
+    const gw = new FakeGateway();
+    const { botId, accountId, e, slices } = await entered(gw, "hedge-mismatch");
+    for (const o of slices) {
+      clock += 1;
+      await e.onFill(accountId, o.clOrdID, o.quantity, o.price ?? "100", "0", clock);
+    }
+    const long = slices.find((o) => o.side === "buy")!;
+    gw.perpsPositions.set(long.market, { size: "2", entryPrice: "100" });
+    for (let i = 0; i < 4 && (await botState(botId))?.state !== "paused"; i += 1) {
+      clock += 31_000;
+      await e.tick();
+    }
+    const b = await botState(botId);
+    expect(b?.state).toBe("paused");
+    expect(b?.reasonCode).toBe(ReasonCode.hedgeLegsMismatch);
+    const sl = mine(gw, botId).filter((o) => o.tag.endsWith(":sl"));
+    const slIds = new Set(sl.map((o) => o.clOrdID));
+    const cancelled = (await db.select().from(orders)).filter(
+      (o) => slIds.has(o.clOrdId) && o.status === "cancelled",
+    );
+    expect(sl.length).toBeGreaterThan(0);
+    expect(cancelled).toEqual([]);
+    await e.stop();
+    await stopHedgeBots();
   });
 });
