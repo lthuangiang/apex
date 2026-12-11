@@ -176,8 +176,9 @@ function tradeOf(f: OndoFill): OrderTrade {
 
 /**
  * Lệnh thường → AddOrderReq. GTX = post-only (GTC + `postOnly`). Không bao giờ có `builderCode`.
- * Ondo không nhận post-only kèm `reduceOnly` (`reduce_only_invalid_tif`, DEC-430): lệnh GTX luôn gửi `reduceOnly: false`.
- * Chiến lược đã đặt khối lượng lệnh đóng không quá vị thế; lệnh market / IOC vẫn giữ `reduceOnly`.
+ * Ondo chỉ nhận `reduceOnly` trên lệnh không nằm sổ (`reduce_only_invalid_tif`): lệnh limit GTC và GTX (post-only, DEC-430)
+ * luôn gửi `reduceOnly: false` (#750: phần ra của Hedge là limit GTC reduce-only, Ondo từ chối mọi lần thử). Chiến lược đã
+ * đặt khối lượng lệnh đóng không quá vị thế; lệnh market / IOC vẫn giữ `reduceOnly`.
  */
 export function toOndoOrder(o: OrderIntent): OndoPlaceOrder {
   if (o.type === "market")
@@ -197,7 +198,7 @@ export function toOndoOrder(o: OrderIntent): OndoPlaceOrder {
     size: o.quantity,
     timeInForce: o.timeInForce === "IOC" ? "IOC" : "GTC",
     ...(o.timeInForce === "GTX" ? { postOnly: true } : {}),
-    reduceOnly: o.timeInForce === "GTX" ? false : o.reduceOnly,
+    reduceOnly: o.timeInForce === "IOC" ? o.reduceOnly : false,
     clientOrderId: o.clOrdID,
   };
 }

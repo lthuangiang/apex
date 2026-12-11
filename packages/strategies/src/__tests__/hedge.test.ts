@@ -1187,3 +1187,99 @@ describe("hedge early close when both legs together cover the fees (DEC-441)", (
     ]);
   });
 });
+
+describe("hedge on Ondo: exit limits carry no reduce-only, so a late fill never leaves an opposite position (DEC-443)", () => {
+  const ondoCtx: StepContext = {
+    ...ctx,
+    venueOpts: { venueName: "Ondo Perps", nativeTakeProfit: true, restingReduceOnly: false },
+  };
+  /** Vòng 1 đã vào đủ, đang ra phần 1 (lệnh limit GTC chờ ở cả hai leg). Long A (BTC) 4, short B (ETH) 8. */
+  const exiting = (context: StepContext = ondoCtx) => {
+    const run = new Run(cfg(), initialHedgeState(), context);
+    run.prices(0, "100", "50");
+    const a1 = run.timer(1);
+    run.fill(byTag(a1, "in1:A"), 2);
+    const s2 = run.fill(byTag(a1, "in1:B"), 3);
+    run.fill(byTag(s2, "in2:A"), 4);
+    run.fill(byTag(s2, "in2:B"), 5);
+    run.settle(6);
+    expect(run.state.phase).toBe("holding");
+    const out = run.timer(must(run.state.holdUntil));
+    run.settle(must(run.state.holdUntil) + 1);
+    expect(run.state.phase).toBe("exiting");
+    const outA = byTag(out, "out1:A");
+    const outB = byTag(out, "out1:B");
+    expect([outA.timeInForce, outA.reduceOnly]).toEqual(["GTC", true]);
+    const tpA = must(
+      Object.entries(run.state.orders).find(([, o]) => o.role === "tp" && o.leg === "A"),
+    )[0];
+    return { run, outA, outB, tpA, at: must(run.state.holdUntil) + 10 };
+  };
+
+  it("take profit fills while the exit limit waits: the exit is cancelled before anything else, the other leg closes", () => {
+    const { run, outA, outB, tpA, at } = exiting();
+    // TP gốc của Ondo đóng cả leg A (lệnh huỷ TP lúc bắt đầu ra chưa kịp tới sàn).
+    const hit = run.step({ type: "fill", at, clOrdID: tpA, price: "103", quantity: "4", fee: "0" });
+    const kinds = hit.filter((a) => a.type === "cancel" || a.type === "place").map((a) => a.type);
+    expect(cancels(hit)).toEqual(expect.arrayContaining([outA.clOrdID, outB.clOrdID]));
+    // Huỷ lệnh ra đứng trước mọi lệnh đặt (engine gửi huỷ trước lệnh trong cùng bước).
+    expect(kinds.indexOf("place")).toBeGreaterThan(kinds.lastIndexOf("cancel"));
+    expect(places(hit).map((o) => [o.market, o.type, o.reduceOnly])).toEqual([
+      ["ETH-USD", "market", true],
+    ]);
+    expect(run.state.ledgers.A.position).toBe("0");
+  });
+
+  it("an exit limit that fills after the leg was closed opens nothing silently: closed with reduce-only market + Needs attention", () => {
+    const { run, outA, tpA, at } = exiting();
+    run.step({ type: "fill", at, clOrdID: tpA, price: "103", quantity: "4", fee: "0" });
+    // Sàn đã khớp lệnh ra A (bán 2) trước khi lệnh huỷ tới: sổ cái A thành short 2.
+    const late = run.fill(outA, at + 1, outA.quantity, "103");
+    const fix = places(late);
+    expect(
+      fix.map((o) => [o.market, o.side, o.type, o.timeInForce, o.reduceOnly, o.quantity]),
+    ).toEqual([["BTC-USD", "buy", "market", "IOC", true, outA.quantity]]);
+    expect(late).toContainEqual({ type: "flag", needsAttention: true });
+    expect(logs(late)[0]).toMatch(
+      /^Closed an opposite position on BTC-USD \| Ondo Perps showed BTC-USD/,
+    );
+    // Lệnh sửa khớp: sổ cái về 0, không gửi thêm.
+    const done = run.fill(must(fix[0]), at + 2, outA.quantity, "103");
+    expect(run.state.ledgers.A.position).toBe("0");
+    expect(places(done).filter((o) => o.tag.includes(":fix:"))).toEqual([]);
+  });
+
+  it("a real position the other way (seen on position sync) is closed too; SoDEX legs keep reduce-only and are left alone", () => {
+    const { run, at } = exiting();
+    const out = run.step({
+      type: "positionSync",
+      at,
+      market: "ETH-USD",
+      size: "2",
+      entryPrice: "50",
+    });
+    expect(places(out).map((o) => [o.market, o.side, o.quantity, o.reduceOnly])).toEqual([
+      ["ETH-USD", "sell", "2", true],
+    ]);
+    expect(out).toContainEqual({ type: "flag", needsAttention: true });
+    // Đang có lệnh sửa: lần đọc sau không gửi trùng.
+    const again = run.step({
+      type: "positionSync",
+      at: at + 1,
+      market: "ETH-USD",
+      size: "2",
+      entryPrice: "50",
+    });
+    expect(places(again).filter((o) => o.tag.includes(":fix:"))).toEqual([]);
+
+    const sodex = exiting(ctx);
+    const none = sodex.run.step({
+      type: "positionSync",
+      at,
+      market: "ETH-USD",
+      size: "2",
+      entryPrice: "50",
+    });
+    expect(places(none).filter((o) => o.tag.includes(":fix:"))).toEqual([]);
+  });
+});

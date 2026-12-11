@@ -4,7 +4,12 @@ import { describe, expect, it } from "vitest";
 import {
   HEDGE_PRICE_FRESH_MS,
   HEDGE_VENUE_DOWN_MS,
+  HEDGE_REST_MIN_FAILS,
+  HEDGE_REST_PROBE_MS,
+  hedgeRestFailing,
   hedgeRestFailingSince,
+  noteHedgeRest,
+  type HedgeRestTrack,
   chooseVenueSides,
   gapWaitLog,
   hedgeEntryGate,
@@ -231,36 +236,69 @@ describe("hedge two_exchanges venue down (DEC-439, Q4 / Q5)", () => {
   });
 });
 
-describe("hedge two_exchanges REST down rule (DEC-440, review #738 S4)", () => {
-  it("anchors on the last success and needs failures 30 s after it", () => {
-    expect(hedgeRestFailingSince({ okAt: 1000, firstFailAt: 2000, lastFailAt: 2000 })).toBeNull();
-    expect(
-      hedgeRestFailingSince({
-        okAt: 1000,
-        firstFailAt: 2000,
-        lastFailAt: 1000 + HEDGE_VENUE_DOWN_MS - 1,
-      }),
-    ).toBeNull();
-    expect(
-      hedgeRestFailingSince({
-        okAt: 1000,
-        firstFailAt: 2000,
-        lastFailAt: 1000 + HEDGE_VENUE_DOWN_MS,
-      }),
-    ).toBe(1000);
+describe("hedge two_exchanges REST down rule (DEC-440, DEC-442)", () => {
+  /** Chuỗi kết quả REST `[lúc, ok|fail]` từ trạng thái trống. */
+  const run = (events: readonly (readonly [number, "ok" | "fail"])[]) => {
+    let t: HedgeRestTrack | undefined;
+    for (const [at, o] of events) t = noteHedgeRest(t, o, at);
+    return t ?? { okAt: null, firstFailAt: null, lastFailAt: null, fails: 0 };
+  };
+
+  it("one slow request that times out right after 30 s is a single try and never counts as down (bot 01a26363)", () => {
+    const t = run([
+      [1_000, "ok"],
+      [36_000, "fail"],
+    ]);
+    expect(t.fails).toBe(1);
+    expect(hedgeRestFailing(t)).toBe(true);
+    expect(hedgeRestFailingSince(t)).toBeNull();
   });
 
-  it("clears on a later success and anchors on the first failure when nothing ever succeeded", () => {
+  it("calls failing together within a second are one try", () => {
+    const t = run([
+      [1_000, "ok"],
+      [36_000, "fail"],
+      [36_400, "fail"],
+      [36_900, "fail"],
+    ]);
+    expect(t.fails).toBe(1);
+    expect(hedgeRestFailingSince(t)).toBeNull();
+  });
+
+  it("is down after 30 s with no success and at least 3 separate failed tries", () => {
+    const t = run([
+      [1_000, "ok"],
+      [6_000, "fail"],
+      [11_000, "fail"],
+    ]);
+    expect(hedgeRestFailingSince(t)).toBeNull();
+    // Hai lần thử chưa đủ dù đã qua 30 s.
+    expect(hedgeRestFailingSince({ ...t, lastFailAt: 1_000 + HEDGE_VENUE_DOWN_MS })).toBeNull();
+    const down = noteHedgeRest(t, "fail", 1_000 + HEDGE_VENUE_DOWN_MS);
+    expect(down.fails).toBe(HEDGE_REST_MIN_FAILS);
+    expect(hedgeRestFailingSince(down)).toBe(1_000);
+    // Ba lần thử nhưng lần cuối chưa tới 30 s sau mốc: chưa.
     expect(
-      hedgeRestFailingSince({ okAt: 50_000, firstFailAt: 1000, lastFailAt: 40_000 }),
+      hedgeRestFailingSince(noteHedgeRest(t, "fail", 1_000 + HEDGE_VENUE_DOWN_MS - 1)),
     ).toBeNull();
-    expect(
-      hedgeRestFailingSince({
-        okAt: null,
-        firstFailAt: 5000,
-        lastFailAt: 5000 + HEDGE_VENUE_DOWN_MS,
-      }),
-    ).toBe(5000);
-    expect(hedgeRestFailingSince({ okAt: null, firstFailAt: null, lastFailAt: null })).toBeNull();
+  });
+
+  it("any success clears it, and with no success ever the first failure is the anchor", () => {
+    const failing = run([
+      [6_000, "fail"],
+      [16_000, "fail"],
+      [26_000, "fail"],
+      [36_000, "fail"],
+    ]);
+    expect(hedgeRestFailingSince(failing)).toBe(6_000);
+    const cleared = noteHedgeRest(failing, "ok", 37_000);
+    expect(cleared).toEqual({ okAt: 37_000, firstFailAt: null, lastFailAt: null, fails: 0 });
+    expect(hedgeRestFailing(cleared)).toBe(false);
+    expect(hedgeRestFailingSince(cleared)).toBeNull();
+    expect(hedgeRestFailingSince(run([]))).toBeNull();
+  });
+
+  it("probes every 5 s while failing", () => {
+    expect(HEDGE_REST_PROBE_MS).toBe(5_000);
   });
 });

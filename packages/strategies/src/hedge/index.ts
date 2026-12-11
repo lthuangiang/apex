@@ -73,7 +73,8 @@ export * from "./sides";
 export type HedgePhase =
   "idle" | "entering" | "holding" | "exiting" | "unwinding" | "halted" | "stopped";
 
-type Role = "in" | "out" | "trim" | "sl" | "tp" | "close";
+/** `fix` (DEC-443): lệnh market IOC reduce-only đóng phần vị thế ngược chiều do lệnh ra nằm sổ khớp muộn (Ondo). */
+type Role = "in" | "out" | "trim" | "sl" | "tp" | "close" | "fix";
 
 export interface HedgeOrder {
   leg: HedgeLeg;
@@ -1379,7 +1380,7 @@ function checkMismatch(c: HedgeConfig, prev: HedgeState, ctx: StepContext, at: n
     s.slice !== null ||
     liveIds(s).some((id) => {
       const r = s.orders[id]?.role;
-      return r === "in" || r === "out" || r === "trim" || r === "close";
+      return r === "in" || r === "out" || r === "trim" || r === "close" || r === "fix";
     });
   const minNotional = Decimal.max(
     ctx.rules[mA]?.minNotional ?? "0",
@@ -1442,9 +1443,28 @@ function onFill(
   const ended = wholeLeg(rec)
     ? dec(s.ledgers[rec.leg].position).abs().sub(q).isZero()
     : filled.gte(rec.qty);
+  // Lệnh sửa (DEC-443): chỉ phần sổ cái đang ngược chiều được đóng trong sổ cái; phần còn lại là vị thế ngược chiều sổ cái
+  // không biết (lệnh ra khớp sau khi stop gốc đã đóng cả leg), chỉ tính phí.
+  const flipped = rec.role === "fix" ? flippedQty(s, rec.leg) : null;
+  const toLedger = flipped === null ? q : Decimal.min(q, flipped);
+  const ledger = toLedger.gt(0)
+    ? applyFill(
+        s.ledgers[rec.leg],
+        rec.side,
+        e.price,
+        toLedger,
+        toLedger.lt(q) ? dec(fee).mul(toLedger).div(q).toString() : fee,
+      )
+    : s.ledgers[rec.leg];
+  const extraFee = toLedger.lt(q) ? dec(fee).mul(q.sub(toLedger)).div(q) : new Decimal(0);
   let state: HedgeState = {
     ...s,
-    ledgers: { ...s.ledgers, [rec.leg]: applyFill(s.ledgers[rec.leg], rec.side, e.price, q, fee) },
+    ledgers: {
+      ...s.ledgers,
+      [rec.leg]: extraFee.isZero()
+        ? ledger
+        : { ...ledger, fees: dec(ledger.fees).add(extraFee).toString() },
+    },
     volume: dec(s.volume).add(q.mul(e.price)).toString(),
     orders: {
       ...s.orders,
@@ -1469,9 +1489,86 @@ function onFill(
     const hit = protectionHit(c, state, ctx, rec.leg, rec.role, e.at, wholeLeg(rec));
     if (hit.state.phase === "unwinding") return hit;
   }
+  // DEC-443: lệnh ra nằm sổ (không reduce-only trên Ondo) khớp quá vị thế → sổ cái ngược chiều: đóng ngay phần đó.
+  const flip =
+    rec.role === "fix"
+      ? null
+      : fixFlip(c, state, ctx, rec.leg, dec(state.ledgers[rec.leg].position));
+  if (flip !== null) state = flip.state;
+  const withFlip = (r: R): R =>
+    flip === null ? r : { actions: [...flip.actions, ...r.actions], state: r.state };
   const g = guards(c, state, ctx, e.at);
-  if (g !== null) return g;
-  return ended ? orderEnded(c, state, ctx, e.clOrdID, e.at) : none(state);
+  if (g !== null) return withFlip(g);
+  return withFlip(ended ? orderEnded(c, state, ctx, e.clOrdID, e.at) : none(state));
+}
+
+/** Sàn của market nhận reduce-only trên lệnh limit nằm sổ (SoDEX: có; Ondo: không, DEC-443). */
+function restingReduceOnly(ctx: StepContext, market: string): boolean {
+  return (
+    (ctx.venueOpts?.legs?.[market]?.restingReduceOnly ?? ctx.venueOpts?.restingReduceOnly) !== false
+  );
+}
+
+/** Phần sổ cái của leg đang NGƯỢC chiều của leg trong vòng (0 khi cùng chiều / phẳng / chưa có vòng). */
+function flippedQty(s: HedgeState, leg: HedgeLeg): Decimal {
+  const p = dec(s.ledgers[leg].position);
+  if (s.longLeg === null || p.isZero() || p.isPositive() === isLong(s, leg)) return new Decimal(0);
+  return p.abs();
+}
+
+/**
+ * DEC-443: leg trên sàn không có reduce-only cho lệnh nằm sổ (Ondo) đang có vị thế NGƯỢC chiều của leg (`size` có dấu: sổ
+ * cái sau một fill, hoặc vị thế thật đọc được), do lệnh ra khớp sau khi stop gốc / người dùng đã đóng leg. Đóng phần đó
+ * bằng market IOC reduce-only, bật Needs attention, ghi Decisions. Không im lặng. Đã có lệnh sửa đang sống thì thôi.
+ */
+function fixFlip(
+  c: HedgeConfig,
+  s: HedgeState,
+  ctx: StepContext,
+  leg: HedgeLeg,
+  size: Decimal,
+): R | null {
+  const market = hedgeMarketOf(c, leg);
+  if (restingReduceOnly(ctx, market) || s.longLeg === null || size.isZero()) return null;
+  if (size.isPositive() === isLong(s, leg)) return null;
+  if (Object.values(s.orders).some((o) => !o.ended && o.leg === leg && o.role === "fix"))
+    return null;
+  const rules = ctx.rules[market];
+  const qty = rules === undefined ? size.abs() : dec(roundQty(size.abs(), rules));
+  if (!qty.gt(0)) return null;
+  const side: Side = size.isPositive() ? "sell" : "buy";
+  const named = uniqueTag(s, `hg:${String(s.round)}:fix:${leg}`);
+  const order: OrderIntent = {
+    clOrdID: clOrdId(ctx.botId, ctx.version, named.tag),
+    market,
+    engine: "perps",
+    side,
+    type: "market",
+    quantity: qty.toString(),
+    timeInForce: "IOC",
+    reduceOnly: true,
+    tag: named.tag,
+  };
+  const state = track(named.state, order.clOrdID, {
+    leg,
+    role: "fix",
+    side,
+    qty: qty.toString(),
+    round: s.round,
+  });
+  const word = size.isPositive() ? "long" : "short";
+  return {
+    actions: [
+      { type: "place", order },
+      { type: "flag", needsAttention: true },
+      {
+        type: "log",
+        decision: `Closed an opposite position on ${market}`,
+        why: `${venueName(ctx, market)} showed ${market} ${qty.toString()} ${word}, the other way from this leg: an exit order filled after the leg was already closed. The bot closed it with a reduce-only market order. Please check this leg.`,
+      },
+    ],
+    state,
+  };
 }
 
 /** Một lệnh của bot đã kết thúc (khớp đủ, huỷ xong, bị từ chối): đi bước kế tiếp của pha hiện tại. */
@@ -1694,6 +1791,13 @@ export function stepHedge(c: HedgeConfig, prev: HedgeState, e: StrategyEvent, ct
           [e.market]: { size: e.size, entryPrice: e.entryPrice, at: e.readAt ?? e.at },
         },
       };
+      // DEC-443: vị thế thật ngược chiều leg (Ondo, lệnh ra nằm sổ khớp muộn) → đóng ngay, trước khi so hai leg.
+      const leg = legOfMarket(c, e.market);
+      const flip = leg === null ? null : fixFlip(c, state, ctx, leg, dec(e.size));
+      if (flip !== null) {
+        const r = checkMismatch(c, flip.state, ctx, e.at) ?? none(flip.state);
+        return { actions: [...flip.actions, ...r.actions], state: r.state };
+      }
       return checkMismatch(c, state, ctx, e.at) ?? none(state);
     }
     case "fill":
