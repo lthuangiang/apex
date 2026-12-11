@@ -1439,11 +1439,11 @@ export async function botDetail(deps: BotDeps, userId: string, botId: string): P
     .select({ n: sql<number>`count(*)::int` })
     .from(orders)
     .where(and(eq(orders.botId, botId), inArray(orders.status, ["filled", "partially_filled"])));
-  // BD-05: lệnh bị từ chối trong 24 giờ qua. "Refused by SoDEX" = mọi mã trừ post-only / chặn tự khớp (bình thường) và
+  // BD-05: lệnh bị từ chối trong 24 giờ qua. "Refused by SoDEX" = mọi mã trừ post-only (SoDEX, Ondo) / chặn tự khớp (bình thường) và
   // giới hạn rủi ro của DeskLabs (đếm riêng, không tới SoDEX); mã trống hoặc mã mới cũng tính là bị SoDEX từ chối.
   const [refused] = await deps.db
     .select({
-      n: sql<number>`count(*) filter (where coalesce(${orders.rejectCode}, '') not in (${NORMAL_REJECT_CODES.postOnly}, ${NORMAL_REJECT_CODES.selfTrade}, ${RISK_LIMIT_REJECT_CODE}))::int`,
+      n: sql<number>`count(*) filter (where coalesce(${orders.rejectCode}, '') not in (${NORMAL_REJECT_CODES.postOnly}, ${NORMAL_REJECT_CODES.ondoPostOnly}, ${NORMAL_REJECT_CODES.selfTrade}, ${RISK_LIMIT_REJECT_CODE}))::int`,
       risk: sql<number>`count(*) filter (where ${orders.rejectCode} = ${RISK_LIMIT_REJECT_CODE})::int`,
     })
     .from(orders)

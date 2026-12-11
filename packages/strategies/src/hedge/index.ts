@@ -2,6 +2,7 @@ import {
   dec,
   Decimal,
   HedgeMode,
+  NORMAL_REJECT_CODES,
   ONDO_FEE_PCT,
   oneWayTakerFeeFraction,
   ReasonCode,
@@ -402,6 +403,16 @@ function cancelOrders(s: HedgeState, ids: readonly string[], at: number): R {
   return { actions, state: { ...s, orders } };
 }
 
+/**
+ * DEC-445: lệnh post-only bị từ chối vì sẽ khớp ngay thành taker (SoDEX `PostOnly`, Ondo `post_only_has_match`, bot paper
+ * `POST_ONLY_WOULD_TRADE`). Giá đã chạy, không phải lỗi: đặt lại theo sổ mới trong số lần thử còn lại.
+ */
+const POST_ONLY_REJECTS: readonly string[] = [
+  NORMAL_REJECT_CODES.postOnly,
+  NORMAL_REJECT_CODES.ondoPostOnly,
+  "POST_ONLY_WOULD_TRADE",
+];
+
 /** Giá limit ở phía của mình (mua ở bid, bán ở ask; thiếu sổ thì giá gần nhất), làm tròn không vượt qua sổ. */
 function passivePrice(
   s: HedgeState,
@@ -630,14 +641,20 @@ function sliceRemaining(
   return qty;
 }
 
-function placeTry(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R {
+/**
+ * Một lần thử của phần: lệnh limit post-only (GTX, DEC-445) ở phía của mình cho mỗi leg còn thiếu. `only`: chỉ đặt lại leg
+ * đó (lệnh post-only vừa bị từ chối), lệnh còn sống của leg kia giữ nguyên trong lần thử.
+ */
+function placeTry(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number, only?: HedgeLeg): R {
   const sl = s.slice;
   if (sl === null) return none(s);
   const tries = sl.tries + 1;
   const actions: StrategyAction[] = [];
   let state = s;
-  const ids: string[] = [];
+  const ids: string[] =
+    only === undefined ? [] : sl.orders.filter((id) => s.orders[id]?.ended === false);
   for (const leg of LEGS) {
+    if (only !== undefined && leg !== only) continue;
     const qty = sliceRemaining(c, state, ctx, leg);
     if (qty === null) continue;
     const market = hedgeMarketOf(c, leg);
@@ -660,7 +677,8 @@ function placeTry(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): 
       type: "limit",
       price,
       quantity: qty,
-      timeInForce: "GTC",
+      // DEC-445: post-only. Sổ cũ vượt qua giá thì sàn từ chối thay vì khớp taker (`onReject` đặt lại theo sổ mới).
+      timeInForce: "GTX",
       reduceOnly: sl.dir === "out",
       tag,
     };
@@ -2089,12 +2107,45 @@ function onReject(
       state,
     };
   }
+  // DEC-445: post-only bị từ chối (giá đã chạy): không phải lỗi, không ghi "Order refused". Đặt lại leg đó theo sổ mới ngay
+  // nếu còn lần thử; leg kia còn nằm sổ thì giữ. Hết lần thử thì như lần thử không khớp (luật cũ).
+  if (POST_ONLY_REJECTS.includes(e.code) && (rec.role === "in" || rec.role === "out"))
+    return postOnlyRejected(c, ended, ctx, rec.leg, e.clOrdID, e.at);
   // Lệnh vào / ra một phần bị từ chối: tính như lần thử đó không khớp.
   const r = orderEnded(c, ended, ctx, e.clOrdID, e.at);
   return {
     actions: [{ type: "log", decision: "Order refused", why }, ...r.actions],
     state: r.state,
   };
+}
+
+/**
+ * DEC-445: lệnh post-only của phần bị từ chối. Leg kia còn lệnh sống và còn lần thử: đặt lại riêng leg này theo sổ mới
+ * (tính một lần thử, mốc chờ tính lại từ lần đặt này). Còn lại đi đường thường (`orderEnded`: hết lệnh sống thì lần thử
+ * sau đặt lại cả hai leg theo sổ mới, hết lần thử thì huỷ và đóng phần lệch).
+ */
+function postOnlyRejected(
+  c: HedgeConfig,
+  s: HedgeState,
+  ctx: StepContext,
+  leg: HedgeLeg,
+  id: string,
+  at: number,
+): R {
+  const sl = s.slice;
+  const current =
+    sl !== null &&
+    !sl.cancelling &&
+    !sl.trimming &&
+    sl.orders.includes(id) &&
+    (s.phase === "entering" || s.phase === "exiting");
+  if (!current || sl.tries >= c.fillRetries || sliceRemaining(c, s, ctx, leg) === null)
+    return orderEnded(c, s, ctx, id, at);
+  const live = sl.orders.filter((o) => o !== id && s.orders[o]?.ended === false);
+  if (live.length === 0) return orderEnded(c, s, ctx, id, at);
+  const log = partialLog(c, s, ctx, sl.tries + 1);
+  const next = placeTry(c, prune(s), ctx, at, leg);
+  return { actions: log === null ? next.actions : [log, ...next.actions], state: next.state };
 }
 
 function onResumed(

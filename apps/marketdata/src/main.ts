@@ -47,6 +47,7 @@ import { LiquidationScanner } from "./liquidations";
 import { MmCostCollector } from "./mm-cost";
 import {
   farmBotMarkets,
+  hedgeBotMarkets,
   liveBookPlan,
   mmBotMarkets,
   purgeMmCost,
@@ -511,17 +512,22 @@ async function start() {
    * Volume Farm (DEC-298). Market Volume Farm bị bỏ thì ghi log một lần mỗi khi danh sách đổi.
    */
   const livePlan = async () => {
-    const [mmAll, farmAll] = await Promise.all([mmBotMarkets(db), farmBotMarkets(db)]);
+    const [mmAll, farmAll, hedgeAll] = await Promise.all([
+      mmBotMarkets(db),
+      farmBotMarkets(db),
+      hedgeBotMarkets(db),
+    ]);
     const perps = (xs: readonly string[]) => xs.filter((m) => perpsSymbols.includes(m));
     const mm = perps(mmAll);
-    const plan = liveBookPlan(perps(lastTop), mm, perps(farmAll));
+    // Hedge (DEC-445) dùng chung phần thêm có giới hạn với Volume Farm.
+    const plan = liveBookPlan(perps(lastTop), mm, perps([...farmAll, ...hedgeAll]));
     const key = plan.dropped.join(",");
     if (key !== loggedDropped) {
       loggedDropped = key;
       if (plan.dropped.length > 0)
         log.warn(
           { dropped: plan.dropped },
-          "volume farm markets over the live book cap use the REST book",
+          "volume farm / hedge markets over the live book cap use the REST book",
         );
     }
     return { mm, plan };

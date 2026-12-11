@@ -1,4 +1,4 @@
-import { bots, candles1m, mid1s, mmMarketHourly, type Db } from "@drift/db";
+import { bots, botVersions, candles1m, mid1s, mmMarketHourly, type Db } from "@drift/db";
 import { Decimal, Strategy } from "@drift/shared";
 import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 
@@ -48,6 +48,38 @@ export async function farmBotMarkets(db: Db): Promise<string[]> {
       ),
     );
   return rows.map((r) => r.market);
+}
+
+/**
+ * Market SoDEX của bot Hedge đang chạy hoặc đang pause (DEC-445): lệnh post-only của phần đặt theo sổ WS
+ * (`md.<market>.book`) thay vì sổ REST cache tới 3 s. `one_exchange` trên SoDEX: cả hai market; `two_exchanges`
+ * (`multi`): chỉ leg SoDEX (`bots.market` = `marketA`). Hedge trên Ondo có sổ riêng (ondo-ingest).
+ */
+export async function hedgeBotMarkets(db: Db): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({
+      market: bots.market,
+      venue: bots.venue,
+      marketB: sql<string | null>`${botVersions.config}->>'marketB'`,
+    })
+    .from(bots)
+    .leftJoin(botVersions, eq(botVersions.id, bots.activeVersionId))
+    .where(
+      and(
+        inArray(bots.venue, ["sodex", "multi"]),
+        sql`${bots.strategy} = ${Strategy.hedge}`,
+        inArray(bots.state, ["starting", "running", "resuming", "pausing", "paused"]),
+      ),
+    );
+  return [
+    ...new Set(
+      rows.flatMap((r) =>
+        r.venue === "sodex" && r.marketB !== null && r.marketB !== ""
+          ? [r.market, r.marketB]
+          : [r.market],
+      ),
+    ),
+  ];
 }
 
 /**

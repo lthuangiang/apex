@@ -1009,8 +1009,8 @@ describe("Hedge one_exchange on Ondo (#715)", () => {
       slices.map((o) => [o.side, o.type, o.price, o.timeInForce, o.reduceOnly]).sort(),
     ).toEqual(
       [
-        ["buy", "limit", "99.98", "GTC", false],
-        ["sell", "limit", "100.02", "GTC", false],
+        ["buy", "limit", "99.98", "GTX", false],
+        ["sell", "limit", "100.02", "GTX", false],
       ].sort(),
     );
     // Ondo chỉ có cross: cả hai leg 3× cross trước lệnh đầu.

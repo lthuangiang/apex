@@ -47,8 +47,12 @@ describe("decision outcome (BD-02)", () => {
 });
 
 describe("normal reject codes (BD-05)", () => {
-  it("are SoDEX's post-only cross and self-trade block, nothing else", () => {
-    expect(Object.values(NORMAL_REJECT_CODES).sort()).toEqual(["PostOnly", "SELF_TRADE_BLOCKED"]);
+  it("are the post-only cross (SoDEX, Ondo DEC-445) and SoDEX's self-trade block, nothing else", () => {
+    expect(Object.values(NORMAL_REJECT_CODES).sort()).toEqual([
+      "PostOnly",
+      "SELF_TRADE_BLOCKED",
+      "post_only_has_match",
+    ]);
   });
 });
 
