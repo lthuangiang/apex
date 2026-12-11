@@ -1,13 +1,16 @@
 "use client";
 
 import type { HedgePairs, HedgeTwoMarkets } from "@drift/shared";
-import { ComingSoonChip, cx, Field, inputClassName, SegmentedControl, Select } from "@drift/ui";
+import { ComingSoonChip, cx, Field, inputClassName, SegmentedControl } from "@drift/ui";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 
+import { formatAmount, stepDecimals } from "@/lib/format";
 import { useMarketNames } from "@/lib/markets";
 
+import { Picker } from "../../bots/components/picker";
+import { useOndoMarkets } from "../../bots/ondo";
 import {
   fundingText,
   nextLongLeg,
@@ -16,6 +19,7 @@ import {
   type HedgeFormValues,
   type HedgeParseText,
 } from "../form";
+import { hedgeOneItems } from "../pickers";
 
 import { TwoMarket } from "./hedge-two";
 
@@ -50,9 +54,11 @@ export interface HedgeFieldsProps {
 /** Câu lỗi i18n cho `parseHedge`. */
 export function useHedgeParseText(): HedgeParseText {
   const t = useTranslations("hedge.form");
+  const tb = useTranslations("createBot.errors");
   const names = useMarketNames();
   return {
     required: t("required"),
+    invalid: tb("fieldRequired"),
     leverageMax: (max, market) => t("leverageMax", { max, market: names.market(market) }),
   };
 }
@@ -209,6 +215,48 @@ function OneExchange({
   const names = useMarketNames();
   const locked = setupLocked || disabled;
   const markets = pairs?.markets ?? [];
+  const tp = useTranslations("createBot.marketPicker");
+  const tOndo = useTranslations("createBot.ondoMarkets");
+  // Ondo Perps: market đã có bot team giữ hoặc bị Ondo tắt thì khoá kèm lý do (như OndoMarketPicker, DEC-423 mục 6).
+  const ondo = useOndoMarkets(values.venue === "ondo" && !locked);
+  const marketNames = markets.map((m) => m.market).join(",");
+  const [itemsA, itemsB] = useMemo(() => {
+    const list = marketNames === "" ? [] : marketNames.split(",");
+    const ondoOf = (m: string) => ondo.data?.items.find((x) => x.market === m);
+    const labels = (other: string, otherLabel: string) => ({
+      popular: tp("popular"),
+      all: tp("quote", { quote: "USD" }),
+      name: (m: string) => names.market(m),
+      price: (m: string) => {
+        if (values.venue === "ondo") {
+          const o = ondoOf(m);
+          return o?.last == null
+            ? undefined
+            : formatAmount(o.last, o.tickSize == null ? null : stepDecimals(o.tickSize))?.text;
+        }
+        const last = names.info(m)?.last ?? null;
+        return last === null ? undefined : formatAmount(last, names.priceDigits(m))?.text;
+      },
+      lock: (m: string) => {
+        // Hai leg phải là hai market khác nhau: market của ô kia khoá, chữ phụ là tên ô đó ("Market A").
+        if (m === other) return { reason: otherLabel };
+        if (values.venue !== "ondo") return undefined;
+        const o = ondoOf(m);
+        if (o === undefined) return undefined;
+        if (o.takenBy !== null)
+          return {
+            reason: o.takenBy.mine
+              ? tOndo("takenMine", { name: o.takenBy.name ?? "" })
+              : tOndo("takenTeammate"),
+          };
+        return o.disabled ? { reason: undefined } : undefined;
+      },
+    });
+    return [
+      hedgeOneItems(list, values.marketA, labels(values.marketB, t("marketB"))),
+      hedgeOneItems(list, values.marketB, labels(values.marketA, t("marketA"))),
+    ];
+  }, [marketNames, ondo.data, values.venue, values.marketA, values.marketB, tp, tOndo, t, names]);
   const fundingOf = (m: string) =>
     fundingText(markets.find((x) => x.market === m)?.fundingRate ?? null);
   const picked = (a: string, b: string) =>
@@ -331,32 +379,25 @@ function OneExchange({
         <div className="flex flex-wrap gap-3">
           {(["marketA", "marketB"] as const).map((k) => (
             <div key={k} className="flex min-w-[180px] flex-[1_1_0] flex-col gap-1">
-              <Select
-                aria-label={t(k)}
-                aria-invalid={errors[k] === undefined ? undefined : true}
-                aria-describedby={errors[k] === undefined ? undefined : `hedge-${k}-error`}
-                value={values[k]}
-                disabled={locked || markets.length === 0}
-                onChange={(e) => {
-                  onChange({ [k]: e.target.value });
-                }}
-              >
-                <option value="">{t(k)}</option>
-                {/* Market đã lưu mà không còn trong danh sách vẫn hiện (bot cũ). */}
-                {(markets.some((m) => m.market === values[k]) || values[k] === ""
-                  ? markets.map((m) => m.market)
-                  : [values[k], ...markets.map((m) => m.market)]
-                ).map((m) => (
-                  <option key={m} value={m}>
-                    {t("marketOption", { label: t(k), market: names.market(m) })}
-                  </option>
-                ))}
-              </Select>
-              {errors[k] === undefined ? null : (
-                <p id={`hedge-${k}-error`} className="m-0 text-xs font-semibold text-neg-ink">
-                  {errors[k]}
-                </p>
-              )}
+              <Field label={t(k)} {...(errors[k] === undefined ? {} : { error: errors[k] })}>
+                {(p) => (
+                  <Picker
+                    items={k === "marketA" ? itemsA : itemsB}
+                    value={values[k]}
+                    disabled={locked || markets.length === 0}
+                    inputProps={{ ...p, name: k }}
+                    placeholder={tp("placeholder")}
+                    loading={pairsState === "pending"}
+                    noMatch={(q) => tp("noMatch", { q })}
+                    sheetTitle={tp("sheetTitle")}
+                    // Market đã lưu mà không còn trong danh sách vẫn hiện tên (bot cũ).
+                    selectedLabel={values[k] === "" ? undefined : names.market(values[k])}
+                    onChange={(v) => {
+                      onChange({ [k]: v });
+                    }}
+                  />
+                )}
+              </Field>
             </div>
           ))}
         </div>

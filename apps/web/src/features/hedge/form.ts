@@ -11,6 +11,8 @@ import {
   type HedgeSides,
 } from "@drift/shared";
 
+import { isRawZodMessage } from "../bots/field-errors";
+
 // Logic thuần của form Hedge (S14, DEC-433; bản phác docs/mockups/hedge màn B, C): giá trị form ↔ config, kiểm tra theo
 // `hedgeConfigSchema` của packages/shared, bảng "One round" và chiều của vòng tới. Không I/O.
 
@@ -158,6 +160,8 @@ export type HedgeParse =
 export interface HedgeParseText {
   /** Câu "Required." (i18n). */
   required: string;
+  /** Câu khi ô có chữ nhưng không phải số hợp lệ ("Enter a valid value.", i18n). */
+  invalid: string;
   /** Câu lỗi khi đòn bẩy vượt mức tối đa của một market (i18n). */
   leverageMax: (max: number, market: string) => string;
 }
@@ -188,7 +192,14 @@ export function parseHedge(
     return Object.keys(errors).length === 0 ? { ok: true, config: r.data } : { ok: false, errors };
   for (const i of r.error.issues) {
     const k = String(i.path[0] ?? "");
-    if (k !== "" && errors[k] === undefined) errors[k] = i.message;
+    if (k === "" || errors[k] !== undefined) continue;
+    // Câu mặc định của zod ("Expected a decimal string", "Invalid input: expected number…") không phải câu cho người dùng
+    // (C6): ô trống → "Required.", ô có chữ không phải số → câu chung. Câu của spec ("Allowed 1–20.") giữ nguyên.
+    if (!isRawZodMessage(i.message)) errors[k] = i.message;
+    else {
+      const typed = k in v ? v[k as keyof HedgeFormValues] : "";
+      errors[k] = clean(typed) === "" ? text.required : text.invalid;
+    }
   }
   // `superRefine` của schema chỉ chạy khi các field khác hợp lệ: báo ngay market còn trống.
   if (v.mode === "one_exchange" && v.marketB === "" && errors.marketB === undefined)
