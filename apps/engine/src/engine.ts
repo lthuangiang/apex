@@ -1696,7 +1696,6 @@ export class Engine {
         continue;
       const gateway = r.gateway;
       for (const a of Object.values(r.legAccounts)) {
-        if (a.venue !== Venue.sodex && a.venue !== Venue.ondo) continue;
         if (!hedgeRestFailing(this.#restTrack.get(a.id)) || this.#probing.has(a.id)) continue;
         if (now - (this.#probeAt.get(a.id) ?? -Infinity) < HEDGE_REST_PROBE_MS) continue;
         this.#probing.add(a.id);
