@@ -353,6 +353,10 @@ export async function teamUserBots(deps: TeamDeps, userId: string): Promise<Team
         name: { userText: b.name },
         strategy: b.strategy,
         market: b.market,
+        // S14.1 mục 7 (H6f #731): bot Hedge hai sàn là `multi`, có cả hai account.
+        venue: b.venue,
+        sodexAccountId: b.sodexAccountId,
+        ondoAccountId: b.ondoAccountId,
         mode: b.mode,
         state: b.state,
         reasonCode: b.reasonCode,

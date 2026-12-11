@@ -104,7 +104,8 @@ export async function refreshFeeTiers(
             and(
               eq(bots.userId, userId),
               // Builder fee chỉ có ở SoDEX: bot Ondo (DEC-421) không nhận dòng đổi mức (DEC-424).
-              eq(bots.venue, "sodex"),
+              // Bot Hedge hai sàn (`multi`): leg SoDEX trả builder fee (DEC-433), nên cũng nhận dòng này (H6f #731).
+              inArray(bots.venue, ["sodex", "multi"]),
               eq(bots.strategy, strategy),
               inArray(bots.state, [...ENGINE_ACTIVE_STATES]),
             ),

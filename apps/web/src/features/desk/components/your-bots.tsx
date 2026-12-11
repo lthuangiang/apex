@@ -100,8 +100,8 @@ export function YourBots() {
                 {t(fees ? "fees.title" : "attention.title", { name: bot.name })}
               </h2>
               <span className="flex flex-wrap items-center gap-2">
-                {/* Nhãn sàn chỉ cho bot Ondo (#678); bot SoDEX giữ như cũ. */}
-                {bot.venue === "ondo" ? <VenueChip venue="ondo" /> : null}
+                {/* Nhãn sàn cho bot Ondo (#678) và bot Hedge hai sàn (H6f #731); bot SoDEX giữ như cũ. */}
+                {bot.venue !== "sodex" ? <VenueChip venue={bot.venue} /> : null}
                 <span className="inline-flex h-6 items-center rounded-full bg-warn-bg px-2.5 text-xs font-bold text-warn">
                   {t(fees ? "fees.chip" : "attention.chip")}
                 </span>

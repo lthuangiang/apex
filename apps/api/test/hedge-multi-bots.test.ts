@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { inflateRawSync } from "node:zlib";
 
 import {
+  botDetailSchema,
   botSummarySchema,
   errorResponseSchema,
   hedgeTwoMarketsSchema,
@@ -327,5 +329,154 @@ describe("GET /api/v1/team/hedge/two-markets (H6e #730)", () => {
     await env.pool.query("update users set role = 'user' where id = $1", [userId]);
     const res = await client.request("GET", "/api/v1/team/hedge/two-markets");
     expect(res.statusCode).toBe(404);
+  });
+});
+
+/** Đọc các file của ZIP export (PKZIP tối giản của `lib/zip`: deflate, không data descriptor). */
+function unzip(buf: Buffer): Map<string, string> {
+  const out = new Map<string, string>();
+  let at = 0;
+  while (buf.readUInt32LE(at) === 0x04034b50) {
+    const size = buf.readUInt32LE(at + 18);
+    const nameLen = buf.readUInt16LE(at + 26);
+    const extra = buf.readUInt16LE(at + 28);
+    const name = buf.subarray(at + 30, at + 30 + nameLen).toString("utf8");
+    const start = at + 30 + nameLen + extra;
+    out.set(name, inflateRawSync(buf.subarray(start, start + size)).toString("utf8"));
+    at = start + size;
+  }
+  return out;
+}
+
+// H6f (#731): các đường dùng chung của S14.1 mục 7 với bot `multi` (lệnh leg SoDEX theo account SoDEX, lệnh leg Ondo theo
+// account Ondo).
+describe("Hedge two_exchanges shared paths (H6f #731)", () => {
+  async function multiBot() {
+    const u = await teamUser();
+    const res = await create(u.client, two());
+    expect(res.statusCode).toBe(201);
+    return { ...u, botId: botSummarySchema.parse(res.json()).id };
+  }
+  const order = (
+    botId: string,
+    leg: { sodex: string } | { ondo: string },
+    clOrdId: string,
+    status: string,
+  ) =>
+    env.pool.query<{ id: string }>(
+      `insert into orders (id, bot_id, sodex_account_id, ondo_account_id, cl_ord_id, market, engine, side, type, time_in_force, size, filled_size, status, tag, epoch)
+       values (gen_random_uuid(), $1, $2, $3, $4, $5, 'perps', 'buy', 'limit', 'GTX', '0.002', $6, $7, 'hg:1:in1:A', 1) returning id`,
+      [
+        botId,
+        "sodex" in leg ? leg.sodex : null,
+        "ondo" in leg ? leg.ondo : null,
+        clOrdId,
+        "sodex" in leg ? "BTC-USD" : ONDO,
+        status === "filled" ? "0.002" : "0",
+        status,
+      ],
+    );
+
+  it("archive is refused while an order is still open on either exchange", async () => {
+    const { client, botId, ondoId } = await multiBot();
+    await env.pool.query("update bots set state = 'stopped' where id = $1", [botId]);
+    const cl = `hg-${randomUUID().slice(0, 8)}`;
+    await order(botId, { ondo: ondoId }, cl, "open");
+    const archive = () => client.request("POST", `/api/v1/bots/${botId}/actions/archive`);
+    const refused = await archive();
+    expect(refused.statusCode).toBe(409);
+    expect(errorOf(refused.body).details).toMatchObject({ reason: "open_orders" });
+    await env.pool.query("update orders set status = 'cancelled' where cl_ord_id = $1", [cl]);
+    expect((await archive()).statusCode).toBe(202);
+  });
+
+  it("decision outcomes find the orders of both legs", async () => {
+    const { client, botId, sodexId, ondoId } = await multiBot();
+    const tag = randomUUID().slice(0, 8);
+    await order(botId, { sodex: sodexId }, `a-${tag}`, "filled");
+    await order(botId, { ondo: ondoId }, `b-${tag}`, "filled");
+    for (const [name, id] of [
+      ["Slice A placed", `a-${tag}`],
+      ["Slice B placed", `b-${tag}`],
+    ] as const)
+      await env.pool.query(
+        "insert into bot_events (id, bot_id, type, decision, payload, occurred_at) values (gen_random_uuid(), $1, 'decision', $2, $3, $4)",
+        [botId, name, JSON.stringify({ orders: [id] }), env.clock.now],
+      );
+    const detail = botDetailSchema.parse(
+      (await client.request("GET", `/api/v1/bots/${botId}`)).json(),
+    );
+    const outcome = (d: string) => detail.events.find((e) => e.decision === d)?.outcome;
+    expect(outcome("Slice A placed")).toBe("filled");
+    expect(outcome("Slice B placed")).toBe("filled");
+  });
+
+  it("export names the exchange of every order and fill", async () => {
+    const { client, botId, sodexId, ondoId } = await multiBot();
+    const tag = randomUUID().slice(0, 8);
+    const { rows: a } = await order(botId, { sodex: sodexId }, `a-${tag}`, "filled");
+    const { rows: b } = await order(botId, { ondo: ondoId }, `b-${tag}`, "filled");
+    await env.pool.query(
+      "insert into fills (id, order_id, sodex_trade_id, price, size, fee, builder_fee, is_maker, filled_at) values (gen_random_uuid(), $1, $2, '100000', '0.002', '0.02', '0.02', true, $3)",
+      [a[0]?.id ?? "", Math.floor(Math.random() * 1e12), env.clock.now],
+    );
+    await env.pool.query(
+      "insert into ondo_fills (id, order_id, venue_trade_id, price, size, fee, builder_fee, is_maker, filled_at) values (gen_random_uuid(), $1, $2, '100010', '0.002', '0.04', null, true, $3)",
+      [b[0]?.id ?? "", `o-${tag}`, env.clock.now],
+    );
+    const r = await client.request("GET", `/api/v1/bots/${botId}/export`);
+    expect(r.statusCode).toBe(200);
+    const files = unzip(r.rawPayload);
+    const rowsOf = (name: string) => {
+      const [head = "", ...lines] = (files.get(name) ?? "").trim().split("\n");
+      const cols = head.split(",");
+      return lines.map((l) => {
+        const cells = l.split(",");
+        return Object.fromEntries(cols.map((c, i) => [c, cells[i]]));
+      });
+    };
+    expect(
+      rowsOf("orders.csv")
+        .map((o) => [o.cl_ord_id, o.market, o.venue])
+        .sort(),
+    ).toEqual([
+      [`a-${tag}`, "BTC-USD", "sodex"],
+      [`b-${tag}`, ONDO, "ondo"],
+    ]);
+    expect(
+      rowsOf("fills.csv")
+        .map((f) => [f.market, f.venue])
+        .sort(),
+    ).toEqual([
+      ["BTC-USD", "sodex"],
+      [ONDO, "ondo"],
+    ]);
+  });
+
+  it("a broken Ondo key does not show the SoDEX key as unusable; a broken SoDEX key does (old state counts as SoDEX)", async () => {
+    const { client, botId } = await multiBot();
+    const { rows: v } = await env.pool.query<{ id: string }>(
+      "select active_version_id as id from bots where id = $1",
+      [botId],
+    );
+    await env.pool.query(
+      "update bots set state = 'paused', reason_code = 'API_KEY_UNUSABLE', updated_at = now() + interval '1 minute' where id = $1",
+      [botId],
+    );
+    const keyStatus = async (state: unknown) => {
+      await env.pool.query("delete from bot_runtime where bot_id = $1", [botId]);
+      if (state !== null)
+        await env.pool.query(
+          "insert into bot_runtime (bot_id, version_id, state, epoch) values ($1, $2, $3, 1)",
+          [botId, v[0]?.id ?? "", JSON.stringify(state)],
+        );
+      const res = await client.request("GET", "/api/v1/sodex/connection");
+      return res.json<{ connection: { apiKey: { status: string } | null } }>().connection.apiKey
+        ?.status;
+    };
+    expect(await keyStatus({ keyUnusable: { venue: "ondo" } })).toBe("active");
+    expect(await keyStatus({ keyUnusable: { venue: "sodex" } })).toBe("unusable");
+    expect(await keyStatus({})).toBe("unusable");
+    expect(await keyStatus(null)).toBe("unusable");
   });
 });

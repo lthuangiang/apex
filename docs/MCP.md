@@ -87,7 +87,7 @@ Quy ước chung: input parse bằng zod; tiền, giá, khối lượng là chu�
 |---|---|---|---|
 | `team_find_user` | email hoặc user id hoặc 4 ký tự cuối ví | user id, role, cờ (AI Desk, Volume), trạng thái kết nối SoDEX | `users`, kết nối |
 | `team_connect_attempts` | user id hoặc `attemptId`, khoảng thời gian | các bước `connect_events` (view → connected), lỗi, thiết bị | DEC-114 |
-| `team_user_bots` | user id | bot, trạng thái, reason code, version, lần lỗi gần nhất | `bots`, `bot_versions` |
+| `team_user_bots` | user id | bot, sàn (`sodex` / `ondo` / `multi`) và account của bot, trạng thái, reason code, version, lần lỗi gần nhất | `bots`, `bot_versions` |
 | `team_bot_timeline` | bot id, khoảng thời gian | quyết định, lệnh, lỗi theo thời gian | decisions, orders |
 | `team_unknown_orders` | tuỳ chọn user id | lệnh `unknown` chưa đối soát, tuổi, trạng thái đối soát | jobs đối soát |
 | `team_builder_revenue` | khoảng ngày | `builder_revenue_daily`, chênh lệch, trạng thái | DEC-64 |

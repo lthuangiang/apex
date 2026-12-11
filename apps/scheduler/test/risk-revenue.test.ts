@@ -76,7 +76,36 @@ const rest = (usdc: string) => ({
 
 describe("risk engine", () => {
   it("snapshots equity and pauses running bots once the daily loss limit is reached", async () => {
-    const { accountId, botId } = await seed();
+    const { userId, accountId, botId } = await seed();
+    // Bot Hedge hai sàn (`multi`) trên cùng account SoDEX: bỏ qua giới hạn theo account (S14.1 mục 7, H6f #731).
+    const [oa] = await db
+      .insert(ondoAccounts)
+      .values({
+        userId,
+        environment: "mainnet",
+        keyId: `ondoKeyId_TESTONLY${String(Math.random()).slice(2, 8)}`,
+        secretCiphertext: "vault:v1:test",
+        kmsKeyRef: "vault-transit:drift-ondo",
+        last4: "ONLY",
+        scopes: ["trade"],
+        status: "active",
+        shardSodexAccountId: accountId,
+      })
+      .returning();
+    const [multi] = await db
+      .insert(bots)
+      .values({
+        userId,
+        venue: "multi",
+        sodexAccountId: accountId,
+        ondoAccountId: oa?.id ?? "",
+        strategy: "hedge",
+        market: "ETH-USD",
+        engine: "perps",
+        name: "Hedge",
+        state: "running",
+      })
+      .returning();
     await db
       .insert(riskLimits)
       .values({ sodexAccountId: accountId, dailyLossPct: "3", maxDrawdownPct: "10", enforced: {} });
@@ -95,6 +124,11 @@ describe("risk engine", () => {
     expect(r.paused).toBe(1);
     const [b] = await db.select().from(bots).where(eq(bots.id, botId));
     expect(b).toMatchObject({ state: "paused", reasonCode: "RISK_DAILY_LOSS" });
+    const [m] = await db
+      .select()
+      .from(bots)
+      .where(eq(bots.id, multi?.id ?? ""));
+    expect(m).toMatchObject({ state: "running", reasonCode: null });
     const alerts = await db
       .select()
       .from(riskAlerts)

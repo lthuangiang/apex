@@ -4409,14 +4409,22 @@ export class Engine {
   async #stopGaveUp(r: Runner, detail: string): Promise<void> {
     if (r.stopGaveUp === true) return;
     r.stopGaveUp = true;
-    const ex = exchangeName(r.account);
+    // Bot `multi` (H6f #731): nêu cả hai sàn và market của từng leg, vì một trong hai sàn có thể là nơi chưa xác nhận được.
+    const legs =
+      r.legAccounts === undefined
+        ? [{ market: r.market, account: r.account }]
+        : Object.entries(r.legAccounts).map(([market, account]) => ({ market, account }));
+    const ex = [...new Set(legs.map((l) => exchangeName(l.account)))].join(" and ");
+    const where = legs
+      .map((l) => `${l.market} position on ${exchangeName(l.account)}`)
+      .join(" and ");
     await this.#fenced(r, async (tx) => {
       await tx.update(bots).set({ needsAttention: true }).where(eq(bots.id, r.botId));
       await tx.insert(botEvents).values({
         botId: r.botId,
         type: "error",
         decision: "Couldn't confirm the stop",
-        why: `DeskLabs couldn't confirm that this bot's orders and position on ${ex} are settled (${detail}). Check your open orders and ${r.market} position on ${ex}.`,
+        why: `DeskLabs couldn't confirm that this bot's orders and position on ${ex} are settled (${detail}). Check your open orders and ${where}.`,
         occurredAt: new Date(this.#d.now()),
       });
       await tx.insert(outbox).values(
@@ -7324,7 +7332,13 @@ export class Engine {
   }
 
   /** pause giữ lệnh đang mở (DOMAIN.md mục 7.2). */
-  async #pauseBot(r: Runner, reason: Reason, cause?: string): Promise<void> {
+  async #pauseBot(
+    r: Runner,
+    reason: Reason,
+    cause?: string,
+    /** Trường thêm vào state runtime cùng giao dịch với lần pause (chỉ khi state thật sự đổi). */
+    statePatch?: Record<string, unknown>,
+  ): Promise<void> {
     const changed = await this.#fenced(r, async (tx) => {
       const [b] = await tx
         .select({ state: bots.state })
@@ -7334,6 +7348,13 @@ export class Engine {
       const next = b === undefined ? null : applyReason(b.state, reason);
       if (next === null) return false;
       await tx.update(bots).set({ state: next, reasonCode: reason }).where(eq(bots.id, r.botId));
+      if (statePatch !== undefined) {
+        r.state = { ...(r.state as Record<string, unknown>), ...statePatch };
+        await tx
+          .update(botRuntime)
+          .set({ state: r.state, updatedAt: new Date() })
+          .where(eq(botRuntime.botId, r.botId));
+      }
       await tx.insert(outbox).values({
         topic: `user.${r.account.id}.bot`,
         payload: { botId: r.botId, state: next, reasonCode: reason },
@@ -10524,7 +10545,16 @@ export class Engine {
     for (const r of [...this.#runners.values()].filter(
       (x) => runnerAccounts(x).some((a) => a.id === accountId) && !x.paper,
     )) {
-      await this.#pauseBot(r, reason);
+      // Bot `multi`: ghi key của sàn nào hỏng (H6f #731), để Settings › SoDEX không báo key SoDEX hỏng khi chỉ key Ondo hỏng.
+      const venue = runnerAccounts(r).find((a) => a.id === accountId)?.venue;
+      await this.#pauseBot(
+        r,
+        reason,
+        undefined,
+        reason === ReasonCode.apiKeyUnusable && r.legAccounts !== undefined && venue !== undefined
+          ? { keyUnusable: { venue } }
+          : undefined,
+      );
       count += 1;
     }
     return count;

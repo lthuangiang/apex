@@ -28,8 +28,8 @@ const README = `DeskLabs bot export
 
 configs.csv     Every settings version of the bot (config as JSON).
 events.csv      Decisions & actions: entries, exits with entry/exit price and net, stop moves, skips, pauses.
-orders.csv      Every order the bot sent, with tag, status and SoDEX reject reason.
-fills.csv       Every fill: price, size, fee (builder fee included), builder fee, maker or taker.
+orders.csv      Every order the bot sent, with tag, status, reject reason and exchange (venue).
+fills.csv       Every fill: price, size, fee (builder fee included), builder fee, maker or taker, exchange (venue).
 candles_1m.csv  1-minute candles of the bot's market around its trading period (up to 90 days).
 
 Times are ISO 8601 UTC. No email, user id, SoDEX account or keys are included.
@@ -117,6 +117,8 @@ export async function exportBot(
       "submitted_at",
       "acked_at",
       "created_at",
+      // S14.1 mục 7 (H6f #731): sàn của dòng lệnh; bot Hedge hai sàn có lệnh ở cả hai. Cột cuối để không dời cột cũ.
+      "venue",
     ],
     od.map((o) => [
       botId,
@@ -138,6 +140,7 @@ export async function exportBot(
       o.submittedAt,
       o.ackedAt,
       o.createdAt,
+      o.ondoAccountId === null ? "sodex" : "ondo",
     ]),
   );
 
@@ -153,6 +156,8 @@ export async function exportBot(
       builderFee: venueFills.builderFee,
       isMaker: venueFills.isMaker,
       filledAt: venueFills.filledAt,
+      venue: venueFills.venue,
+      market: orders.market,
     })
     .from(venueFills)
     .innerJoin(orders, eq(orders.id, venueFills.orderId))
@@ -171,6 +176,8 @@ export async function exportBot(
       "builder_fee",
       "is_maker",
       "filled_at",
+      "venue",
+      "market",
     ],
     fl.map((f) => [
       botId,
@@ -184,6 +191,8 @@ export async function exportBot(
       f.builderFee,
       f.isMaker,
       f.filledAt,
+      f.venue,
+      f.market,
     ]),
   );
 

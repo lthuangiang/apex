@@ -1,6 +1,7 @@
 import type { Db, DbTx } from "@drift/db";
 import {
   apiKeys,
+  botRuntime,
   bots,
   builderApprovals,
   sodexAccounts,
@@ -142,12 +143,16 @@ export async function getConnection(deps: SodexDeps, userId: string): Promise<So
       : await deps.db
           .select({ id: bots.id })
           .from(bots)
+          .leftJoin(botRuntime, eq(botRuntime.botId, bots.id))
           .where(
             and(
               eq(bots.sodexAccountId, account.id),
               eq(bots.state, "paused"),
               eq(bots.reasonCode, ReasonCode.apiKeyUnusable),
               gte(bots.updatedAt, key.createdAt),
+              // Bot Hedge hai sàn (`multi`): chỉ tính khi key hỏng là key SoDEX (engine ghi `keyUnusable.venue`, H6f #731).
+              // State ghi trước bản này không có trường đó: tính như cũ.
+              sql`(${bots.venue} <> 'multi' or coalesce(${botRuntime.state} -> 'keyUnusable' ->> 'venue', 'sodex') = 'sodex')`,
             ),
           )
           .limit(1);

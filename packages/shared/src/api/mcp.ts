@@ -125,6 +125,10 @@ export const teamUserBotsSchema = z.object({
       name: userTextSchema,
       strategy: z.string(),
       market: z.string(),
+      /** Sàn của bot; `multi` = Hedge hai sàn (DEC-439), có cả `sodexAccountId` và `ondoAccountId`. */
+      venue: z.enum(["sodex", "ondo", "multi"]),
+      sodexAccountId: uuidSchema.nullable(),
+      ondoAccountId: uuidSchema.nullable(),
       mode: z.enum(["live", "paper"]),
       state: z.string(),
       reasonCode: z.string().nullable(),

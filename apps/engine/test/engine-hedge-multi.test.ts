@@ -20,7 +20,7 @@ import { Redis } from "ioredis";
 import { GenericContainer, type StartedTestContainer } from "testcontainers";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { Engine, type OndoMarketReader } from "../src/engine";
+import { Engine, STOP_GIVE_UP_MS, type OndoMarketReader } from "../src/engine";
 import type {
   AccountRef,
   CancelMarketResult,
@@ -64,6 +64,8 @@ class Recorder<A extends { id: string; venue: string }> {
   positionsError: Error | null = null;
   /** Lỗi khi huỷ (null = huỷ được). */
   cancelError: Error | null = null;
+  /** Approval builder fee mà sàn trả (chỉ SoDEX đọc). */
+  approved = true;
   readonly closeLeaves = new Map<string, string>();
   #n = 0;
   constructor(readonly idOf: (n: number) => bigint | string) {}
@@ -137,7 +139,7 @@ class Recorder<A extends { id: string; venue: string }> {
   }
   builderApproved(a: A): Promise<boolean> {
     this.touch(a);
-    return Promise.resolve(true);
+    return Promise.resolve(this.approved);
   }
 }
 
@@ -612,6 +614,179 @@ describe("Hedge two_exchanges on SoDEX and Ondo (#728)", () => {
     const b = await botOf(botId);
     expect(b?.state).toBe("paused");
     expect(b?.reasonCode).toBe(ReasonCode.hedgeVenueDown);
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+});
+
+/**
+ * H6f (#731): ba kịch bản đầu cuối của S14.1 với hai sàn giả, Postgres + Redis thật: sàn không phản hồi giữa vị thế, Stop
+ * khi account Ondo có vị thế tay trên cùng market, revoke builder fee SoDEX.
+ */
+describe("Hedge two_exchanges scenarios (#731)", () => {
+  const decisions = async (botId: string) =>
+    (
+      await db
+        .select({ decision: botEvents.decision, why: botEvents.why })
+        .from(botEvents)
+        .where(eq(botEvents.botId, botId))
+    ).map((x) => `${x.decision ?? ""} | ${x.why ?? ""}`);
+
+  it("Ondo stops answering mid-position: pauses, keeps SL / TP on both venues, never closes the SoDEX leg, stays paused when Ondo is back", async () => {
+    const { sodex, ondo, md, e, botId, sliceA, sliceB } = await entered();
+    sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
+    ondo.positions.set(ONDO_M, { size: `-${sliceB.quantity}`, entryPrice: "100" });
+    await seconds(e, md, 35);
+    expect((await botOf(botId))?.state).toBe("running");
+    const protA = mine(sodex, botId).filter((o) => o.reduceOnly);
+    const protB = mine(ondo, botId).filter((o) => o.reduceOnly);
+    expect(protA.length).toBeGreaterThan(0);
+    expect(protB.length).toBeGreaterThan(0);
+    const sentA = mine(sodex, botId).length;
+
+    ondo.positionsError = new Error("ETIMEDOUT");
+    for (let i = 0; i < 80 && (await botOf(botId))?.state === "running"; i += 1)
+      await seconds(e, md, 1);
+    const paused = await botOf(botId);
+    expect(paused?.state).toBe("paused");
+    expect(paused?.reasonCode).toBe(ReasonCode.hedgeVenueDown);
+    expect(paused?.needsAttention).toBe(true);
+    // Màn E nêu tên sàn (H6e): state giữ sàn và nguyên nhân.
+    const [rt] = await db
+      .select({ state: botRuntime.state })
+      .from(botRuntime)
+      .where(eq(botRuntime.botId, botId));
+    expect((rt?.state as { venueDown?: unknown }).venueDown).toEqual({
+      venue: "ondo",
+      cause: "rest",
+    });
+    expect(await decisions(botId)).toContainEqual(
+      expect.stringContaining("Ondo Perps didn't answer for"),
+    );
+
+    // Còn pause thêm một phút: không lệnh mới nào ở SoDEX (không đóng leg sống, Q5), SL / TP của cả hai leg không bị huỷ.
+    await seconds(e, md, 60);
+    expect(mine(sodex, botId).length).toBe(sentA);
+    expect(mine(sodex, botId).filter((o) => o.tag === "close")).toEqual([]);
+    for (const o of protA) expect(sodex.cancelled).not.toContain(o.clOrdID);
+    for (const o of protB) expect(ondo.cancelled).not.toContain(o.clOrdID);
+
+    // Ondo trả lời lại: vẫn pause, chỉ Resume bằng tay mới chạy tiếp.
+    ondo.positionsError = null;
+    await seconds(e, md, 40);
+    expect((await botOf(botId))?.state).toBe("paused");
+    expect(mine(sodex, botId).length).toBe(sentA);
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+
+  it("Stop with a manual position on the same Ondo market closes only the bot's part; an opposite manual position leaves the Ondo leg open", async () => {
+    for (const manual of ["same", "opposite"] as const) {
+      const { sodex, ondo, e, botId, sliceA, sliceB } = await entered();
+      sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
+      // Leg Ondo của bot là Short `sliceB.quantity`. Vị thế tay cùng market: Short thêm 5 (cùng chiều) hoặc Long 5 lớn hơn
+      // phần của bot (vị thế thật đảo chiều).
+      ondo.positions.set(ONDO_M, {
+        size:
+          manual === "same"
+            ? `-${(Number(sliceB.quantity) + 5).toString()}`
+            : (5 - Number(sliceB.quantity)).toString(),
+        entryPrice: "100",
+      });
+      await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+      for (let i = 0; i < 16 && (await botOf(botId))?.state !== "stopped"; i += 1) {
+        clock += 6_000;
+        await e.tick();
+      }
+      const closeA = mine(sodex, botId).filter((o) => o.tag === "close");
+      const closeB = mine(ondo, botId).filter((o) => o.tag === "close");
+      expect(closeA.map((o) => [o.market, o.side, o.quantity, o.reduceOnly])).toEqual([
+        [SODEX_M, "sell", sliceA.quantity, true],
+      ]);
+      const b = await botOf(botId);
+      expect(b?.state).toBe("stopped");
+      if (manual === "same") {
+        // Chỉ đóng phần của bot (sổ cái), không đụng 5 của người dùng.
+        expect(closeB.map((o) => [o.market, o.side, o.quantity, o.reduceOnly])).toEqual([
+          [ONDO_M, "buy", sliceB.quantity, true],
+        ]);
+      } else {
+        // Vị thế thật ngược chiều sổ cái: không đóng leg Ondo, Needs attention + Decisions nêu tên sàn của leg (câu của
+        // Stop Hedge, DEC-436 / #712).
+        expect(closeB).toEqual([]);
+        expect(b?.needsAttention).toBe(true);
+        expect(await decisions(botId)).toContainEqual(
+          expect.stringMatching(
+            /^Couldn't close your position \| ETH-USD\.P: the bot's records show -[\d.]+, Ondo Perps shows [\d.]+\./,
+          ),
+        );
+      }
+      await e.stop();
+    }
+  });
+
+  it("Stop that can't read Ondo gives up after STOP_GIVE_UP_MS without closing either leg and names both exchanges", async () => {
+    const { sodex, ondo, e, botId, sliceA } = await entered();
+    sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
+    ondo.positionsError = new Error("ETIMEDOUT");
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    for (let i = 0; i < 4; i += 1) {
+      clock += 6_000;
+      await e.tick();
+    }
+    expect((await botOf(botId))?.state).toBe("stopping");
+    clock += STOP_GIVE_UP_MS;
+    for (let i = 0; i < 4 && (await botOf(botId))?.state === "stopping"; i += 1) {
+      clock += 6_000;
+      await e.tick();
+    }
+    const b = await botOf(botId);
+    expect(b?.state).toBe("stopped");
+    expect(b?.needsAttention).toBe(true);
+    // Không đóng mù một leg khi leg kia không đọc được (S14.1 mục 3.3).
+    expect(mine(sodex, botId).filter((o) => o.tag === "close")).toEqual([]);
+    expect(mine(ondo, botId).filter((o) => o.tag === "close")).toEqual([]);
+    expect(await decisions(botId)).toContainEqual(
+      `Couldn't confirm the stop | DeskLabs couldn't confirm that this bot's orders and position on SoDEX and Ondo Perps are settled (could not read the position). Check your open orders and ${SODEX_M} position on SoDEX and ${ONDO_M} position on Ondo Perps.`,
+    );
+    await e.stop();
+  });
+
+  it("records which exchange's key broke when it pauses with API_KEY_UNUSABLE", async () => {
+    for (const leg of ["ondo", "sodex"] as const) {
+      const { e, botId, sodexId, ondoId } = await entered();
+      await e.pauseAccount(leg === "ondo" ? ondoId : sodexId, ReasonCode.apiKeyUnusable);
+      expect((await botOf(botId))?.reasonCode).toBe(ReasonCode.apiKeyUnusable);
+      const [rt] = await db
+        .select({ state: botRuntime.state })
+        .from(botRuntime)
+        .where(eq(botRuntime.botId, botId));
+      expect((rt?.state as { keyUnusable?: unknown }).keyUnusable).toEqual({ venue: leg });
+      await e.stop();
+      await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+    }
+  });
+
+  it("revoking the SoDEX builder fee pauses the whole multi bot and keeps orders on both venues", async () => {
+    const { sodex, ondo, md, e, botId, sliceA, sliceB } = await entered();
+    sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
+    ondo.positions.set(ONDO_M, { size: `-${sliceB.quantity}`, entryPrice: "100" });
+    await seconds(e, md, 5);
+    expect((await botOf(botId))?.state).toBe("running");
+    const cancelledA = sodex.cancelled.length;
+    const cancelledB = ondo.cancelled.length + ondo.marketsCancelled.length;
+    const sentB = mine(ondo, botId).length;
+    sodex.approved = false;
+    for (let i = 0; i < 10 && (await botOf(botId))?.state === "running"; i += 1)
+      await seconds(e, md, 1);
+    const b = await botOf(botId);
+    expect(b?.state).toBe("paused");
+    expect(b?.reasonCode).toBe(ReasonCode.builderFeeRevoked);
+    // Lệnh đang mở (SL / TP) giữ nguyên ở cả hai sàn; leg Ondo không chạy một mình.
+    await seconds(e, md, 30);
+    expect(sodex.cancelled.length).toBe(cancelledA);
+    expect(ondo.cancelled.length + ondo.marketsCancelled.length).toBe(cancelledB);
+    expect(mine(ondo, botId).length).toBe(sentB);
     await e.stop();
     await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
   });
