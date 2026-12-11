@@ -480,3 +480,61 @@ describe("Hedge two_exchanges shared paths (H6f #731)", () => {
     expect(await keyStatus(null)).toBe("unusable");
   });
 });
+
+// Profit since start của bot Hedge (sau #741): cộng hai leg, mỗi leg theo giá market của leg; leg Ondo đọc giá Ondo.
+describe("Hedge Profit since start", () => {
+  it("adds both legs at each leg's own price; an open leg without a price → null; stopped → settled only", async () => {
+    const { client } = await teamUser();
+    const made = await create(client, two());
+    const botId = botSummarySchema.parse(made.json()).id;
+    const { rows } = await env.pool.query<{ id: string }>(
+      "select active_version_id as id from bots where id = $1",
+      [botId],
+    );
+    const ledger = (position: string, avgCost: string, realized: string, fees: string) => ({
+      position,
+      avgCost,
+      realized,
+      fees,
+      funding: "0",
+      invested: "0",
+    });
+    await env.pool.query(
+      "insert into bot_runtime (bot_id, version_id, state, epoch) values ($1, $2, $3, 1)",
+      [
+        botId,
+        rows[0]?.id ?? "",
+        JSON.stringify({
+          ledgers: {
+            A: ledger("0.01", "100000", "2", "0.5"),
+            B: ledger("-0.01", "100100", "1", "0.7"),
+          },
+          legMarkets: { A: "BTC-USD", B: ONDO },
+        }),
+      ],
+    );
+    await env.pool.query("update bots set state = 'running' where id = $1", [botId]);
+    const net = async () =>
+      botDetailSchema.parse((await client.request("GET", `/api/v1/bots/${botId}`)).json()).bot
+        .netPnl;
+    const listed = async () =>
+      (await client.request("GET", "/api/v1/bots"))
+        .json<{ items: { id: string; netPnl: string | null }[] }>()
+        .items.find((b) => b.id === botId)?.netPnl;
+    const at = env.clock.now.getTime();
+    env.prices.set("BTC-USD", { price: "100500", at });
+    env.prices.delete(`ondo:${ONDO}`);
+    // Leg Ondo đang mở mà không có giá Ondo: không hiện một con số thiếu phần chưa chốt.
+    expect(await net()).toBeNull();
+    // Giá SoDEX trùng tên market không được dùng cho leg Ondo.
+    env.prices.set(ONDO, { price: "1", at });
+    expect(await net()).toBeNull();
+    env.prices.set(`ondo:${ONDO}`, { price: "100300", at });
+    // A: 2 − 0.5 + 0.01 × (100500 − 100000) = 6.5; B: 1 − 0.7 + (−0.01) × (100300 − 100100) = −1.7.
+    expect(Number(await net())).toBeCloseTo(4.8, 8);
+    expect(Number(await listed())).toBeCloseTo(4.8, 8);
+    // Bot đã dừng: chỉ phần đã chốt của hai leg (2 − 0.5 + 1 − 0.7).
+    await env.pool.query("update bots set state = 'stopped' where id = $1", [botId]);
+    expect(Number(await net())).toBeCloseTo(1.8, 8);
+  });
+});

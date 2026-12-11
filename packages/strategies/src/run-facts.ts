@@ -41,7 +41,31 @@ export function settledNet(state: unknown): string | null {
     const t = copyLedgerTotals(state);
     return dec(t.realized).sub(t.fees).sub(t.funding).toString();
   }
+  // Hedge (hai sổ, một mỗi leg): cộng cả hai leg.
+  const hedge = hedgeLegsOf(state);
+  if (hedge !== null)
+    return hedge
+      .reduce((n, { ledger: l }) => n.add(dec(l.realized).sub(l.fees).sub(l.funding)), dec("0"))
+      .toString();
   const l = (state as { ledger?: Ledger } | null)?.ledger;
   if (l === undefined) return null;
   return dec(l.realized).sub(l.fees).sub(l.funding).toString();
+}
+
+/**
+ * Hai leg của state Hedge (`ledgers.A` / `ledgers.B`) kèm market của leg (`legMarkets`, chép từ config; state rất cũ có
+ * thể thiếu → `market` null). Không phải state Hedge → null. Dùng cho Profit since start (api `netOf`) và `settledNet`.
+ */
+export function hedgeLegsOf(state: unknown): { market: string | null; ledger: Ledger }[] | null {
+  if (typeof state !== "object" || state === null) return null;
+  const s = state as { ledgers?: unknown; legMarkets?: unknown };
+  if (typeof s.ledgers !== "object" || s.ledgers === null) return null;
+  const { A, B } = s.ledgers as Partial<Record<"A" | "B", Ledger>>;
+  if (A === undefined || B === undefined) return null;
+  const markets = (s.legMarkets ?? {}) as Partial<Record<"A" | "B", unknown>>;
+  const marketOf = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
+  return [
+    { market: marketOf(markets.A), ledger: A },
+    { market: marketOf(markets.B), ledger: B },
+  ];
 }

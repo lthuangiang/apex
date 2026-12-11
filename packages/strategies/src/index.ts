@@ -50,7 +50,13 @@ export { entryReady, type EntryCondition, type NextCycle, type WaitingInfo } fro
 export { gridPrices, stepCoversFees } from "./common/grid";
 export { gridStopLimits, leverageCapIssue, perpsStopMaxPct } from "./common/perps";
 export { nextRun } from "./recurring-buy/schedule";
-export { botCostPerMillion, farmCostPerMillion, netCostPerMillion, settledNet } from "./run-facts";
+export {
+  botCostPerMillion,
+  farmCostPerMillion,
+  hedgeLegsOf,
+  netCostPerMillion,
+  settledNet,
+} from "./run-facts";
 export {
   applyRebalancingVersion,
   buyPlanProgress,
