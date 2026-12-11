@@ -168,6 +168,12 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
   const mismatch = bot.state === BotState.paused && bot.reasonCode === ReasonCode.hedgeLegsMismatch;
   const venueDown = bot.state === BotState.paused && bot.reasonCode === ReasonCode.hedgeVenueDown;
   const gapWait = bot.state === BotState.running && v.gap?.waiting === true ? v.gap : null;
+  // DEC-444: sàn không phản hồi: bot vẫn running, chờ sàn về rồi tự chạy tiếp (15 phút mới pause).
+  const venueWait = bot.state === BotState.running ? (v.venueWaiting ?? null) : null;
+  const waitedMins =
+    venueWait === null
+      ? null
+      : Math.max(0, Math.floor((now - Date.parse(venueWait.since)) / 60_000));
   // Bot không chạy: giá / funding không cập nhật nữa, nên uPnL, Net, Funding, To liquidation là số tại lần engine ghi cuối.
   const asOf = bot.state !== BotState.running && v.stateAt !== null ? clock(v.stateAt) : null;
 
@@ -190,7 +196,22 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
                 : t("venueDownNamed", { venue: tv(v.venueDown.venue) })}
         </p>
       ) : null}
-      {gapWait === null ? null : (
+      {venueWait === null ? null : (
+        <div
+          role="status"
+          className="flex flex-col gap-1 rounded-[14px] bg-warn-bg px-4 py-3.5 text-[13px] leading-normal font-semibold text-warn"
+        >
+          <b>{t("venueWait.title", { venue: tv(venueWait.venue) })}</b>
+          <span>
+            {t("venueWait.body", {
+              venue: tv(venueWait.venue),
+              time: clock(venueWait.since),
+              mins: waitedMins ?? 0,
+            })}
+          </span>
+        </div>
+      )}
+      {gapWait === null || venueWait !== null ? null : (
         <div
           role="status"
           className="flex flex-col gap-1 rounded-[14px] bg-warn-bg px-4 py-3.5 text-[13px] leading-normal font-semibold text-warn"

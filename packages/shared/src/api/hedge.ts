@@ -170,6 +170,18 @@ export const hedgeViewSchema = z.object({
   venueDown: z
     .object({ venue: z.enum(["sodex", "ondo"]), cause: z.enum(["rest", "price", "ws"]) })
     .nullable(),
+  /**
+   * Chỉ `two_exchanges` (DEC-444): bot vẫn running nhưng đang chờ một sàn không phản hồi (màn D / E "Waiting: {venue} is
+   * not responding."), từ lúc `since` (ISO). null / thiếu khi không chờ.
+   */
+  venueWaiting: z
+    .object({
+      venue: z.enum(["sodex", "ondo"]),
+      cause: z.enum(["rest", "price", "ws"]),
+      since: z.string(),
+    })
+    .nullable()
+    .optional(),
   /** Giữ vòng: lúc bắt đầu giữ và lúc sẽ đóng (ISO); null ngoài lúc giữ. */
   holdStartedAt: z.string().nullable(),
   holdUntil: z.string().nullable(),

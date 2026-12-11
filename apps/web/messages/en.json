@@ -888,7 +888,9 @@
         "hint": "Skips an entry while the spread is wider",
         "how": {
           "intro": "Skips entries while the order book spread is wider than this (in bp, 1 bp = 0.01%).",
-          "steps": ["A wide spread means the market is thin or jumpy, so fills are worse."],
+          "steps": [
+            "A wide spread means the market is thin or jumpy, so fills are worse."
+          ],
           "note": "Raise it for less liquid markets where the spread is normally wider, otherwise the bot may rarely trade."
         }
       },
@@ -3434,7 +3436,9 @@
     "hedge.agent.venueDownPrice",
     "hedge.form.two.usesKey",
     "agent.stopBodyMulti",
-    "createBot.beforeStart.okDetail.risk_limits_bot_only"
+    "createBot.beforeStart.okDetail.risk_limits_bot_only",
+    "hedge.agent.venueWait.title",
+    "hedge.agent.venueWait.body"
   ],
   "beta": {
     "label": "Beta",
@@ -12057,14 +12061,18 @@
       "closesInRange": "closes in {low}–{high} min",
       "closesSoon": "closes any moment",
       "asOf": "as of {time}",
-      "venueDown": "One exchange didn’t answer for 30 s. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
+      "venueDown": "One exchange didn’t answer for 15 min. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
       "gap": {
         "title": "Waiting: prices too far apart.",
         "body": "SoDEX and Ondo Perps are {gap}% apart (limit {limit}%). Usually a stale price on one exchange. The next slice waits until they are closer."
       },
-      "venueDownNamed": "{venue} didn’t answer for 30 s. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
-      "venueDownPrice": "No fresh {venue} price for 30 s. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
-      "venueDownWs": "{venue} dropped the live order connection. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume."
+      "venueDownNamed": "{venue} didn’t answer for 15 min. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
+      "venueDownPrice": "No fresh {venue} price for 15 min. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
+      "venueDownWs": "{venue} dropped the live order connection for 15 min. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
+      "venueWait": {
+        "title": "Waiting: {venue} is not responding.",
+        "body": "Waiting since {time} ({mins, plural, =0 {under 1 min} one {# min} other {# min}}). No new slices; stop loss and take profit stay on each exchange. The bot continues by itself when {venue} is back, or pauses after 15 min."
+      }
     }
   }
 }
