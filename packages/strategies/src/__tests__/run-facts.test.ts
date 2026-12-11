@@ -1,7 +1,7 @@
 import { dec } from "@drift/shared";
 import { describe, expect, it } from "vitest";
 
-import { botCostPerMillion, netCostPerMillion, settledNet } from "../run-facts";
+import { botCostPerMillion, hedgeLegsOf, netCostPerMillion, settledNet } from "../run-facts";
 
 // Số liệu phiên dùng chung cho Trading Agent (api) và tin Telegram khi bot dừng (jobs, #566).
 
@@ -43,6 +43,34 @@ describe("run facts", () => {
       }),
     ).toBe("1.5");
     expect(settledNet({})).toBeNull();
+    // Hedge: hai leg cộng lại (12.5 − 1.2 − 0.3) + (−4 − 1 − 0.5).
+    expect(
+      settledNet({
+        ledgers: {
+          A: ledger({ realized: "12.5", fees: "1.2", funding: "0.3" }),
+          B: ledger({ realized: "-4", fees: "1", funding: "0.5" }),
+        },
+        legMarkets: { A: "ETH-USD", B: "ETH-USD.P" },
+      }),
+    ).toBe("5.5");
     expect(settledNet(null)).toBeNull();
+  });
+
+  it("hedgeLegsOf: both legs with their market; not a Hedge state → null; no legMarkets → market null", () => {
+    const A = ledger({ position: "1" });
+    const B = ledger({ position: "-1" });
+    expect(
+      hedgeLegsOf({ ledgers: { A, B }, legMarkets: { A: "ETH-USD", B: "ETH-USD.P" } }),
+    ).toEqual([
+      { market: "ETH-USD", ledger: A },
+      { market: "ETH-USD.P", ledger: B },
+    ]);
+    expect(hedgeLegsOf({ ledgers: { A, B } })).toEqual([
+      { market: null, ledger: A },
+      { market: null, ledger: B },
+    ]);
+    expect(hedgeLegsOf({ ledger: A })).toBeNull();
+    expect(hedgeLegsOf({ ledgers: { A } })).toBeNull();
+    expect(hedgeLegsOf(null)).toBeNull();
   });
 });

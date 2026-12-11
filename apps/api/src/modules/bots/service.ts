@@ -85,6 +85,7 @@ import {
   leverageCapIssue,
   meetsMinSize,
   rebalancingSchema,
+  hedgeLegsOf,
   settledNet,
   minSizeDetail,
   requirementOf,
@@ -729,6 +730,22 @@ function netOf(
     }
     return net.toString();
   }
+  const hedge = hedgeLegsOf(state);
+  if (hedge !== null) {
+    // Hedge: hai leg, mỗi leg đã chốt − phí − funding + chưa chốt theo giá market của leg (leg Ondo của bot hai sàn đọc giá
+    // Ondo, `botMarks`). Cùng công thức với `totals.net` của màn Trading Agent; leg đang mở thiếu giá → null.
+    let net = dec("0");
+    for (const { market: m, ledger } of hedge) {
+      if (dec(ledger.position).isZero()) {
+        net = net.add(dec(ledger.realized).sub(ledger.fees).sub(ledger.funding));
+        continue;
+      }
+      const mark = m === null ? undefined : marks[m];
+      if (mark === undefined) return null;
+      net = net.add(netPnl(ledger, mark));
+    }
+    return net.toString();
+  }
   const l = (state as { ledger?: Ledger } | null)?.ledger;
   if (l === undefined) return null;
   const position = dec(l.position);
@@ -810,10 +827,20 @@ export function holdOf(strategy: string, state: unknown, botState: BotState): Bo
  */
 export async function botMarks(
   prices: BotDeps["prices"],
-  bots: readonly { venue: string; markets: readonly string[] }[],
+  bots: readonly {
+    venue: string;
+    markets: readonly string[];
+    /** Market Ondo của bot hai sàn (`multi`): luôn đọc giá Ondo, dù `venue` không phải `ondo`. */
+    ondoMarkets?: readonly string[];
+  }[],
 ): Promise<Record<string, string>> {
   const key = (venue: string, m: string) => (venue === Venue.ondo ? `ondo:${m}` : m);
-  const raw = await prices(bots.flatMap((b) => b.markets.map((m) => key(b.venue, m))));
+  const raw = await prices(
+    bots.flatMap((b) => [
+      ...b.markets.map((m) => key(b.venue, m)),
+      ...(b.ondoMarkets ?? []).map((m) => `ondo:${m}`),
+    ]),
+  );
   return Object.fromEntries(
     Object.entries(raw).map(([k, v]) => [k.startsWith("ondo:") ? k.slice(5) : k, v]),
   );
@@ -832,6 +859,17 @@ export function priceMarketsOf(market: string, strategy: string, config: unknown
   if (strategy !== Strategy.copyTrade || config === null || typeof config !== "object")
     return [market];
   return [...new Set([market, ...copyMarkets(config as Record<string, unknown>)])];
+}
+
+/** Market Ondo cần giá của bot Hedge hai sàn (leg Ondo, `marketOndo`); bot khác → rỗng. */
+export function ondoPriceMarketsOf(strategy: string, config: unknown): string[] {
+  if (strategy !== Strategy.hedge || config === null || typeof config !== "object") return [];
+  const c = config as { mode?: unknown; marketOndo?: unknown };
+  return c.mode === HedgeMode.twoExchanges &&
+    typeof c.marketOndo === "string" &&
+    c.marketOndo !== ""
+    ? [c.marketOndo]
+    : [];
 }
 
 /** Rebalancing chạy cả rổ: nhãn là tên các tài sản ("BTC · ETH · USDC") thay cho market của tài sản đầu. */
@@ -1097,6 +1135,7 @@ export async function listBots(
     rows.map((r) => ({
       venue: r.bot.venue,
       markets: priceMarketsOf(r.bot.market, r.bot.strategy, r.config),
+      ondoMarkets: ondoPriceMarketsOf(r.bot.strategy, r.config),
     })),
   ).catch(() => ({}));
   const details = await stopDetailsOf(
@@ -1417,7 +1456,11 @@ export async function botDetail(deps: BotDeps, userId: string, botId: string): P
     );
   const active = versions.find((v) => v.id === b.activeVersionId);
   const marks: Record<string, string> = await botMarks(deps.prices, [
-    { venue: b.venue, markets: priceMarketsOf(b.market, b.strategy, active?.config ?? null) },
+    {
+      venue: b.venue,
+      markets: priceMarketsOf(b.market, b.strategy, active?.config ?? null),
+      ondoMarkets: ondoPriceMarketsOf(b.strategy, active?.config ?? null),
+    },
   ]).catch(() => ({}));
   const pos = positionOf(
     b.strategy,
