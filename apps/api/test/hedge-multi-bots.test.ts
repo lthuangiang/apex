@@ -255,6 +255,11 @@ describe("Hedge two_exchanges bots API (H6d #729)", () => {
     expect(ok.statusCode).toBe(200);
     const okChecks = startChecksSchema.parse(ok.json()).checks;
     expect(okChecks.find((c) => c.key === "api_key")?.ok).toBe(true);
+    // Bot multi không áp giới hạn theo account (S14.1 mục 7, review #740).
+    expect(okChecks.find((c) => c.key === "risk_limits")).toMatchObject({
+      ok: true,
+      detail: "bot_only",
+    });
     // Một key chỉ xuất hiện một lần.
     expect(new Set(okChecks.map((c) => c.key)).size).toBe(okChecks.length);
     // Giá Ondo cũ → fresh_price ✕ dù SoDEX có giá mới.

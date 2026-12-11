@@ -386,7 +386,16 @@ async function routes(page: Page, baseURL: string | undefined) {
             : [{ key: "builder_fee", ok: true, detail: null }]),
           { key: "balance", ok: true, detail: null },
           { key: "min_size", ok: true, detail: null },
-          { key: "risk_limits", ok: true, detail: null },
+          // Bot multi (Two exchanges): giới hạn của bot, không theo account (review #740).
+          {
+            key: "risk_limits",
+            ok: true,
+            detail:
+              (r.request().postDataJSON() as { config?: { mode?: string } } | null)?.config
+                ?.mode === "two_exchanges"
+                ? "bot_only"
+                : null,
+          },
           { key: "fresh_price", ok: true, detail: NOW },
         ],
       });
@@ -544,6 +553,7 @@ for (const narrow of [false, true]) {
     await page.getByRole("textbox", { name: /Target volume/ }).fill("200000");
     await expect(page.getByText("1.64 USDC")).toBeVisible();
     await expect(page.getByText("SoDEX and Ondo Perps keys")).toBeVisible();
+    await expect(page.getByText("Bot limits only (max loss, low margin guard)")).toBeVisible();
     expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
     await shot(page, "hedge-b-two", narrow, info.project.name);
   });

@@ -185,7 +185,8 @@
         "risk_limits": "Fits account limits",
         "fresh_price": "Live",
         "builder_fee_exempt": "Not charged on DeskLabs’ builder account",
-        "leverage_conflict": "Matches your SoDEX setting"
+        "leverage_conflict": "Matches your SoDEX setting",
+        "risk_limits_bot_only": "Bot limits only (max loss, low margin guard)"
       },
       "failDetail": {
         "api_key": "Renew the key in Settings",
@@ -3429,7 +3430,8 @@
     "hedge.agent.venueDownNamed",
     "hedge.agent.venueDownWs",
     "hedge.form.two.usesKey",
-    "agent.stopBodyMulti"
+    "agent.stopBodyMulti",
+    "createBot.beforeStart.okDetail.risk_limits_bot_only"
   ],
   "beta": {
     "label": "Beta",

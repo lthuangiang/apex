@@ -313,7 +313,9 @@ export async function assertMultiRunnable(
 
 /**
  * "Before it starts" của bot `multi` (màn B): gộp kiểm tra SoDEX và Ondo theo từng mục. Mục có ở cả hai đạt khi cả hai
- * đạt (hiện số liệu của bên chưa đạt); mục chỉ một sàn có (builder fee, số dư SoDEX, đòn bẩy) giữ nguyên.
+ * đạt (hiện số liệu của bên chưa đạt); mục chỉ một sàn có (builder fee, số dư SoDEX, đòn bẩy) giữ nguyên. Bot `multi`
+ * không áp giới hạn rủi ro theo account (S14.1 mục 7): mục `risk_limits` mang `detail: "bot_only"` để UI ghi "Bot limits
+ * only" thay vì "Fits account limits" (review #740). Dùng cho cả Start checks của bot đã lưu và dry-run lúc tạo.
  */
 export function mergeStartChecks(sodex: StartChecks, ondo: StartChecks): StartChecks {
   const keys = [...new Set([...sodex.checks, ...ondo.checks].map((c) => c.key))];
@@ -322,7 +324,8 @@ export function mergeStartChecks(sodex: StartChecks, ondo: StartChecks): StartCh
       const both = [sodex, ondo].flatMap((x) => x.checks.filter((c) => c.key === key));
       return both.find((c) => !c.ok) ?? both[0];
     })
-    .filter((c): c is StartChecks["checks"][number] => c !== undefined);
+    .filter((c): c is StartChecks["checks"][number] => c !== undefined)
+    .map((c) => (c.key === CheckKey.riskLimits && c.ok ? { ...c, detail: "bot_only" } : c));
   return { checks, allOk: checks.every((c) => c.ok) };
 }
 

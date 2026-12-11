@@ -21,12 +21,15 @@ const page = vi.hoisted(
     pairs: unknown;
     ondoPairs: unknown;
     calls: { method: string; path: string; body?: unknown }[];
+    /** Trả lời dry-run Start checks; null = chưa trả lời (mặc định). */
+    checks: unknown;
   } => ({
     hedgeTeam: true,
     ondoTeam: false,
     pairs: null,
     ondoPairs: null,
     calls: [] as { method: string; path: string; body?: unknown }[],
+    checks: null,
   }),
 );
 
@@ -63,6 +66,7 @@ vi.mock("@/lib/api", () => ({
     page.calls.push({ method, path, body: opts?.body });
     if (path === "/api/v1/team/hedge/pairs?venue=ondo") return Promise.resolve(page.ondoPairs);
     if (path === "/api/v1/team/hedge/two-markets") return Promise.resolve(TWO_MARKETS);
+    if (path === "/api/v1/bots/checks" && page.checks !== null) return Promise.resolve(page.checks);
     if (path.startsWith("/api/v1/team/hedge/pairs")) return Promise.resolve(page.pairs);
     if (path === "/api/v1/team/venues/ondo/key")
       return Promise.resolve({
@@ -142,6 +146,7 @@ afterEach(() => {
   page.hedgeTeam = true;
   page.ondoTeam = false;
   page.calls = [];
+  page.checks = null;
 });
 
 describe("Hedge card (screen A)", () => {
@@ -355,6 +360,32 @@ describe("Hedge on Ondo Perps (#734)", () => {
       },
       { timeout: 3000 },
     );
+  });
+
+  it("Two exchanges: risk limits read bot limits only (no account limits for multi bots)", async () => {
+    page.ondoTeam = true;
+    page.pairs = PAIRS;
+    page.checks = {
+      allOk: true,
+      checks: [
+        { key: "api_key", ok: true, detail: null },
+        { key: "risk_limits", ok: true, detail: "bot_only" },
+      ],
+    };
+    const user = userEvent.setup();
+    wrap(<HedgeCreate />);
+    await screen.findByText("Moved together 91% of the time · last 30 days, 1h candles");
+    await user.click(screen.getByRole("radio", { name: /Two exchanges/ }));
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Market" }), "ETH-USD");
+    await user.type(screen.getByRole("textbox", { name: /Size per leg/ }), "2000");
+    await user.type(screen.getByRole("textbox", { name: /Slice size/ }), "200");
+    await user.type(screen.getByRole("textbox", { name: /Max loss/ }), "50");
+    expect(
+      await screen.findByText("Bot limits only (max loss, low margin guard)", undefined, {
+        timeout: 3000,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Fits account limits")).toBeNull();
   });
 
   it("keeps Two exchanges locked when Ondo is off for the team", async () => {

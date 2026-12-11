@@ -103,7 +103,12 @@ export function CheckList({
     );
   const detail = (c: Check) => {
     if (c.ok)
-      return c.detail === "exempt" ? t("okDetail.builder_fee_exempt") : t(`okDetail.${c.key}`);
+      return c.detail === "exempt"
+        ? t("okDetail.builder_fee_exempt")
+        : // Bot `multi`: không áp giới hạn rủi ro theo account (S14.1 mục 7).
+          c.key === "risk_limits" && c.detail === "bot_only"
+          ? t("okDetail.risk_limits_bot_only")
+          : t(`okDetail.${c.key}`);
     const d = c.data ?? {};
     if (c.key === "min_size" && d.smallest != null && d.required != null) {
       if (d.suggestedCapital == null)
