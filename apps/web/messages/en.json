@@ -3429,6 +3429,7 @@
     "hedge.agent.gap.body",
     "hedge.agent.venueDownNamed",
     "hedge.agent.venueDownWs",
+    "hedge.agent.venueDownPrice",
     "hedge.form.two.usesKey",
     "agent.stopBodyMulti",
     "createBot.beforeStart.okDetail.risk_limits_bot_only"
@@ -12061,6 +12062,7 @@
         "body": "SoDEX and Ondo Perps are {gap}% apart (limit {limit}%). Usually a stale price on one exchange. The next slice waits until they are closer."
       },
       "venueDownNamed": "{venue} didn’t answer for 30 s. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
+      "venueDownPrice": "No fresh {venue} price for 30 s. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
       "venueDownWs": "{venue} dropped the live order connection. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume."
     }
   }

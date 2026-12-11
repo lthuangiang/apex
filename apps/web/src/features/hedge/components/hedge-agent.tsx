@@ -185,7 +185,9 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
             ? t("venueDown")
             : v.venueDown.cause === "ws"
               ? t("venueDownWs", { venue: tv(v.venueDown.venue) })
-              : t("venueDownNamed", { venue: tv(v.venueDown.venue) })}
+              : v.venueDown.cause === "price"
+                ? t("venueDownPrice", { venue: tv(v.venueDown.venue) })
+                : t("venueDownNamed", { venue: tv(v.venueDown.venue) })}
         </p>
       ) : null}
       {gapWait === null ? null : (

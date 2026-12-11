@@ -180,6 +180,8 @@ function schemaMismatch(path: string, error: z.ZodError): AppError {
   return new AppError(ErrorCode.ondoUnavailable, "Ondo response did not match schema", {
     path,
     issues: error.issues.map((issue) => issue.path.join(".")),
+    // Sàn đã trả lời, DeskLabs đọc sai: không bao giờ tính là sàn chết (DEC-440, #746).
+    schemaMismatch: true,
   });
 }
 
@@ -425,13 +427,14 @@ export class OndoRestClient {
    * Một lệnh theo order ID hoặc client order ID. `null` khi Ondo trả `order_not_found` (dùng để đối soát lệnh
    * `unknown`: không thấy theo `clientOrderId` thì lệnh chưa được nhận).
    */
-  async getOrder(ref: OndoOrderRef): Promise<OndoOrder | null> {
+  async getOrder(ref: OndoOrderRef): Promise<OndoStopOrderState | null> {
     const segment = this.#segment(ref);
     try {
+      // Lệnh stop (TP / SL) đóng cả vị thế không có `size` (#746): đọc bằng schema nới `size` như Amend Stop Order.
       return await this.#read(
         "GET",
         `/v1/perps/orders/${segment}`,
-        ondoOrderSchema,
+        ondoStopOrderSchema,
         [{ bucket: "other", cost: 1 }],
         true,
       );
