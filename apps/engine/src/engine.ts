@@ -7332,7 +7332,13 @@ export class Engine {
   }
 
   /** pause giữ lệnh đang mở (DOMAIN.md mục 7.2). */
-  async #pauseBot(r: Runner, reason: Reason, cause?: string): Promise<void> {
+  async #pauseBot(
+    r: Runner,
+    reason: Reason,
+    cause?: string,
+    /** Trường thêm vào state runtime cùng giao dịch với lần pause (chỉ khi state thật sự đổi). */
+    statePatch?: Record<string, unknown>,
+  ): Promise<void> {
     const changed = await this.#fenced(r, async (tx) => {
       const [b] = await tx
         .select({ state: bots.state })
@@ -7342,6 +7348,13 @@ export class Engine {
       const next = b === undefined ? null : applyReason(b.state, reason);
       if (next === null) return false;
       await tx.update(bots).set({ state: next, reasonCode: reason }).where(eq(bots.id, r.botId));
+      if (statePatch !== undefined) {
+        r.state = { ...(r.state as Record<string, unknown>), ...statePatch };
+        await tx
+          .update(botRuntime)
+          .set({ state: r.state, updatedAt: new Date() })
+          .where(eq(botRuntime.botId, r.botId));
+      }
       await tx.insert(outbox).values({
         topic: `user.${r.account.id}.bot`,
         payload: { botId: r.botId, state: next, reasonCode: reason },
@@ -10532,7 +10545,16 @@ export class Engine {
     for (const r of [...this.#runners.values()].filter(
       (x) => runnerAccounts(x).some((a) => a.id === accountId) && !x.paper,
     )) {
-      await this.#pauseBot(r, reason);
+      // Bot `multi`: ghi key của sàn nào hỏng (H6f #731), để Settings › SoDEX không báo key SoDEX hỏng khi chỉ key Ondo hỏng.
+      const venue = runnerAccounts(r).find((a) => a.id === accountId)?.venue;
+      await this.#pauseBot(
+        r,
+        reason,
+        undefined,
+        reason === ReasonCode.apiKeyUnusable && r.legAccounts !== undefined && venue !== undefined
+          ? { keyUnusable: { venue } }
+          : undefined,
+      );
       count += 1;
     }
     return count;

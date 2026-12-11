@@ -752,6 +752,21 @@ describe("Hedge two_exchanges scenarios (#731)", () => {
     await e.stop();
   });
 
+  it("records which exchange's key broke when it pauses with API_KEY_UNUSABLE", async () => {
+    for (const leg of ["ondo", "sodex"] as const) {
+      const { e, botId, sodexId, ondoId } = await entered();
+      await e.pauseAccount(leg === "ondo" ? ondoId : sodexId, ReasonCode.apiKeyUnusable);
+      expect((await botOf(botId))?.reasonCode).toBe(ReasonCode.apiKeyUnusable);
+      const [rt] = await db
+        .select({ state: botRuntime.state })
+        .from(botRuntime)
+        .where(eq(botRuntime.botId, botId));
+      expect((rt?.state as { keyUnusable?: unknown }).keyUnusable).toEqual({ venue: leg });
+      await e.stop();
+      await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+    }
+  });
+
   it("revoking the SoDEX builder fee pauses the whole multi bot and keeps orders on both venues", async () => {
     const { sodex, ondo, md, e, botId, sliceA, sliceB } = await entered();
     sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });

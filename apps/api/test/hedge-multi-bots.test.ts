@@ -452,4 +452,31 @@ describe("Hedge two_exchanges shared paths (H6f #731)", () => {
       [ONDO, "ondo"],
     ]);
   });
+
+  it("a broken Ondo key does not show the SoDEX key as unusable; a broken SoDEX key does (old state counts as SoDEX)", async () => {
+    const { client, botId } = await multiBot();
+    const { rows: v } = await env.pool.query<{ id: string }>(
+      "select active_version_id as id from bots where id = $1",
+      [botId],
+    );
+    await env.pool.query(
+      "update bots set state = 'paused', reason_code = 'API_KEY_UNUSABLE', updated_at = now() + interval '1 minute' where id = $1",
+      [botId],
+    );
+    const keyStatus = async (state: unknown) => {
+      await env.pool.query("delete from bot_runtime where bot_id = $1", [botId]);
+      if (state !== null)
+        await env.pool.query(
+          "insert into bot_runtime (bot_id, version_id, state, epoch) values ($1, $2, $3, 1)",
+          [botId, v[0]?.id ?? "", JSON.stringify(state)],
+        );
+      const res = await client.request("GET", "/api/v1/sodex/connection");
+      return res.json<{ connection: { apiKey: { status: string } | null } }>().connection.apiKey
+        ?.status;
+    };
+    expect(await keyStatus({ keyUnusable: { venue: "ondo" } })).toBe("active");
+    expect(await keyStatus({ keyUnusable: { venue: "sodex" } })).toBe("unusable");
+    expect(await keyStatus({})).toBe("unusable");
+    expect(await keyStatus(null)).toBe("unusable");
+  });
 });
