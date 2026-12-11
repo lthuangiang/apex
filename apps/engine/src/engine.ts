@@ -2607,6 +2607,8 @@ export class Engine {
         : this.#d.orderbook(market, engine);
     const load = read()
       .catch(() => null)
+      // Sổ SoDEX đọc REST: mốc là lúc đọc. Sổ Ondo mang `at` của marketdata (Hedge `two_exchanges` kiểm giá cũ theo mốc này).
+      .then((raw) => (raw === null || raw.at !== undefined ? raw : { ...raw, at }))
       .then((book) => {
         this.#books.set(key, { at, book });
         return book;

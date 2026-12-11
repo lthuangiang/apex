@@ -1563,12 +1563,10 @@ export function stepHedge(c: HedgeConfig, prev: HedgeState, e: StrategyEvent, ct
   switch (e.type) {
     case "tick": {
       if (legOfMarket(c, e.market) === null) return none(s);
-      const state = stampPrice(
-        c,
-        { ...s, prices: { ...s.prices, [e.market]: e.price } },
-        e.market,
-        e.at,
-      );
+      const ticked = { ...s, prices: { ...s.prices, [e.market]: e.price } };
+      // Giá giữa lấy từ sổ khi có sổ (`markPrice`): tick chỉ làm mới mốc giá khi market chưa có sổ.
+      const state =
+        s.books[e.market] === undefined ? stampPrice(c, ticked, e.market, e.at) : ticked;
       return guards(c, state, ctx, e.at) ?? none(state);
     }
     case "book": {
@@ -1591,7 +1589,8 @@ export function stepHedge(c: HedgeConfig, prev: HedgeState, e: StrategyEvent, ct
               c,
               { ...state, books: { ...state.books, [m]: { bid: b.bid, ask: b.ask } } },
               m,
-              e.at,
+              // Mốc thật của sổ (Ondo: `md:depth.at`, SoDEX: lúc đọc REST), không phải giờ timer (review #738 B1).
+              b.at ?? e.at,
             );
       return onTimer(c, state, ctx, e.at);
     }

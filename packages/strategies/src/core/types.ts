@@ -271,6 +271,11 @@ export interface BookTop {
   ask: string;
   bidNotional: string;
   askNotional: string;
+  /**
+   * Lúc sàn / marketdata có sổ này (ms): Ondo lấy `at` của `md:depth`, SoDEX lấy lúc đọc REST. Hedge `two_exchanges` dùng
+   * cho cổng giá mới (không bao giờ đóng dấu bằng giờ timer, review #738 B1). Thiếu = không biết.
+   */
+  at?: number;
 }
 
 /** Phía mua của sổ lệnh (giá mua tốt nhất + notional 10 mức), đủ cho lệnh bán (DEC-416). */

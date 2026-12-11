@@ -112,6 +112,33 @@ describe("hedge two_exchanges round start (DEC-439)", () => {
     expect(run.state.longLeg).toBe("B");
   });
 
+  it("does not enter on an Ondo book 10 s old, even with fresh ticks (review #738 B1)", () => {
+    const run = new Run();
+    const now = 100_000;
+    const book = (at: number) => ({
+      bid: "99.9",
+      ask: "100.1",
+      bidNotional: "1",
+      askNotional: "1",
+      at,
+    });
+    const first = run.step({
+      type: "timer",
+      at: now,
+      books: { [S]: book(now), [O]: book(now - 10_000) },
+    });
+    expect(places(first)).toEqual([]);
+    run.prices(now + 1, "100", "100");
+    expect(places(run.timer(now + 2))).toEqual([]);
+    expect(run.state.phase).toBe("idle");
+    const fresh = run.step({
+      type: "timer",
+      at: now + 3,
+      books: { [S]: book(now + 3), [O]: book(now + 3) },
+    });
+    expect(places(fresh).length).toBeGreaterThan(0);
+  });
+
   it("does not start while a price is older than 5 s", () => {
     const run = new Run();
     run.step({ type: "tick", at: 0, market: S, price: "100" });
