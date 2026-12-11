@@ -72,6 +72,7 @@ describe("redisOndoMarket", () => {
       ask: "41.6",
       bidNotional: "620.5",
       askNotional: "83.2",
+      at: 11,
     });
     expect(await r.candles(M)).toHaveLength(1);
     expect(await r.last("BAD-USD.P")).toBeNull();
