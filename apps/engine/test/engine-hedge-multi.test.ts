@@ -62,6 +62,8 @@ class Recorder<A extends { id: string; venue: string }> {
   positions = new Map<string, Pos>();
   /** Lỗi khi đọc vị thế (null = đọc được). */
   positionsError: Error | null = null;
+  /** Lỗi khi huỷ (null = huỷ được). */
+  cancelError: Error | null = null;
   readonly closeLeaves = new Map<string, string>();
   #n = 0;
   constructor(readonly idOf: (n: number) => bigint | string) {}
@@ -92,6 +94,7 @@ class Recorder<A extends { id: string; venue: string }> {
   }
   cancel(a: A, list: readonly { clOrdID: string }[]): Promise<CancelResult[]> {
     this.touch(a);
+    if (this.cancelError !== null) return Promise.reject(this.cancelError);
     for (const o of list) this.#end(o.clOrdID);
     this.cancelled.push(...list.map((o) => o.clOrdID));
     return Promise.resolve(list.map((o): CancelResult => ({ clOrdID: o.clOrdID, outcome: "ok" })));
@@ -186,7 +189,9 @@ class FakeOndoMarket implements OndoMarketReader {
   depthTop() {
     const t = this.top;
     return Promise.resolve(
-      t === null ? null : { bid: t.bid, ask: t.ask, bidNotional: "50000", askNotional: "50000" },
+      t === null
+        ? null
+        : { bid: t.bid, ask: t.ask, bidNotional: "50000", askNotional: "50000", at: t.at },
     );
   }
   candles() {
@@ -576,5 +581,38 @@ describe("Hedge two_exchanges on SoDEX and Ondo (#728)", () => {
       await e.stop();
       await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
     }
+  });
+  it("keeps the Ondo dead man's switch off for a multi bot's Ondo account (DEC-440)", async () => {
+    const { e, ondoId, botId } = await entered();
+    const acc = e.activeOndoAccounts().find((x) => x.account.id === ondoId);
+    expect(acc?.deadMan).toBe(false);
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+
+  it("still cancels the SoDEX slice when the Ondo cancel fails (review #738 S2)", async () => {
+    const { sodex, ondo, md, e, botId, sliceA } = await entered(false);
+    ondo.cancelError = new Error("ETIMEDOUT");
+    for (let i = 0; i < 90 && !sodex.cancelled.includes(sliceA.clOrdID); i += 1)
+      await seconds(e, md, 1);
+    expect(sodex.cancelled).toContain(sliceA.clOrdID);
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+
+  it("pauses with HEDGE_VENUE_DOWN when SoDEX REST fails for 30 s", async () => {
+    const { sodex, ondo, md, e, botId, sliceA, sliceB } = await entered();
+    sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
+    ondo.positions.set(ONDO_M, { size: `-${sliceB.quantity}`, entryPrice: "100" });
+    await seconds(e, md, 35);
+    expect((await botOf(botId))?.state).toBe("running");
+    sodex.positionsError = new Error("ETIMEDOUT");
+    for (let i = 0; i < 120 && (await botOf(botId))?.state === "running"; i += 1)
+      await seconds(e, md, 1);
+    const b = await botOf(botId);
+    expect(b?.state).toBe("paused");
+    expect(b?.reasonCode).toBe(ReasonCode.hedgeVenueDown);
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
   });
 });

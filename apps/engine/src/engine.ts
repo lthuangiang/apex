@@ -119,6 +119,8 @@ import {
   SELL_STOP_TAG,
   SELL_WAIT_UNKNOWN,
   sellStopActive,
+  hedgeRestFailingSince,
+  type HedgeRestTrack,
 } from "@drift/strategies";
 import {
   and,
@@ -165,7 +167,7 @@ import {
   type OrderTrade,
 } from "./gateway";
 import { NotSentError } from "./http-gateway";
-import { MultiVenueGateway, type MultiVenue } from "./multi-gateway";
+import { cancelNotSentOf, MultiVenueGateway, type MultiVenue } from "./multi-gateway";
 import {
   isUniqueViolation,
   NEWS_ACCOUNT_MARKET_UNIQUE,
@@ -356,6 +358,14 @@ function hedgeMarketsOf(config: unknown): string[] {
   const b = c.mode === "two_exchanges" ? c.marketOndo : c.marketB;
   if (typeof b === "string" && b !== "") out.push(b);
   return out;
+}
+
+/** Market Ondo (leg B) của bot Hedge `two_exchanges`; null với config khác. */
+function hedgeOndoMarketOf(config: unknown): string | null {
+  const c = (config ?? {}) as { marketOndo?: unknown; mode?: unknown };
+  return c.mode === "two_exchanges" && typeof c.marketOndo === "string" && c.marketOndo !== ""
+    ? c.marketOndo
+    : null;
 }
 
 /** Vị thế (có dấu) của bot trên market / engine theo sổ cái trong state; null khi state không có sổ cái nhận ra được. */
@@ -1442,10 +1452,13 @@ export class Engine {
   /** Khoá shard của account Ondo đã ghim (S2, `ondoShardKey`): id Ondo → id SoDEX đã ghim. Thiếu = chính id. */
   readonly #shardKeys = new Map<string, string>();
   /**
-   * Sức khoẻ sàn cho bot `multi` (DEC-439 Q4), theo id account: lần đầu một lời gọi REST của leg thất bại kể từ lần thành
-   * công gần nhất (`MultiVenueGateway` báo; `RATE_LIMITED` / chưa gửi không bao giờ đặt mốc). Không có = lần gần nhất ổn.
+   * Sức khoẻ REST cho bot `multi` (DEC-439 Q4, DEC-440), theo id account: lần thành công cuối, lần lỗi đầu / cuối kể từ đó
+   * (`MultiVenueGateway` báo; signer / Vault `NotSentError` và `RATE_LIMITED` không bao giờ được ghi). Mốc "REST hỏng 30 s"
+   * tính bằng `hedgeRestFailingSince`.
    */
-  readonly #restFailingSince = new Map<string, number>();
+  readonly #restTrack = new Map<string, HedgeRestTrack>();
+  /** Account Ondo vừa có bot `ondo` vừa có bot `multi` đã được cảnh báo (DMS tắt, DEC-440): cảnh báo một lần. */
+  readonly #dmsMixedWarned = new Set<string>();
   /** Lúc nhận giá / sổ gần nhất theo market (giá khớp, sổ tốt nhất; SoDEX qua NATS, Ondo qua `pollOndoMarkets`). */
   readonly #priceSeenAt = new Map<string, number>();
   /** Account Ondo mà WS private đang không login, kể từ lúc engine thấy (bot `multi`, DEC-439 Q4). */
@@ -1660,9 +1673,26 @@ export class Engine {
 
   /** Tín hiệu REST của một leg bot `multi`: thành công xoá mốc lỗi, thất bại đặt mốc nếu chưa có. */
   #noteRest(accountId: string, outcome: "ok" | "fail"): void {
-    if (outcome === "ok") this.#restFailingSince.delete(accountId);
-    else if (!this.#restFailingSince.has(accountId))
-      this.#restFailingSince.set(accountId, this.#d.now());
+    const now = this.#d.now();
+    if (outcome === "ok") {
+      this.#restTrack.set(accountId, { okAt: now, firstFailAt: null, lastFailAt: null });
+      return;
+    }
+    const cur = this.#restTrack.get(accountId) ?? {
+      okAt: null,
+      firstFailAt: null,
+      lastFailAt: null,
+    };
+    this.#restTrack.set(accountId, {
+      okAt: cur.okAt,
+      firstFailAt: cur.firstFailAt ?? now,
+      lastFailAt: now,
+    });
+  }
+
+  #restFailingSince(accountId: string): number | null {
+    const t = this.#restTrack.get(accountId);
+    return t === undefined ? null : hedgeRestFailingSince(t);
   }
 
   /** Ghi lúc nhận giá / sổ của market (chỉ tiến, không lùi). */
@@ -1697,11 +1727,11 @@ export class Engine {
     return {
       health: {
         sodex: {
-          restFailingSince: this.#restFailingSince.get(sodexAccount.id) ?? null,
+          restFailingSince: this.#restFailingSince(sodexAccount.id),
           priceAt: this.#priceSeenAt.get(sodexMarket) ?? null,
         },
         ondo: {
-          restFailingSince: this.#restFailingSince.get(ondoAccount.id) ?? null,
+          restFailingSince: this.#restFailingSince(ondoAccount.id),
           priceAt: this.#priceSeenAt.get(ondoMarket) ?? null,
           wsDownSince: this.#wsDown(ondoAccount.id, now),
         },
@@ -3370,9 +3400,31 @@ export class Engine {
         deadMan: deadMan || (cur?.deadMan ?? false),
       });
     };
-    // Bot `multi` (DEC-439): account Ondo của leg Ondo giữ WS private + dead man's switch như bot Ondo.
-    for (const r of this.#runners.values())
-      if (!r.paper) for (const a of runnerAccounts(r)) add(a, true);
+    // Bot `multi` (DEC-440): account Ondo của leg Ondo giữ WS private nhưng KHÔNG bật dead man's switch: DMS huỷ mọi lệnh
+    // Perps khi WS rớt, kể cả SL / TP của leg, trước khi bot kịp pause `HEDGE_VENUE_DOWN` (trái DEC-439 mục 5). Giữ SL / TP
+    // quan trọng hơn huỷ lệnh chờ khi engine chết; lệnh vào của Hedge không nằm sổ lâu.
+    const multi = new Set<string>();
+    for (const r of this.#runners.values()) {
+      if (r.paper) continue;
+      const isMulti = r.legAccounts !== undefined;
+      for (const a of runnerAccounts(r)) {
+        if (isMulti && a.venue === Venue.ondo) multi.add(a.id);
+        add(a, !isMulti);
+      }
+    }
+    for (const id of multi) {
+      const cur = seen.get(id);
+      if (cur?.deadMan !== true) continue;
+      // Account vừa có bot `ondo` vừa có bot `multi`: không bật DMS (bảo vệ SL / TP của leg), cảnh báo một lần.
+      seen.set(id, { ...cur, deadMan: false });
+      if (!this.#dmsMixedWarned.has(id)) {
+        this.#dmsMixedWarned.add(id);
+        this.#d.log.warn(
+          { ondoAccountId: id },
+          "Ondo account runs both an ondo bot and a multi bot; dead man's switch stays off (DEC-440)",
+        );
+      }
+    }
     const now = this.#d.now();
     for (const h of this.#streamHolds.values()) if (h.until > now) add(h.account, false);
     for (const o of this.#orderStreams.values()) add(o.account, false);
@@ -4448,18 +4500,14 @@ export class Engine {
       { botId: r.botId, clOrdIDs: found.map((x) => x.clOrdID) },
       "sodex final check on stop: the bot still has open orders; cancelling them",
     );
-    if (
-      this.#runnerCancelBlockedUntil(
-        r,
-        found.map((x) => x.market),
-        now,
-      ) !== null
-    )
-      return false;
+    const split = this.#cancelSplit(r, found, now);
+    if (split.send.length === 0) return false;
     let results: CancelResult[] = [];
     try {
-      results = await r.gateway.cancel(r.account, found, { shard: r.shard, epoch: r.epoch });
-      this.#noteRunnerCancelResults(r, found, results);
+      results = await r.gateway.cancel(r.account, split.send, { shard: r.shard, epoch: r.epoch });
+      this.#noteRunnerCancelResults(r, split.send, results);
+      const notSent = cancelNotSentOf(results);
+      if (notSent !== null && KEY_BROKEN.has(notSent.code)) r.stopKeyBroken = true;
       this.#d.log.info(
         { botId: r.botId, results: results.map((x) => [x.clOrdID, x.outcome] as const) },
         "sodex final check cancel results",
@@ -6790,16 +6838,27 @@ export class Engine {
    * tăng nấc chờ 5 s → 15 s → 60 s, warn một lần mỗi nấc; có kết quả theo từng lệnh → về 0.
    */
   /**
-   * Nấc chờ huỷ của runner cho các lệnh này: bot `multi` theo account của từng leg (một leg bị từ chối cả request không
-   * chặn huỷ ở sàn kia, nhưng lô huỷ chung thì chờ leg chậm nhất).
+   * Tách lệnh huỷ theo nấc chờ của account từng leg (bot `multi`, review #738 S2): `send` = leg không bị chặn, gửi ngay;
+   * `held` = leg đang chờ, giữ lại tới `until` (sớm nhất trong các leg đang chờ). Một sàn chết không chặn huỷ ở sàn kia.
+   * Bot một sàn: một account, như trước.
    */
-  #runnerCancelBlockedUntil(r: Runner, markets: readonly string[], now: number): number | null {
+  #cancelSplit<T extends { market: string }>(
+    r: Runner,
+    items: readonly T[],
+    now: number,
+  ): { send: T[]; held: T[]; until: number | null } {
+    const send: T[] = [];
+    const held: T[] = [];
     let until: number | null = null;
-    for (const a of new Set(markets.map((m) => accountFor(r, m)))) {
-      const u = this.#cancelBlockedUntil(a.id, now);
-      if (u !== null && (until === null || u > until)) until = u;
+    for (const x of items) {
+      const u = this.#cancelBlockedUntil(accountFor(r, x.market).id, now);
+      if (u === null) send.push(x);
+      else {
+        held.push(x);
+        if (until === null || u < until) until = u;
+      }
     }
-    return until;
+    return { send, held, until };
   }
 
   /** `#noteCancelResults` theo account của leg (bot `multi`); market của lệnh lấy từ `list`. */
@@ -6919,7 +6978,7 @@ export class Engine {
       .select()
       .from(orders)
       .where(and(this.#runnerOrders(r), inArray(orders.clOrdId, [...clOrdIDs])));
-    const open = rows.filter((o) => o.status === "open" || o.status === "partially_filled");
+    let open = rows.filter((o) => o.status === "open" || o.status === "partially_filled");
     // Một Set dùng chung cho mọi lần huỷ của bot (DEC-254): hai lần huỷ chạy song song từng giữ hai Set riêng, lần xong
     // sau với Set rỗng xoá luôn mục của lần kia và lệnh chờ huỷ bị mất (lệnh mồ côi nằm tới lúc quét).
     let pending = this.#pendingCancels.get(r.botId);
@@ -6965,16 +7024,14 @@ export class Engine {
     }
     // Huỷ của account đang bị SoDEX từ chối cả request (key thu hồi, nonce, 429…): chờ hết nấc chờ, giữ chờ huỷ (DEC-TBD-
     // engine-rest-budget). Không gửi gì nên lệnh vẫn `open`, đối soát vẫn chạy.
-    const waitUntil = this.#runnerCancelBlockedUntil(
-      r,
-      open.map((o) => o.market),
-      startedAt,
-    );
-    if (waitUntil !== null) {
-      for (const o of open) pending.add(o.clOrdId);
-      this.#cancelRetryAt.set(r.botId, waitUntil - CANCEL_RETRY_MS);
-      return;
+    // Bot `multi` (review #738 S2): leg đang chờ giữ lại, leg kia vẫn huỷ ngay.
+    const split = this.#cancelSplit(r, open, startedAt);
+    if (split.until !== null) {
+      for (const o of split.held) pending.add(o.clOrdId);
+      this.#cancelRetryAt.set(r.botId, split.until - CANCEL_RETRY_MS);
     }
+    if (split.send.length === 0) return;
+    open = split.send;
     let results: Awaited<ReturnType<Gateway["cancel"]>>;
     try {
       results = await r.gateway.cancel(
@@ -6986,6 +7043,18 @@ export class Engine {
       // Request huỷ không rời DRIFT (signer lỗi…): lệnh vẫn sống trên SoDEX, giữ "open" và thử lại ở vòng sau.
       for (const o of open) pending.add(o.clOrdId);
       throw error;
+    }
+    // Bot `multi`: phần của một sàn không rời DeskLabs trong khi sàn kia đã huỷ (S2). Huỷ ở sàn sống đã gửi; ghi nấc chờ
+    // theo leg rồi đi đường lỗi như cổng một sàn (key hỏng → pause account), lệnh giữ "open" và thử lại.
+    const notSent = cancelNotSentOf(results);
+    if (notSent !== null) {
+      this.#noteRunnerCancelResults(
+        r,
+        open.map((o) => ({ clOrdID: o.clOrdId, market: o.market })),
+        results,
+      );
+      for (const o of open) pending.add(o.clOrdId);
+      throw notSent;
     }
     // Huỷ không thành (SoDEX từ chối hoặc không rõ): ghi log để lần ra vì sao lệnh còn sống trên sàn. `not_found` có
     // đường riêng ở dưới.
@@ -7793,11 +7862,17 @@ export class Engine {
         list.filter((o) => failed.some((f) => f.clOrdId === o.clOrdID)).map((o) => o.market),
       ),
     ].join(", ");
-    // Bot `multi`: sàn / account của lệnh đóng chưa gửi được (leg đầu tiên gặp lỗi).
-    const failedOn =
-      list.find((o) => failed.some((f) => f.clOrdId === o.clOrdID))?.market ?? r.market;
-    const account = accountFor(r, failedOn);
-    const ex = exchangeName(account);
+    // Bot `multi`: mọi sàn / account có lệnh đóng chưa gửi được (review #738 nit: cả hai leg cùng lỗi thì nêu và pause đủ).
+    const failedAccounts = [
+      ...new Map(
+        list
+          .filter((o) => failed.some((f) => f.clOrdId === o.clOrdID))
+          .map((o) => accountFor(r, o.market))
+          .map((a) => [a.id, a] as const),
+      ).values(),
+    ];
+    if (failedAccounts.length === 0) failedAccounts.push(r.account);
+    const ex = [...new Set(failedAccounts.map(exchangeName))].join(" and ");
     await this.#fenced(r, (tx) =>
       tx.delete(orders).where(
         and(
@@ -7837,7 +7912,8 @@ export class Engine {
         "stop gave up on its close order",
       );
       // Key hỏng thì mọi bot tiền thật khác của account cũng không ký được (như #notSent).
-      if (keyBroken) await this.pauseAccount(account.id, ReasonCode.apiKeyUnusable);
+      if (keyBroken)
+        for (const a of failedAccounts) await this.pauseAccount(a.id, ReasonCode.apiKeyUnusable);
       return true;
     }
     b.attempts += 1;
@@ -9579,7 +9655,9 @@ export class Engine {
     const rows = await this.#d.db
       .select({
         id: bots.id,
-        accountId: sql<string | null>`coalesce(${bots.sodexAccountId}, ${bots.ondoAccountId})`,
+        sodexAccountId: bots.sodexAccountId,
+        ondoAccountId: bots.ondoAccountId,
+        venue: bots.venue,
         strategy: bots.strategy,
         market: bots.market,
         engine: bots.engine,
@@ -9596,10 +9674,14 @@ export class Engine {
           inArray(bots.state, [...ENGINE_ACTIVE_STATES, BotState.paused]),
         ),
       );
+    // Khoá `holders` theo account của TỪNG LEG (review #738 S3, DEC-439 mục 6): leg Ondo của bot `multi` giữ market Ondo
+    // trên account Ondo, nên bot `ondo` cùng account + market thấy nó (và ngược lại).
+    const holderKey = (b: (typeof rows)[number], m: string) =>
+      `${(b.venue === BotVenue.multi && m === hedgeOndoMarketOf(b.config) ? b.ondoAccountId : (b.sodexAccountId ?? b.ondoAccountId)) ?? ""}:${m}`;
     const holders = new Map<string, number>();
     for (const b of rows)
       for (const m of this.#perpMarketsOf(b.strategy, b.market, b.engine, b.config)) {
-        const key = `${b.accountId ?? ""}:${m}`;
+        const key = holderKey(b, m);
         holders.set(key, (holders.get(key) ?? 0) + 1);
       }
     // Lệnh `news_signal` đang mở (#419 engine A) cũng giữ vị thế trên market đó: market có thêm lệnh news thì không còn
@@ -9622,7 +9704,7 @@ export class Engine {
     }
     for (const b of rows) {
       const shared = Object.keys(b.mismatch ?? {}).filter(
-        (m) => (holders.get(`${b.accountId ?? ""}:${m}`) ?? 0) > 1,
+        (m) => (holders.get(holderKey(b, m)) ?? 0) > 1,
       );
       if (shared.length > 0) await this.#dropMismatch(b.id, shared);
     }
@@ -9641,7 +9723,8 @@ export class Engine {
               ? newsOpenMarkets(r.state)
               : this.#perpMarketsOf(r.strategy, r.market, "perps", r.config)
             ).flatMap((m) => {
-              if (holders.get(`${accountId}:${m}`) === 1 && stateOf.has(r.botId)) return [{ r, m }];
+              if (holders.get(`${accountFor(r, m).id}:${m}`) === 1 && stateOf.has(r.botId))
+                return [{ r, m }];
               this.#positionWatch.delete(`${r.botId}:${m}`);
               return [];
             }),

@@ -63,6 +63,20 @@ function itemsOutcome(items: readonly { outcome: string; code?: string }[]): "ok
     : null;
 }
 
+/** Tiền tố `code` của kết quả huỷ khi phần của một sàn không rời DeskLabs (`NotSentError`), xem `cancelNotSentOf`. */
+const NOT_SENT_PREFIX = "not_sent:";
+
+/**
+ * Lỗi `NotSentError` của một sàn trong lô huỷ một phần thành công (bot `multi`): engine ném lại / ghi key hỏng như khi cổng
+ * một sàn ném. null khi không có.
+ */
+export function cancelNotSentOf(results: readonly CancelResult[]): NotSentError | null {
+  for (const x of results)
+    if (x.outcome === "rejected" && x.scope === "request" && x.code.startsWith(NOT_SENT_PREFIX))
+      return new NotSentError(x.code.slice(NOT_SENT_PREFIX.length) as NotSentError["code"]);
+  return null;
+}
+
 export class MultiVenueGateway implements Gateway<VenueAccountRef> {
   readonly #legs: () => MultiVenueLegs;
   readonly #venues: ReadonlyMap<string, MultiVenue>;
@@ -182,13 +196,24 @@ export class MultiVenueGateway implements Gateway<VenueAccountRef> {
         ),
       ),
     );
-    // Như cổng một sàn: lỗi (ví dụ signer SoDEX không ký, `NotSentError`) ném lên cho engine xử lý (key hỏng, thử lại).
-    // Lệnh huỷ của sàn kia nếu đã gửi thì lần huỷ lại sau nhận `not_found` / `ended` và được đối soát.
-    const failed = settled.find((x) => x.status === "rejected");
-    if (failed !== undefined) throw failed.reason;
+    // Mọi sàn đều lỗi: ném lên như cổng một sàn (engine xử lý key hỏng, thử lại). Chỉ một sàn lỗi (review #738 S2): trả
+    // kết quả của sàn còn sống, phần của sàn lỗi ghi `rejected` + `scope: "request"` (lệnh chưa được xử lý, vẫn `open`; nấc
+    // chờ huỷ tăng riêng cho account của sàn đó). `NotSentError` giữ mã trong `code` (`not_sent:<mã>`) để engine vẫn đi đường
+    // key hỏng (`cancelNotSentOf`).
+    const firstFail = settled.find((x) => x.status === "rejected");
+    if (firstFail !== undefined && settled.every((x) => x.status === "rejected"))
+      throw firstFail.reason;
     const byId = new Map<string, CancelResult>();
-    for (const res of settled)
-      if (res.status === "fulfilled") for (const x of res.value) byId.set(x.clOrdID, x);
+    settled.forEach((res, i) => {
+      if (res.status === "fulfilled") {
+        for (const x of res.value) byId.set(x.clOrdID, x);
+        return;
+      }
+      const e: unknown = res.reason;
+      const code = e instanceof NotSentError ? `${NOT_SENT_PREFIX}${e.code}` : "venue_error";
+      for (const o of groups[i]?.[1] ?? [])
+        byId.set(o.clOrdID, { clOrdID: o.clOrdID, outcome: "rejected", code, scope: "request" });
+    });
     return orders.map(
       (o): CancelResult => byId.get(o.clOrdID) ?? { clOrdID: o.clOrdID, outcome: "unknown" },
     );

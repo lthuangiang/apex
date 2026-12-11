@@ -12,7 +12,7 @@ import type {
   VenueAccountRef,
 } from "../src/gateway";
 import { NotSentError } from "../src/http-gateway";
-import { MultiVenueGateway, type MultiVenue } from "../src/multi-gateway";
+import { cancelNotSentOf, MultiVenueGateway, type MultiVenue } from "../src/multi-gateway";
 
 const sodexAccount: SodexAccountRef = {
   venue: "sodex",
@@ -199,22 +199,37 @@ describe("MultiVenueGateway (Hedge two_exchanges, #728)", () => {
     expect(new Set(ondoCalls.map((c) => c.accountId))).toEqual(new Set(["ondo-acc"]));
   });
 
-  it("throws a cancel error from either venue", async () => {
-    const { gw } = setup({
+  it("keeps the live venue's cancel results when one venue throws (review #738 S2)", async () => {
+    const boom = () => {
+      throw new NotSentError("key_unusable");
+    };
+    const list = [
+      { clOrdID: "a1", market: "ETH-USD", engine: "perps" as const },
+      { clOrdID: "b1", market: "ETH-USD.P", engine: "perps" as const },
+    ];
+    const { gw } = setup({ cancel: boom });
+    const res = await gw.cancel(sodexAccount, list, fence);
+    expect(res).toEqual([
+      { clOrdID: "a1", outcome: "rejected", code: "not_sent:key_unusable", scope: "request" },
+      { clOrdID: "b1", outcome: "ok" },
+    ]);
+    expect(cancelNotSentOf(res)?.code).toBe("key_unusable");
+    const net = setup(undefined, {
       cancel: () => {
-        throw new NotSentError("key_unusable");
+        throw new Error("ETIMEDOUT");
       },
     });
-    await expect(
-      gw.cancel(
-        sodexAccount,
-        [
-          { clOrdID: "a1", market: "ETH-USD", engine: "perps" },
-          { clOrdID: "b1", market: "ETH-USD.P", engine: "perps" },
-        ],
-        fence,
-      ),
-    ).rejects.toBeInstanceOf(NotSentError);
+    const res2 = await net.gw.cancel(sodexAccount, list, fence);
+    expect(res2[1]).toEqual({
+      clOrdID: "b1",
+      outcome: "rejected",
+      code: "venue_error",
+      scope: "request",
+    });
+    expect(cancelNotSentOf(res2)).toBeNull();
+    // Cả hai sàn lỗi: ném như cổng một sàn.
+    const both = setup({ cancel: boom }, { cancel: boom });
+    await expect(both.gw.cancel(sodexAccount, list, fence)).rejects.toBeInstanceOf(NotSentError);
   });
 
   it("merges positions of both venues and fails when one venue can't be read", async () => {

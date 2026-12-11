@@ -153,6 +153,26 @@ export interface HedgeVenueHealth {
   wsDownSince?: number | null;
 }
 
+/** Lịch sử REST gần nhất của một leg (engine giữ): lần thành công cuối, lần lỗi đầu và cuối kể từ lần thành công đó. */
+export interface HedgeRestTrack {
+  okAt: number | null;
+  firstFailAt: number | null;
+  lastFailAt: number | null;
+}
+
+/**
+ * `restFailingSince` cho `HedgeVenueHealth` (DEC-440, review #738 S4). Chỉ lỗi của sàn / mạng (timeout, 5xx, mất kết nối)
+ * được ghi vào `track`; signer / Vault (`NotSentError`) và `RATE_LIMITED` của DeskLabs không bao giờ được ghi. Mốc là lần
+ * thành công cuối (chưa từng thành công: lần lỗi đầu). Chỉ coi là "REST hỏng 30 s" khi vẫn còn lần thử lỗi từ 30 s sau mốc
+ * trở đi: một lần lỗi rồi im lặng (không gọi thêm) không làm sàn bị coi là chết. Trả mốc, hoặc null khi chưa đủ.
+ */
+export function hedgeRestFailingSince(track: HedgeRestTrack): number | null {
+  if (track.lastFailAt === null) return null;
+  if (track.okAt !== null && track.okAt >= track.lastFailAt) return null;
+  const since = track.okAt ?? track.firstFailAt ?? track.lastFailAt;
+  return track.lastFailAt - since >= HEDGE_VENUE_DOWN_MS ? since : null;
+}
+
 export type HedgeVenueDownCause = "rest" | "price" | "ws";
 
 export interface HedgeVenueDown {

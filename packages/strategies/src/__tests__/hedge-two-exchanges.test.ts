@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   HEDGE_PRICE_FRESH_MS,
   HEDGE_VENUE_DOWN_MS,
+  hedgeRestFailingSince,
   chooseVenueSides,
   gapWaitLog,
   hedgeEntryGate,
@@ -219,5 +220,39 @@ describe("hedge two_exchanges venue down (DEC-439, Q4 / Q5)", () => {
     expect(venueDownActions({ venue: "sodex", cause: "rest", forMs: 45_000 })[0]).toMatchObject({
       why: expect.stringContaining("SoDEX didn't answer for 45 s.") as unknown,
     });
+  });
+});
+
+describe("hedge two_exchanges REST down rule (DEC-440, review #738 S4)", () => {
+  it("anchors on the last success and needs failures 30 s after it", () => {
+    expect(hedgeRestFailingSince({ okAt: 1000, firstFailAt: 2000, lastFailAt: 2000 })).toBeNull();
+    expect(
+      hedgeRestFailingSince({
+        okAt: 1000,
+        firstFailAt: 2000,
+        lastFailAt: 1000 + HEDGE_VENUE_DOWN_MS - 1,
+      }),
+    ).toBeNull();
+    expect(
+      hedgeRestFailingSince({
+        okAt: 1000,
+        firstFailAt: 2000,
+        lastFailAt: 1000 + HEDGE_VENUE_DOWN_MS,
+      }),
+    ).toBe(1000);
+  });
+
+  it("clears on a later success and anchors on the first failure when nothing ever succeeded", () => {
+    expect(
+      hedgeRestFailingSince({ okAt: 50_000, firstFailAt: 1000, lastFailAt: 40_000 }),
+    ).toBeNull();
+    expect(
+      hedgeRestFailingSince({
+        okAt: null,
+        firstFailAt: 5000,
+        lastFailAt: 5000 + HEDGE_VENUE_DOWN_MS,
+      }),
+    ).toBe(5000);
+    expect(hedgeRestFailingSince({ okAt: null, firstFailAt: null, lastFailAt: null })).toBeNull();
   });
 });
