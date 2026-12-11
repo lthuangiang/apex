@@ -1,6 +1,7 @@
 import { users, type Db, type DbTx } from "@drift/db";
 import {
   AppError,
+  BotVenue,
   ErrorCode,
   HedgeMode,
   HedgeVenue,
@@ -40,12 +41,15 @@ function invalid(fieldErrors: Record<string, string[]>): AppError {
 }
 
 /**
- * Giai đoạn 1–2: chỉ `one_exchange`, trên SoDEX (#712) hoặc Ondo (#715). `config.venue` phải khớp sàn của bot (`bots.venue`,
- * body `venue` lúc tạo): bot Ondo đi đường key Ondo của team, bot SoDEX đi đường account SoDEX (config đã qua schema).
+ * Chế độ và sàn của bot Hedge. `two_exchanges` (DEC-439, H6d #729) chỉ là bot `multi` (hai account), và bot `multi` chỉ là
+ * `two_exchanges`. `one_exchange` trên SoDEX (#712) hoặc Ondo (#715): `config.venue` phải khớp sàn của bot (`bots.venue`,
+ * body `venue` lúc tạo).
  */
 export function assertHedgePhase(config: Record<string, unknown>, venue: string): void {
-  if (config.mode === HedgeMode.twoExchanges)
-    throw invalid({ mode: ["Two exchanges is not available yet."] });
+  const two = config.mode === HedgeMode.twoExchanges;
+  if (two !== (venue === BotVenue.multi))
+    throw invalid(two ? { venue: ["Pick SoDEX."] } : { mode: ["Pick Two exchanges."] });
+  if (two) return;
   const want = venue === Venue.ondo ? HedgeVenue.ondo : HedgeVenue.sodex;
   if ((config.venue ?? HedgeVenue.sodex) !== want)
     throw invalid({
@@ -58,7 +62,7 @@ export function assertHedgeLocks(
   before: Record<string, unknown>,
   after: Record<string, unknown>,
 ): void {
-  const locked = (["mode", "venue", "marketA", "marketB"] as const).filter(
+  const locked = (["mode", "venue", "marketA", "marketB", "marketOndo"] as const).filter(
     (field) => (before[field] ?? null) !== (after[field] ?? null),
   );
   if (locked.length > 0) throw invalid(Object.fromEntries(locked.map((f) => [f, ["locked"]])));

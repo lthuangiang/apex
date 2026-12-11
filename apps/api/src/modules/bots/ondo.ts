@@ -2,13 +2,14 @@ import { botRuntime, bots, botVersions, ondoAccounts, users, type Db, type DbTx 
 import {
   AppError,
   BotState,
+  BotVenue,
   CheckKey,
   ErrorCode,
+  HedgeMode,
   OndoEnvironment,
   ReasonCode,
   Strategy,
   UserRole,
-  Venue,
   dec,
   hedgeMarkets,
   type MdInstrumentValue,
@@ -52,7 +53,15 @@ export const ONDO_STRATEGIES: readonly string[] = [
 /** Mọi market Ondo bot giữ: Hedge (#715) cả hai leg, chiến lược khác `bots.market`. */
 export function ondoMarketsOf(strategy: string, market: string, config: unknown): string[] {
   if (strategy !== Strategy.hedge || config === null || typeof config !== "object") return [market];
-  const c = config as { marketA?: unknown; marketB?: unknown };
+  const c = config as {
+    marketA?: unknown;
+    marketB?: unknown;
+    marketOndo?: unknown;
+    mode?: unknown;
+  };
+  // Hedge `two_exchanges` (DEC-439): chỉ leg Ondo (`marketOndo`) nằm trên Ondo; leg SoDEX theo luật market của SoDEX.
+  if (c.mode === HedgeMode.twoExchanges)
+    return typeof c.marketOndo === "string" && c.marketOndo !== "" ? [c.marketOndo] : [];
   const out = hedgeMarkets({
     marketA: typeof c.marketA === "string" ? c.marketA : market,
     marketB: typeof c.marketB === "string" ? c.marketB : undefined,
@@ -162,7 +171,7 @@ export async function assertOndoConfig(
   const fields: [string, string][] =
     strategy === Strategy.hedge
       ? ondoMarketsOf(strategy, requirementOf(strategy, config).market, config).map((m, i) => [
-          i === 0 ? "marketA" : "marketB",
+          config.mode === HedgeMode.twoExchanges ? "marketOndo" : i === 0 ? "marketA" : "marketB",
           m,
         ])
       : [["market", requirementOf(strategy, config).market]];
@@ -219,7 +228,8 @@ export async function assertOndoMarketFree(
     .leftJoin(botVersions, eq(botVersions.id, bots.activeVersionId))
     .where(
       and(
-        eq(bots.venue, Venue.ondo),
+        // Bot `multi` giữ market Ondo của leg Ondo (DEC-439 mục 6, review #738 S3).
+        inArray(bots.venue, [BotVenue.ondo, BotVenue.multi]),
         inArray(bots.state, HOLDING_STATES),
         ...(selfId === null ? [] : [ne(bots.id, selfId)]),
       ),
@@ -252,6 +262,68 @@ export async function assertOndoRunnable(
   if (!(await ondoAccountActive(db, b.ondoAccountId)))
     throw new AppError(ErrorCode.ondoNotConnected, "Connect your Ondo Perps key first.");
   await assertOndoMarketFree(db, await ondoBotMarkets(db, b), b.id);
+}
+
+/**
+ * Account Ondo cho bot Hedge `two_exchanges` mới (H6d #729, DEC-439 S2): key Ondo mainnet `active` của user, đã ghim vào
+ * đúng account SoDEX của bot. Không có key → `ONDO_NOT_CONNECTED`; có mà chưa ghim / ghim account khác → `ONDO_NOT_LINKED`.
+ */
+export async function linkedOndoAccount(
+  db: Db | DbTx,
+  userId: string,
+  sodexAccountId: string,
+): Promise<typeof ondoAccounts.$inferSelect> {
+  const oa = await activeOndoAccount(db, userId);
+  if (oa.shardSodexAccountId !== sodexAccountId) throw notLinked();
+  return oa;
+}
+
+function notLinked(): AppError {
+  return new AppError(
+    ErrorCode.ondoNotLinked,
+    "Your Ondo Perps key isn't linked to this SoDEX account.",
+  );
+}
+
+/**
+ * Start / Resume bot `multi` (H6d #729): công tắc Ondo + role team, key Ondo của bot còn `active` và vẫn ghim vào account
+ * SoDEX của bot (engine cũng không nạp bot khi lệch, #738), market Ondo còn trống (kiểm sơ bộ; kiểm lại dưới khoá).
+ */
+export async function assertMultiRunnable(
+  db: Db | DbTx,
+  ondo: OndoBotDeps | undefined,
+  userId: string,
+  b: Pick<
+    typeof bots.$inferSelect,
+    "id" | "market" | "sodexAccountId" | "ondoAccountId" | "strategy" | "activeVersionId"
+  >,
+): Promise<OndoBotDeps> {
+  const deps = await assertOndoAvailable(db, ondo, userId);
+  const [oa] = await db
+    .select({ status: ondoAccounts.status, pin: ondoAccounts.shardSodexAccountId })
+    .from(ondoAccounts)
+    .where(eq(ondoAccounts.id, b.ondoAccountId ?? ""))
+    .limit(1);
+  if (oa?.status !== "active")
+    throw new AppError(ErrorCode.ondoNotConnected, "Connect your Ondo Perps key first.");
+  if (oa.pin === null || oa.pin !== b.sodexAccountId) throw notLinked();
+  await assertOndoMarketFree(db, await ondoBotMarkets(db, b), b.id);
+  return deps;
+}
+
+/**
+ * "Before it starts" của bot `multi` (màn B): gộp kiểm tra SoDEX và Ondo theo từng mục. Mục có ở cả hai đạt khi cả hai
+ * đạt (hiện số liệu của bên chưa đạt); mục chỉ một sàn có (builder fee, số dư SoDEX, đòn bẩy) giữ nguyên.
+ */
+export function mergeStartChecks(sodex: StartChecks, ondo: StartChecks): StartChecks {
+  const keys = [...new Set([...sodex.checks, ...ondo.checks].map((c) => c.key))];
+  const checks = keys
+    .map((key) => {
+      const both = [sodex, ondo].flatMap((x) => x.checks.filter((c) => c.key === key));
+      return both.find((c) => !c.ok) ?? both[0];
+    })
+    .filter((c): c is StartChecks["checks"][number] => c !== undefined);
+  return { checks, allOk: checks.every((c) => c.ok) };
 }
 
 /**
@@ -321,7 +393,8 @@ export async function ondoStartChecks(
         required: d.required,
         capitalField: d.capitalField,
         suggestedCapital: d.suggestedCapital,
-        ...(markets.length > 1 ? { market } : {}),
+        // Bot `multi`: ghi market Ondo để màn B biết leg nào thiếu.
+        ...(markets.length > 1 || config.mode === HedgeMode.twoExchanges ? { market } : {}),
       };
     }
   }

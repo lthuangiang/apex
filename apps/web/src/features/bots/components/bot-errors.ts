@@ -70,6 +70,7 @@ export function useBotErrorText() {
     }
     const messages: Partial<Record<ApiError["code"], string>> = {
       ONDO_NOT_CONNECTED: t("ondoNotConnected"),
+      ONDO_NOT_LINKED: t("ondoNotLinked"),
       TWO_FACTOR_INVALID: t("twoFactor"),
       TWO_FACTOR_REQUIRED: t("twoFactor"),
       BUILDER_FEE_NOT_APPROVED: t("builderFee"),

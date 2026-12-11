@@ -1,0 +1,299 @@
+import { randomUUID } from "node:crypto";
+
+import {
+  botSummarySchema,
+  errorResponseSchema,
+  startChecksSchema,
+  type MdInstrumentValue,
+} from "@drift/shared";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { signIn, startTestEnv, TestClient, type TestEnv } from "./helpers";
+
+// H6d (#729, DEC-439): bot Hedge `two_exchanges` = bot `multi`, leg SoDEX `marketA` trên account SoDEX của user, leg Ondo
+// `marketOndo` trên key Ondo đã ghim vào đúng account đó (S2). Market Ondo của leg Ondo do bot giữ như bot Ondo (review #738
+// S3). SoDEX là mock, dữ liệu Ondo giả; không gọi sàn thật.
+
+const ADDRESS = "0x4E1e4796c10C637EDAB56461450BD8D02EFb29Db";
+const ONDO = "BTC-USD.P";
+const state = {
+  instruments: new Map<string, MdInstrumentValue>(),
+  prices: new Map<string, { price: string; at: number }>(),
+};
+let env: TestEnv;
+
+beforeAll(async () => {
+  env = await startTestEnv({
+    hedge: { enabled: true },
+    ondo: {
+      enabled: () => true,
+      signer: {
+        store: () => Promise.reject(new Error("not used")),
+        signVerify: () => Promise.reject(new Error("not used")),
+        remove: () => Promise.reject(new Error("not used")),
+      },
+      reader: () => ({ getAccount: () => Promise.reject(new Error("not used")) }),
+      market: {
+        markets: () => Promise.resolve([...state.instruments.keys()]),
+        instrument: (m) => Promise.resolve(state.instruments.get(m) ?? null),
+        lastPrice: (m) => Promise.resolve(state.prices.get(m) ?? null),
+      },
+    },
+  });
+});
+afterAll(async () => {
+  await env.close();
+});
+beforeEach(async () => {
+  const at = env.clock.now.getTime();
+  state.instruments = new Map([
+    [
+      ONDO,
+      {
+        market: ONDO,
+        tickSize: "0.1",
+        sizeStep: "0.0001",
+        minSize: null,
+        maxLeverage: "10",
+        disabled: false,
+        at,
+      },
+    ],
+  ]);
+  state.prices = new Map([[ONDO, { price: "100000", at }]]);
+  await env.pool.query("update bots set state = 'stopped' where venue in ('ondo', 'multi')");
+});
+
+const errorOf = (body: string) => errorResponseSchema.parse(JSON.parse(body)).error;
+
+const two = (over: Record<string, unknown> = {}) => ({
+  mode: "two_exchanges",
+  marketA: "BTC-USD",
+  marketOndo: ONDO,
+  sizeUsdc: "400",
+  sliceUsdc: "200",
+  leverage: 3,
+  maxLossUsdc: "50",
+  ...over,
+});
+
+/** User team có account SoDEX + key DeskLabs; `pin`: key Ondo ghim vào account SoDEX (`true`), không ghim, hoặc không có key. */
+async function teamUser(pin: boolean | "none" = true) {
+  const client = new TestClient(env.app);
+  const email = `hedge-multi-${randomUUID()}@example.com`;
+  await signIn(env, client, email);
+  const u = await env.pool.query<{ id: string }>("select id from users where email = $1", [email]);
+  const userId = u.rows[0]?.id ?? "";
+  await env.pool.query("update users set role = 'team' where id = $1", [userId]);
+  const accountID = Math.floor(Math.random() * 1e9);
+  env.sodex.addUser(ADDRESS, accountID);
+  const { rows } = await env.pool.query<{ id: string }>(
+    "insert into sodex_accounts (id, user_id, address, sodex_account_id, network, status) values (gen_random_uuid(), $1, $2, $3, 'mainnet', 'connected') returning id",
+    [userId, ADDRESS, accountID],
+  );
+  const sodexId = rows[0]?.id ?? "";
+  await env.pool.query(
+    "insert into api_keys (id, sodex_account_id, name, public_key, ciphertext, kms_key_ref, last4, permissions_mask, expires_at, status) values (gen_random_uuid(), $1, 'DRIFT', $2, 'x', 'x', '5508', 14, now() + interval '100 days', 'active')",
+    [sodexId, ADDRESS],
+  );
+  const ondoId = randomUUID();
+  if (pin !== "none")
+    await env.pool.query(
+      `insert into ondo_accounts (id, user_id, environment, key_id, secret_ciphertext, kms_key_ref, last4, scopes, status, shard_sodex_account_id)
+       values ($3, $1, 'mainnet', $2, 'vault:v1:test', 'vault-transit:drift-ondo', 'ab12', '{trade}', 'active', $4)`,
+      [userId, `ondoKeyId_test${randomUUID().slice(0, 8)}`, ondoId, pin ? sodexId : null],
+    );
+  return { client, userId, sodexId, ondoId };
+}
+
+function create(client: TestClient, config: Record<string, unknown>) {
+  return client.request("POST", "/api/v1/bots", {
+    body: { name: "Hedge 2x", paramSource: "manual", strategy: "hedge", config },
+  });
+}
+
+const vmOn = (market: string) => ({
+  market,
+  leverage: 2,
+  volumeTarget: "100000",
+  orderSize: "200",
+  distanceBp: "1",
+  maxInventory: "1000",
+  refreshSeconds: 3,
+  runUntil: "target_or_budget",
+  costBudget: "100",
+  inventoryLossStop: "50",
+  onStop: "close_inventory",
+});
+
+describe("Hedge two_exchanges bots API (H6d #729)", () => {
+  it("creates a multi bot owned by both the SoDEX account and the pinned Ondo key", async () => {
+    const { client, sodexId, ondoId } = await teamUser();
+    const res = await create(client, two());
+    expect(res.statusCode).toBe(201);
+    const bot = botSummarySchema.parse(res.json());
+    expect(bot.market).toBe("BTC-USD");
+    const { rows } = await env.pool.query<{
+      venue: string;
+      sodex_account_id: string;
+      ondo_account_id: string;
+    }>("select venue, sodex_account_id, ondo_account_id from bots where id = $1", [bot.id]);
+    expect(rows[0]).toEqual({ venue: "multi", sodex_account_id: sodexId, ondo_account_id: ondoId });
+  });
+
+  it("needs an Ondo key, pinned to this SoDEX account", async () => {
+    const none = await teamUser("none");
+    const a = await create(none.client, two());
+    expect(a.statusCode).toBe(409);
+    expect(errorOf(a.body).code).toBe("ONDO_NOT_CONNECTED");
+    const unpinned = await teamUser(false);
+    const b = await create(unpinned.client, two());
+    expect(b.statusCode).toBe(409);
+    expect(errorOf(b.body).code).toBe("ONDO_NOT_LINKED");
+    const { rows } = await env.pool.query<{ n: string }>(
+      "select count(*) as n from bots where user_id = any($1)",
+      [[none.userId, unpinned.userId]],
+    );
+    expect(Number(rows[0]?.n)).toBe(0);
+  });
+
+  it("checks the Ondo leg: listed on Ondo and leverage under its maximum", async () => {
+    const { client } = await teamUser();
+    state.instruments.delete(ONDO);
+    const missing = await create(client, two());
+    expect(errorOf(missing.body)).toMatchObject({
+      code: "VALIDATION_FAILED",
+      details: { fieldErrors: { marketOndo: ["Market not found on Ondo Perps."] } },
+    });
+    state.instruments.set(ONDO, {
+      market: ONDO,
+      tickSize: "0.1",
+      sizeStep: "0.0001",
+      minSize: null,
+      maxLeverage: "10",
+      disabled: false,
+      at: env.clock.now.getTime(),
+    });
+    const lev = await create(client, two({ leverage: 15 }));
+    expect(errorOf(lev.body).code).toBe("VALIDATION_FAILED");
+  });
+
+  it("refuses one_exchange as multi and two_exchanges on the Ondo route", async () => {
+    const { client } = await teamUser();
+    const ondo = await client.request("POST", "/api/v1/bots", {
+      body: { name: "H", paramSource: "manual", strategy: "hedge", venue: "ondo", config: two() },
+    });
+    expect(errorOf(ondo.body)).toMatchObject({
+      code: "VALIDATION_FAILED",
+      details: { fieldErrors: { venue: ["Pick SoDEX."] } },
+    });
+  });
+
+  it("holds the Ondo market: no other team bot on it, and the reverse", async () => {
+    const team = await teamUser();
+    const other = await teamUser();
+    const vm = await other.client.request("POST", "/api/v1/bots", {
+      body: {
+        name: "VM",
+        paramSource: "manual",
+        venue: "ondo",
+        strategy: "volume_maker",
+        config: vmOn(ONDO),
+      },
+    });
+    expect(vm.statusCode).toBe(201);
+    const vmId = vm.json<{ id: string }>().id;
+    await env.pool.query("update bots set state = 'running' where id = $1", [vmId]);
+    const taken = await create(team.client, two());
+    expect(taken.statusCode).toBe(409);
+    expect(errorOf(taken.body)).toMatchObject({
+      code: "ONDO_MARKET_TAKEN",
+      details: { market: ONDO },
+    });
+    await env.pool.query("update bots set state = 'stopped' where id = $1", [vmId]);
+    const h = await create(team.client, two());
+    expect(h.statusCode).toBe(201);
+    await env.pool.query("update bots set state = 'running' where id = $1", [
+      h.json<{ id: string }>().id,
+    ]);
+    // Bot `multi` đang chạy giữ market Ondo của leg Ondo.
+    const blocked = await other.client.request("POST", "/api/v1/bots", {
+      body: {
+        name: "VM",
+        paramSource: "manual",
+        venue: "ondo",
+        strategy: "volume_maker",
+        config: vmOn(ONDO),
+      },
+    });
+    expect(blocked.statusCode).toBe(409);
+    expect(errorOf(blocked.body).code).toBe("ONDO_MARKET_TAKEN");
+  });
+
+  it("refuses Start when the Ondo key was re-pinned to another account", async () => {
+    const team = await teamUser();
+    const h = await create(team.client, two());
+    expect(h.statusCode).toBe(201);
+    await env.pool.query("update ondo_accounts set shard_sodex_account_id = null where id = $1", [
+      team.ondoId,
+    ]);
+    const res = await team.client.request(
+      "POST",
+      `/api/v1/bots/${h.json<{ id: string }>().id}/actions/start`,
+      { body: { acknowledged: true } },
+    );
+    expect(res.statusCode).toBe(409);
+    expect(errorOf(res.body).code).toBe("ONDO_NOT_LINKED");
+  });
+
+  it("merges SoDEX and Ondo checks before it starts", async () => {
+    const team = await teamUser();
+    const ok = await team.client.request("POST", "/api/v1/bots/checks", {
+      body: { strategy: "hedge", config: two() },
+    });
+    expect(ok.statusCode).toBe(200);
+    const okChecks = startChecksSchema.parse(ok.json()).checks;
+    expect(okChecks.find((c) => c.key === "api_key")?.ok).toBe(true);
+    // Một key chỉ xuất hiện một lần.
+    expect(new Set(okChecks.map((c) => c.key)).size).toBe(okChecks.length);
+    // Giá Ondo cũ → fresh_price ✕ dù SoDEX có giá mới.
+    state.prices.set(ONDO, { price: "100000", at: env.clock.now.getTime() - 120_000 });
+    const stale = await team.client.request("POST", "/api/v1/bots/checks", {
+      body: { strategy: "hedge", config: two() },
+    });
+    expect(
+      startChecksSchema.parse(stale.json()).checks.find((c) => c.key === "fresh_price")?.ok,
+    ).toBe(false);
+    // Key Ondo chưa ghim → api_key ✕ (dry run không chặn, chỉ báo).
+    const unpinned = await teamUser(false);
+    const res = await unpinned.client.request("POST", "/api/v1/bots/checks", {
+      body: { strategy: "hedge", config: two() },
+    });
+    expect(startChecksSchema.parse(res.json()).checks.find((c) => c.key === "api_key")?.ok).toBe(
+      false,
+    );
+  });
+
+  it("edits a multi bot under both exchanges' rules", async () => {
+    const team = await teamUser();
+    const h = await create(team.client, two());
+    expect(h.statusCode).toBe(201);
+    const id = h.json<{ id: string }>().id;
+    const ok = await team.client.request("POST", `/api/v1/bots/${id}/versions`, {
+      body: { paramSource: "manual", config: two({ slPct: "4" }) },
+    });
+    expect(ok.statusCode).toBe(202);
+    // Ondo BTC-USD.P tối đa 10×: 15× bị từ chối dù SoDEX cho 20×.
+    const lev = await team.client.request("POST", `/api/v1/bots/${id}/versions`, {
+      body: { paramSource: "manual", config: two({ leverage: 15 }) },
+    });
+    expect(errorOf(lev.body).code).toBe("VALIDATION_FAILED");
+    const mode = await team.client.request("POST", `/api/v1/bots/${id}/versions`, {
+      body: {
+        paramSource: "manual",
+        config: two({ mode: "one_exchange", marketOndo: undefined, marketB: "ETH-USD" }),
+      },
+    });
+    expect(errorOf(mode.body).code).toBe("VALIDATION_FAILED");
+  });
+});
