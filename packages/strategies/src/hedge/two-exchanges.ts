@@ -158,17 +158,50 @@ export interface HedgeRestTrack {
   okAt: number | null;
   firstFailAt: number | null;
   lastFailAt: number | null;
+  /** Số lần thử lỗi riêng biệt kể từ lần thành công cuối (DEC-442): các lỗi cách nhau dưới `HEDGE_REST_FAIL_GAP_MS` tính một. */
+  fails: number;
+}
+
+/** Cần ít nhất ngần này lần thử lỗi riêng biệt mới coi REST của sàn là hỏng (DEC-442). */
+export const HEDGE_REST_MIN_FAILS = 3;
+/** Các lỗi cách nhau dưới ngần này (ms) là cùng một lần thử (nhiều lời gọi song song cùng hết giờ). */
+export const HEDGE_REST_FAIL_GAP_MS = 1_000;
+/** Đang có lỗi REST: engine thăm dò sàn bằng một lệnh đọc rẻ mỗi ngần này (ms, DEC-442). */
+export const HEDGE_REST_PROBE_MS = 5_000;
+
+/** Ghi một kết quả REST của một leg (DEC-442): thành công xoá hết; lỗi đặt mốc đầu, cập nhật mốc cuối, đếm lần thử riêng biệt. */
+export function noteHedgeRest(
+  track: HedgeRestTrack | undefined,
+  outcome: "ok" | "fail",
+  now: number,
+): HedgeRestTrack {
+  if (outcome === "ok") return { okAt: now, firstFailAt: null, lastFailAt: null, fails: 0 };
+  const cur = track ?? { okAt: null, firstFailAt: null, lastFailAt: null, fails: 0 };
+  const same = cur.lastFailAt !== null && now - cur.lastFailAt < HEDGE_REST_FAIL_GAP_MS;
+  return {
+    okAt: cur.okAt,
+    firstFailAt: cur.firstFailAt ?? now,
+    lastFailAt: now,
+    fails: same ? cur.fails : cur.fails + 1,
+  };
+}
+
+/** Leg đang có lỗi REST chưa được một lần thành công xoá (engine thăm dò khi đúng, DEC-442). */
+export function hedgeRestFailing(track: HedgeRestTrack | undefined): boolean {
+  if (track === undefined || track.lastFailAt === null) return false;
+  return track.okAt === null || track.okAt < track.lastFailAt;
 }
 
 /**
- * `restFailingSince` cho `HedgeVenueHealth` (DEC-440, review #738 S4). Chỉ lỗi của sàn / mạng (timeout, 5xx, mất kết nối)
- * được ghi vào `track`; signer / Vault (`NotSentError`) và `RATE_LIMITED` của DeskLabs không bao giờ được ghi. Mốc là lần
- * thành công cuối (chưa từng thành công: lần lỗi đầu). Chỉ coi là "REST hỏng 30 s" khi vẫn còn lần thử lỗi từ 30 s sau mốc
- * trở đi: một lần lỗi rồi im lặng (không gọi thêm) không làm sàn bị coi là chết. Trả mốc, hoặc null khi chưa đủ.
+ * `restFailingSince` cho `HedgeVenueHealth` (DEC-440, sửa theo DEC-442). Chỉ lỗi của sàn / mạng (timeout, 5xx, mất kết nối)
+ * được ghi vào `track`; signer / Vault (`NotSentError`), `RATE_LIMITED` của DeskLabs và lỗi schema không bao giờ là lỗi.
+ * Mốc là lần thành công cuối (chưa từng thành công: lần lỗi đầu). "REST hỏng" chỉ khi CẢ HAI: vẫn còn lần thử lỗi từ 30 s
+ * sau mốc trở đi, và có ít nhất `HEDGE_REST_MIN_FAILS` lần thử lỗi riêng biệt kể từ mốc. Một request chậm treo tới hết giờ
+ * chỉ là một lần thử, không làm sàn bị coi là chết. Trả mốc, hoặc null khi chưa đủ.
  */
 export function hedgeRestFailingSince(track: HedgeRestTrack): number | null {
-  if (track.lastFailAt === null) return null;
-  if (track.okAt !== null && track.okAt >= track.lastFailAt) return null;
+  if (!hedgeRestFailing(track) || track.lastFailAt === null) return null;
+  if (track.fails < HEDGE_REST_MIN_FAILS) return null;
   const since = track.okAt ?? track.firstFailAt ?? track.lastFailAt;
   return track.lastFailAt - since >= HEDGE_VENUE_DOWN_MS ? since : null;
 }

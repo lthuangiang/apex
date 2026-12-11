@@ -169,6 +169,73 @@ describe("toOndoOrder reduce-only (DEC-430)", () => {
   });
 });
 
+describe("toOndoOrder reduce-only on resting limits (#750)", () => {
+  it("never sends reduceOnly on a GTC limit: a Hedge exit slice on the Ondo leg is accepted, not reduce_only_invalid_tif", () => {
+    expect(
+      toOndoOrder(
+        limit("c", { timeInForce: "GTC", reduceOnly: true, side: "buy", tag: "hg:1:out1:B:t1" }),
+      ),
+    ).toMatchObject({ type: "limit", timeInForce: "GTC", reduceOnly: false });
+  });
+
+  it("covers every Hedge order kind on the Ondo leg: only IOC / market keep reduce-only", () => {
+    const kinds: [string, OrderIntent, boolean][] = [
+      [
+        "entry slice",
+        limit("c", { timeInForce: "GTC", reduceOnly: false, tag: "hg:1:in1:B:t1" }),
+        false,
+      ],
+      [
+        "entry retry",
+        limit("c", { timeInForce: "GTC", reduceOnly: false, tag: "hg:1:in1:B:t2" }),
+        false,
+      ],
+      [
+        "exit slice",
+        limit("c", { timeInForce: "GTC", reduceOnly: true, tag: "hg:1:out1:B:t1" }),
+        false,
+      ],
+      [
+        "exit retry",
+        limit("c", { timeInForce: "GTC", reduceOnly: true, tag: "hg:1:out1:B:t3" }),
+        false,
+      ],
+      [
+        "trim",
+        {
+          ...limit("c"),
+          type: "market",
+          timeInForce: "IOC",
+          reduceOnly: true,
+          tag: "hg:1:in1:trim:B",
+        },
+        true,
+      ],
+      [
+        "close",
+        {
+          ...limit("c"),
+          type: "market",
+          timeInForce: "IOC",
+          reduceOnly: true,
+          tag: "hg:1:close:B:0",
+        },
+        true,
+      ],
+    ];
+    for (const [name, o, ro] of kinds) expect(toOndoOrder(o).reduceOnly, name).toBe(ro);
+  });
+
+  it("sends the exit slice to Ondo without reduceOnly on the wire", async () => {
+    const { gw, calls } = setup(() => ok(order()));
+    await gw.submit(ACCOUNT, [
+      limit("dabc123-1-ff-0", { timeInForce: "GTC", reduceOnly: true, tag: "hg:1:out1:B:t1" }),
+    ]);
+    expect(calls[0]?.body).toMatchObject({ timeInForce: "GTC", reduceOnly: false });
+    expect(calls[0]?.body).not.toHaveProperty("postOnly");
+  });
+});
+
 describe("OndoGateway submit", () => {
   it("places one order and returns the Ondo order id", async () => {
     const { gw, calls } = setup(() => ok(order()));

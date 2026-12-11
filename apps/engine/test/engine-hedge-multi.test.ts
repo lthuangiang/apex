@@ -72,6 +72,10 @@ class Recorder<A extends { id: string; venue: string }> {
   positions = new Map<string, Pos>();
   /** Lỗi khi đọc vị thế (null = đọc được). */
   positionsError: Error | null = null;
+  /** Lỗi cho từng lần đọc vị thế kế tiếp, mỗi lỗi một lần (rồi về `positionsError`). */
+  positionsErrorsOnce: Error[] = [];
+  /** Số lần đọc vị thế (gồm lần thăm dò của DEC-442). */
+  positionReads = 0;
   /** Lỗi khi huỷ (null = huỷ được). */
   cancelError: Error | null = null;
   /** Lỗi khi tra lệnh (null = tra được). */
@@ -132,6 +136,9 @@ class Recorder<A extends { id: string; venue: string }> {
   }
   readPositions(a: A): Promise<Map<string, Pos>> {
     this.touch(a);
+    this.positionReads += 1;
+    const once = this.positionsErrorsOnce.shift();
+    if (once !== undefined) return Promise.reject(once);
     if (this.positionsError !== null) return Promise.reject(this.positionsError);
     return Promise.resolve(new Map(this.positions));
   }
@@ -315,7 +322,12 @@ async function newUser() {
  * = account Ondo không ghim (Q3).
  */
 async function seedMulti(
-  opts: { ondoStatus?: "active" | "deleted"; pin?: boolean; state?: string } = {},
+  opts: {
+    ondoStatus?: "active" | "deleted";
+    pin?: boolean;
+    state?: string;
+    config?: Record<string, unknown>;
+  } = {},
 ) {
   const userId = await newUser();
   const [s] = await db
@@ -373,7 +385,13 @@ async function seedMulti(
   const botId = bot?.id ?? "";
   const [version] = await db
     .insert(botVersions)
-    .values({ botId, version: 1, paramSource: "manual", status: "active", config: hedgeConfig() })
+    .values({
+      botId,
+      version: 1,
+      paramSource: "manual",
+      status: "active",
+      config: { ...hedgeConfig(), ...opts.config },
+    })
     .returning();
   await db
     .update(bots)
@@ -404,12 +422,12 @@ async function seconds(e: Engine, md: FakeOndoMarket, n: number) {
 }
 
 /** Bot `multi` đang chạy, đã gửi phần đầu ở cả hai leg; `fill` = khớp hết qua stream của từng sàn. */
-async function entered(fill = true) {
+async function entered(fill = true, config?: Record<string, unknown>) {
   const sodex = new FakeSodex();
   const ondo = new FakeOndo();
   const md = new FakeOndoMarket();
   sodexTop = { bid: "99.98", ask: "100.02" };
-  const seeded = await seedMulti();
+  const seeded = await seedMulti(config === undefined ? {} : { config });
   const e = makeEngine(sodex, ondo, md);
   for (
     let i = 0;
@@ -607,6 +625,100 @@ describe("Hedge two_exchanges on SoDEX and Ondo (#728)", () => {
       await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
     }
   });
+  it("one slow SoDEX request that times out is one try: never pauses, the probe clears it (DEC-442)", async () => {
+    const { sodex, ondo, md, e, botId, sliceA, sliceB } = await entered();
+    sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
+    ondo.positions.set(ONDO_M, { size: `-${sliceB.quantity}`, entryPrice: "100" });
+    await seconds(e, md, 35);
+    // Bot 01a26363: một request duy nhất treo tới timeout, trả lỗi khi mốc 30 s đã qua.
+    sodex.positionsErrorsOnce = [new Error("SoDEX request timed out")];
+    const reads = sodex.positionReads;
+    await seconds(e, md, 60);
+    expect((await botOf(botId))?.state).toBe("running");
+    expect(sodex.positionsErrorsOnce).toEqual([]);
+    // Có thăm dò sau lần lỗi, và nó thành công.
+    expect(sodex.positionReads).toBeGreaterThan(reads + 1);
+    expect(await decisions(botId)).not.toContainEqual(expect.stringContaining("didn't answer"));
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+
+  it("SoDEX failing 30 s with at least 3 separate tries pauses; a success in between starts over (DEC-442)", async () => {
+    const { sodex, ondo, md, e, botId, sliceA, sliceB } = await entered();
+    sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
+    ondo.positions.set(ONDO_M, { size: `-${sliceB.quantity}`, entryPrice: "100" });
+    await seconds(e, md, 35);
+    // Lỗi 25 s, một lần thành công, lại lỗi 25 s: không lúc nào đủ 30 s không có thành công.
+    sodex.positionsError = new Error("ETIMEDOUT");
+    await seconds(e, md, 25);
+    sodex.positionsError = null;
+    await seconds(e, md, 6);
+    sodex.positionsError = new Error("ETIMEDOUT");
+    await seconds(e, md, 25);
+    expect((await botOf(botId))?.state).toBe("running");
+    // Còn lỗi: engine thăm dò mỗi 5 s nên đủ 3 lần thử riêng biệt, pause khi qua 30 s.
+    const reads = sodex.positionReads;
+    for (let i = 0; i < 40 && (await botOf(botId))?.state === "running"; i += 1)
+      await seconds(e, md, 1);
+    const b = await botOf(botId);
+    expect(b?.state).toBe("paused");
+    expect(b?.reasonCode).toBe(ReasonCode.hedgeVenueDown);
+    expect(sodex.positionReads - reads).toBeGreaterThanOrEqual(1);
+    const [rt] = await db
+      .select({ state: botRuntime.state })
+      .from(botRuntime)
+      .where(eq(botRuntime.botId, botId));
+    expect((rt?.state as { venueDown?: unknown }).venueDown).toEqual({
+      venue: "sodex",
+      cause: "rest",
+    });
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+
+  it("Ondo exit limits: the engine reads the Ondo position before each send, clamps the size and sends nothing on a flat leg (DEC-443)", async () => {
+    const { sodex, ondo, md, e, botId, sodexId, ondoId, sliceA, sliceB } = await entered(true, {
+      holdMinMin: 1,
+      holdMaxMin: 1,
+    });
+    sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
+    ondo.positions.set(ONDO_M, { size: `-${sliceB.quantity}`, entryPrice: "100" });
+    // Giữ 1 phút; ngay trước khi ra, người dùng đóng tay một nửa leg Ondo.
+    await seconds(e, md, 55);
+    const half = (Number(sliceB.quantity) / 2).toString();
+    ondo.positions.set(ONDO_M, { size: `-${half}`, entryPrice: "100" });
+    const exits = () => mine(ondo, botId).filter((o) => o.tag.includes(":out1:"));
+    for (let i = 0; i < 30 && exits().length === 0; i += 1) await seconds(e, md, 1);
+    const first = must(exits()[0]);
+    expect([first.side, first.type, first.timeInForce, first.quantity]).toEqual([
+      "buy",
+      "limit",
+      "GTC",
+      half,
+    ]);
+    // Leg Ondo đã về 0 (TP / người dùng đóng): lần thử sau không gửi gì tới Ondo, chiến lược nhận lần từ chối.
+    ondo.positions.set(ONDO_M, { size: "0", entryPrice: "0" });
+    const sent = exits().length;
+    // Hết `retryWaitSec`: bot huỷ lần thử 1 (sàn xác nhận qua stream) rồi thử lại; engine đọc vị thế Ondo = 0, không gửi.
+    const closed = new Set<string>();
+    for (let i = 0; i < 40; i += 1) {
+      await seconds(e, md, 1);
+      for (const [g, acc] of [
+        [sodex, sodexId],
+        [ondo, ondoId],
+      ] as const)
+        for (const id of g.cancelled)
+          if (!closed.has(id)) {
+            closed.add(id);
+            await e.onOrderClosed(acc, id, "cancelled", clock);
+          }
+    }
+    expect(exits().length).toBe(sent);
+    expect(await decisions(botId)).toContainEqual(expect.stringContaining("NO_OPEN_POSITION"));
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+
   it("keeps the Ondo dead man's switch off for a multi bot's Ondo account (DEC-440)", async () => {
     const { e, ondoId, botId } = await entered();
     const acc = e.activeOndoAccounts().find((x) => x.account.id === ondoId);
