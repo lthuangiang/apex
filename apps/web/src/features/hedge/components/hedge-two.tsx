@@ -1,13 +1,17 @@
 "use client";
 
 import type { HedgeTwoMarket, HedgeTwoMarkets } from "@drift/shared";
-import { cx, Select } from "@drift/ui";
+import { cx, Field } from "@drift/ui";
 import { useTranslations } from "next-intl";
+import { useMemo } from "react";
 
 import { formatAmount } from "@/lib/format";
 import { useMarketNames } from "@/lib/markets";
 
+import { Picker } from "../../bots/components/picker";
+import { useOndoMarkets } from "../../bots/ondo";
 import { twoSides, type HedgeFormValues } from "../form";
+import { hedgeTwoItems } from "../pickers";
 
 // Phần Market của chế độ Two exchanges (bản phác docs/mockups/hedge màn B, DEC-439, H6e #730): một ô Market (tài sản niêm
 // yết trên cả SoDEX và Ondo Perps), hai leg với chiều theo giá hiện tại (Short ở sàn giá cao hơn). Giá là giá gần nhất của
@@ -37,40 +41,56 @@ export function TwoMarket({ values, onChange, error, data, state, locked }: TwoM
   const names = useMarketNames();
   const markets = data?.markets ?? [];
   const picked = twoMarketOf(data, values.marketA);
-  const listed = markets.some((m) => m.sodex.market === values.marketA);
+  const tp = useTranslations("createBot.marketPicker");
+  const tOndo = useTranslations("createBot.ondoMarkets");
+  // Market Ondo đã có bot team giữ (DEC-423 mục 6): khoá kèm lý do như OndoMarketPicker; api vẫn kiểm lại.
+  const ondo = useOndoMarkets(!locked);
+  const items = useMemo(
+    () =>
+      hedgeTwoItems(markets, ondo.data?.items, values.marketOndo, {
+        popular: tp("popular"),
+        all: tp("quote", { quote: "USD" }),
+        name: (m) => names.market(m),
+        prices: (m, sodex, ondoPrice) => {
+          const digits = names.priceDigits(m.sodex.market);
+          return t("prices", {
+            sodex: formatAmount(sodex, digits)?.text ?? sodex,
+            ondo: formatAmount(ondoPrice, digits)?.text ?? ondoPrice,
+          });
+        },
+        onBoth: t("onBoth"),
+        taken: (o) =>
+          o.takenBy === null
+            ? undefined
+            : o.takenBy.mine
+              ? tOndo("takenMine", { name: o.takenBy.name ?? "" })
+              : tOndo("takenTeammate"),
+      }),
+    [markets, ondo.data, values.marketOndo, tp, tOndo, t, names],
+  );
   return (
     <div className="flex flex-col gap-2.5">
       <div className="flex flex-col gap-1">
-        <span className="text-[12.5px] font-extrabold text-ink">{t("market")}</span>
-        <Select
-          aria-label={t("market")}
-          aria-invalid={error === undefined ? undefined : true}
-          aria-describedby={error === undefined ? undefined : "hedge-marketA-error"}
-          value={values.marketA}
-          disabled={locked || markets.length === 0}
-          onChange={(e) => {
-            const m = markets.find((x) => x.sodex.market === e.target.value);
-            onChange({ marketA: m?.sodex.market ?? "", marketOndo: m?.ondo.market ?? "" });
-          }}
-        >
-          <option value="">{t("pick")}</option>
-          {/* Market đã lưu mà không còn trong danh sách vẫn hiện (bot cũ). */}
-          {listed || values.marketA === "" ? null : (
-            <option value={values.marketA}>
-              {t("option", { market: names.market(values.marketA) })}
-            </option>
+        <Field label={t("market")} {...(error === undefined ? {} : { error })}>
+          {(p) => (
+            <Picker
+              items={items}
+              value={values.marketA}
+              disabled={locked || markets.length === 0}
+              inputProps={{ ...p, name: "marketA" }}
+              placeholder={tp("placeholder")}
+              loading={state === "pending"}
+              noMatch={(q) => tp("noMatch", { q })}
+              sheetTitle={tp("sheetTitle")}
+              // Market đã lưu mà không còn trong danh sách vẫn hiện tên (bot cũ).
+              selectedLabel={values.marketA === "" ? undefined : names.market(values.marketA)}
+              onChange={(v) => {
+                const m = markets.find((x) => x.sodex.market === v);
+                onChange({ marketA: m?.sodex.market ?? "", marketOndo: m?.ondo.market ?? "" });
+              }}
+            />
           )}
-          {markets.map((m) => (
-            <option key={m.sodex.market} value={m.sodex.market}>
-              {t("option", { market: names.market(m.sodex.market) })}
-            </option>
-          ))}
-        </Select>
-        {error === undefined ? null : (
-          <p id="hedge-marketA-error" className="m-0 text-xs font-semibold text-neg-ink">
-            {error}
-          </p>
-        )}
+        </Field>
         {state === "pending" ? <p className={NOTE}>{t("loading")}</p> : null}
         {state === "error" ? <p className={NOTE}>{t("failed")}</p> : null}
         {state === "success" && markets.length === 0 ? <p className={NOTE}>{t("none")}</p> : null}

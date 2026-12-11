@@ -23,6 +23,8 @@ const page = vi.hoisted(
     calls: { method: string; path: string; body?: unknown }[];
     /** Trả lời dry-run Start checks; null = chưa trả lời (mặc định). */
     checks: unknown;
+    /** `/team/venues/ondo/markets` (market đã có bot team giữ). */
+    ondoMarkets: unknown;
   } => ({
     hedgeTeam: true,
     ondoTeam: false,
@@ -30,6 +32,7 @@ const page = vi.hoisted(
     ondoPairs: null,
     calls: [] as { method: string; path: string; body?: unknown }[],
     checks: null,
+    ondoMarkets: { items: [] },
   }),
 );
 
@@ -38,7 +41,12 @@ vi.mock("@/lib/markets", () => ({
     asset: (a: string) => a,
     market: (m: string) => m,
     priceDigits: () => 2,
+    info: (m: string) => (m === "BTC-USD" ? { last: "91234.5" } : undefined),
   }),
+}));
+vi.mock("@/lib/use-media", () => ({
+  BELOW_LG: "(max-width: 1023px)",
+  useMediaQuery: () => false,
 }));
 vi.mock("@/components/workspace-shell", () => ({
   WorkspaceShell: ({ children }: { children: ReactNode }) => <main>{children}</main>,
@@ -68,6 +76,7 @@ vi.mock("@/lib/api", () => ({
     if (path === "/api/v1/team/hedge/two-markets") return Promise.resolve(TWO_MARKETS);
     if (path === "/api/v1/bots/checks" && page.checks !== null) return Promise.resolve(page.checks);
     if (path.startsWith("/api/v1/team/hedge/pairs")) return Promise.resolve(page.pairs);
+    if (path === "/api/v1/team/venues/ondo/markets") return Promise.resolve(page.ondoMarkets);
     if (path === "/api/v1/team/venues/ondo/key")
       return Promise.resolve({
         keys: [{ environment: "mainnet", last4: "ab12", status: "active" }],
@@ -127,6 +136,45 @@ const TWO_MARKETS = {
       sodexLast: { price: "1467.35", at: "2026-12-10T00:00:00.000Z" },
       ondoLast: { price: "1467.26", at: "2026-12-10T00:00:00.000Z" },
     },
+    // #744: thiếu giá Ondo → chữ phụ "on both exchanges"; SOL đã có bot team giữ ở Ondo.
+    {
+      asset: "XAU-USD",
+      sodex: {
+        market: "XAU-USD",
+        fundingRate: null,
+        makerFee: null,
+        takerFee: null,
+        maxLeverage: 10,
+      },
+      ondo: {
+        market: "XAU-USD.P",
+        fundingRate: null,
+        makerFee: null,
+        takerFee: null,
+        maxLeverage: 10,
+      },
+      sodexLast: { price: "4200.1", at: "2026-12-10T00:00:00.000Z" },
+      ondoLast: null,
+    },
+    {
+      asset: "SOL-USD",
+      sodex: {
+        market: "SOL-USD",
+        fundingRate: null,
+        makerFee: null,
+        takerFee: null,
+        maxLeverage: 10,
+      },
+      ondo: {
+        market: "SOL-USD.P",
+        fundingRate: null,
+        makerFee: null,
+        takerFee: null,
+        maxLeverage: 10,
+      },
+      sodexLast: null,
+      ondoLast: null,
+    },
   ],
 };
 
@@ -141,12 +189,41 @@ function wrap(node: ReactNode) {
   );
 }
 
+// jsdom không có scrollIntoView (Picker cuộn tới dòng đang active).
+Element.prototype.scrollIntoView = () => undefined;
+
 afterEach(() => {
   cleanup();
   page.hedgeTeam = true;
   page.ondoTeam = false;
   page.calls = [];
   page.checks = null;
+  page.ondoMarkets = { items: [] };
+});
+
+/** Chọn trong ô tìm market dùng chung (`Picker`): gõ để lọc rồi bấm dòng. */
+async function choose(
+  user: ReturnType<typeof userEvent.setup>,
+  label: string,
+  query: string,
+  option: RegExp,
+) {
+  const input = await screen.findByRole("combobox", { name: label });
+  await user.click(input);
+  await user.type(input, query);
+  await user.click(screen.getByRole("option", { name: option }));
+}
+
+const ondoMarket = (market: string, takenBy: unknown = null) => ({
+  market,
+  disabled: false,
+  maxLeverage: "10",
+  last: null,
+  tickSize: null,
+  spreadBps: null,
+  bidDepth: null,
+  askDepth: null,
+  takenBy,
 });
 
 describe("Hedge card (screen A)", () => {
@@ -258,8 +335,8 @@ describe("Hedge on Ondo Perps (#734)", () => {
     expect(await screen.findByText("••ab12")).toBeInTheDocument();
     expect(screen.getByText(/No suggestions yet/)).toBeInTheDocument();
     expect(screen.queryByText("Ondo Perps: coming soon")).toBeNull();
-    await user.selectOptions(screen.getByRole("combobox", { name: "Market A" }), "NVDA-USD.P");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Market B" }), "AAPL-USD.P");
+    await choose(user, "Market A", "NVDA", /^NVDA-USD\.P/);
+    await choose(user, "Market B", "AAPL", /^AAPL-USD\.P/);
     await user.type(screen.getByRole("textbox", { name: /Size per leg/ }), "400");
     await user.type(screen.getByRole("textbox", { name: /Slice size/ }), "200");
     await user.type(screen.getByRole("textbox", { name: /Max loss/ }), "50");
@@ -321,8 +398,7 @@ describe("Hedge on Ondo Perps (#734)", () => {
     // No pair suggestions, exchange choice or sides in this mode.
     expect(screen.queryByText("Suggested pairs")).toBeNull();
     expect(screen.queryByRole("radio", { name: "Follow funding" })).toBeNull();
-    const market = await screen.findByRole("combobox", { name: "Market" });
-    await user.selectOptions(market, "ETH-USD");
+    await choose(user, "Market", "ETH", /^ETH-USD/);
     const sodex = screen.getByText("SoDEX", { selector: "span" }).closest("[data-venue]");
     expect(sodex).toHaveAttribute("data-side", "short");
     expect(sodex).toHaveTextContent("Last 1,467.35 · higher by 0.6 bp");
@@ -376,7 +452,7 @@ describe("Hedge on Ondo Perps (#734)", () => {
     wrap(<HedgeCreate />);
     await screen.findByText("Moved together 91% of the time · last 30 days, 1h candles");
     await user.click(screen.getByRole("radio", { name: /Two exchanges/ }));
-    await user.selectOptions(await screen.findByRole("combobox", { name: "Market" }), "ETH-USD");
+    await choose(user, "Market", "ETH", /^ETH-USD/);
     await user.type(screen.getByRole("textbox", { name: /Size per leg/ }), "2000");
     await user.type(screen.getByRole("textbox", { name: /Slice size/ }), "200");
     await user.type(screen.getByRole("textbox", { name: /Max loss/ }), "50");
@@ -386,6 +462,96 @@ describe("Hedge on Ondo Perps (#734)", () => {
       }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Fits account limits")).toBeNull();
+  });
+
+  it("Two exchanges: the shared market picker shows both prices, and a market a team bot holds can't be picked (#744)", async () => {
+    page.ondoTeam = true;
+    page.pairs = PAIRS;
+    page.ondoMarkets = {
+      items: [
+        ondoMarket("ETH-USD.P"),
+        ondoMarket("SOL-USD.P", { botId: "b1", mine: false, name: null }),
+      ],
+    };
+    const user = userEvent.setup();
+    wrap(<HedgeCreate />);
+    await screen.findByText("Moved together 91% of the time · last 30 days, 1h candles");
+    await user.click(screen.getByRole("radio", { name: /Two exchanges/ }));
+    // Không còn <select> gốc: ô tìm có nhóm Popular rồi A→Z.
+    expect(screen.queryByRole("option", { name: /Pick a market/ })).toBeNull();
+    const input = await screen.findByRole("combobox", { name: "Market" });
+    expect(input.tagName).toBe("INPUT");
+    await user.click(input);
+    const list = screen.getByRole("listbox");
+    expect(within(list).getByRole("group", { name: "Popular" })).toBeInTheDocument();
+    expect(within(list).getByRole("group", { name: "USD markets" })).toBeInTheDocument();
+    expect(within(list).getByRole("option", { name: /^ETH-USD/ })).toHaveTextContent(
+      "SoDEX 1,467.35 · Ondo 1,467.26",
+    );
+    // Thiếu giá một sàn: "on both exchanges", không hiện số thiếu.
+    expect(within(list).getByRole("option", { name: /^XAU-USD/ })).toHaveTextContent(
+      "on both exchanges",
+    );
+    const sol = within(list).getByRole("option", { name: /^SOL-USD/ });
+    expect(sol).toHaveAttribute("aria-disabled", "true");
+    expect(sol).toHaveTextContent("Taken by a teammate");
+    await user.click(sol);
+    expect(input).toHaveValue("");
+    await user.type(input, "eth");
+    await user.click(screen.getByRole("option", { name: /^ETH-USD/ }));
+    expect(input).toHaveValue("ETH-USD");
+  });
+
+  it("Two exchanges: empty fields say Required. and To start names the one Market field (#744)", async () => {
+    page.ondoTeam = true;
+    page.pairs = PAIRS;
+    const user = userEvent.setup();
+    wrap(<HedgeCreate />);
+    await screen.findByText("Moved together 91% of the time · last 30 days, 1h candles");
+    await user.click(screen.getByRole("radio", { name: /Two exchanges/ }));
+    const size = screen.getByRole("textbox", { name: /Size per leg/ });
+    await user.type(size, "1");
+    await user.clear(size);
+    expect(screen.queryByText("Expected a decimal string")).toBeNull();
+    expect(screen.queryByText(/Invalid input/)).toBeNull();
+    expect(size).toHaveAccessibleDescription(/Required\./);
+    expect(screen.getByRole("textbox", { name: /Slice size/ })).toHaveAccessibleDescription(
+      /Required\./,
+    );
+    expect(screen.getByRole("link", { name: "fill in Market" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "fill in Market A" })).toBeNull();
+    expect(screen.getByText(/Fill in Market, Size per leg/)).toBeInTheDocument();
+  });
+
+  it("One exchange: Market A / B use the shared picker with prices; taken and same-leg markets are locked (#744)", async () => {
+    page.ondoTeam = true;
+    page.pairs = PAIRS;
+    page.ondoPairs = ONDO_PAIRS;
+    page.ondoMarkets = {
+      items: [
+        { ...ondoMarket("NVDA-USD.P"), last: "180.5", tickSize: "0.01" },
+        ondoMarket("AAPL-USD.P", { botId: "b2", mine: true, name: "Apple MM" }),
+      ],
+    };
+    const user = userEvent.setup();
+    wrap(<HedgeCreate />);
+    await screen.findByText("Moved together 91% of the time · last 30 days, 1h candles");
+    // SoDEX: chữ phụ là giá gần nhất của market.
+    await user.click(screen.getByRole("combobox", { name: "Market A" }));
+    expect(screen.getByRole("option", { name: /^BTC-USD/ })).toHaveTextContent("91,234.50");
+    await user.click(screen.getByRole("option", { name: /^BTC-USD/ }));
+    await user.click(screen.getByRole("combobox", { name: "Market B" }));
+    const btc = screen.getByRole("option", { name: /^BTC-USD/ });
+    expect(btc).toHaveAttribute("aria-disabled", "true");
+    expect(btc).toHaveTextContent("Market A");
+    await user.keyboard("{Escape}");
+    // Ondo Perps: market đã có bot team giữ thì khoá kèm lý do.
+    await user.click(screen.getByRole("radio", { name: "Ondo Perps" }));
+    await user.click(await screen.findByRole("combobox", { name: "Market A" }));
+    expect(await screen.findByRole("option", { name: /^NVDA-USD\.P/ })).toHaveTextContent("180.50");
+    const aapl = screen.getByRole("option", { name: /^AAPL-USD\.P/ });
+    expect(aapl).toHaveAttribute("aria-disabled", "true");
+    expect(aapl).toHaveTextContent("Your bot Apple MM");
   });
 
   it("keeps Two exchanges locked when Ondo is off for the team", async () => {

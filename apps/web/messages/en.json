@@ -2981,6 +2981,8 @@
     }
   },
   "_pendingReview": [
+    "hedge.form.two.prices",
+    "hedge.form.two.onBoth",
     "reasons.ORDER_REJECTED_ONDO",
     "reasons.WEEKLY_COST_CAP",
     "notifications.reasonText.WEEKLY_COST_CAP",
@@ -11824,7 +11826,6 @@
       "ownPair": "Or pick your own pair",
       "marketA": "Market A",
       "marketB": "Market B",
-      "marketOption": "{label} · {market}",
       "setupLocked": "Mode, exchange and markets can’t change after the bot is created.",
       "sides": {
         "title": "Sides each round",
@@ -11930,8 +11931,8 @@
       },
       "two": {
         "market": "Market",
-        "pick": "Pick a market",
-        "option": "{market} · on both exchanges",
+        "prices": "SoDEX {sodex} · Ondo {ondo}",
+        "onBoth": "on both exchanges",
         "loading": "Loading markets on both exchanges…",
         "failed": "Markets not available right now. Try again in a moment.",
         "none": "No market is listed on both SoDEX and Ondo Perps yet.",

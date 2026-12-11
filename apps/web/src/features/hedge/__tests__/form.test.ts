@@ -26,6 +26,7 @@ const filled = (patch: Partial<HedgeFormValues> = {}): HedgeFormValues => ({
 
 const TEXT = {
   required: "Required.",
+  invalid: "Enter a valid value.",
   leverageMax: (max: number, market: string) => `Max ${String(max)}× on ${market}.`,
 };
 
@@ -37,6 +38,50 @@ describe("hedge form", () => {
     expect(Object.keys(r.errors).sort()).toEqual(
       ["marketA", "marketB", "maxLossUsdc", "sizeUsdc", "sliceUsdc"].sort(),
     );
+  });
+
+  it("empty number fields say Required., not zod's own message (#744)", () => {
+    const r = parseHedge(emptyHedgeValues(), TEXT);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    for (const k of ["sizeUsdc", "sliceUsdc", "maxLossUsdc", "marketA", "marketB"])
+      expect(r.errors[k]).toBe("Required.");
+    // Mọi ô số của Hedge, cả hai chế độ: trống → "Required.", có chữ không phải số → câu chung, không bao giờ là câu zod.
+    const nums = [
+      "sizeUsdc",
+      "sliceUsdc",
+      "leverage",
+      "fillRetries",
+      "retryWaitSec",
+      "slPct",
+      "tpPct",
+      "holdMinMin",
+      "holdMaxMin",
+      "maxLossUsdc",
+      "marginGuardPct",
+    ] as const;
+    for (const mode of ["one_exchange", "two_exchanges"] as const) {
+      const keys = mode === "two_exchanges" ? [...nums, "maxGapPct" as const] : nums;
+      const base =
+        mode === "two_exchanges"
+          ? filled({ mode, marketB: "", marketA: "ETH-USD", marketOndo: "ETH-USD.P" })
+          : filled();
+      for (const k of keys) {
+        for (const [typed, want] of [
+          ["", "Required."],
+          ["  ", "Required."],
+          ["abc", "Enter a valid value."],
+          ["1.2.3", "Enter a valid value."],
+        ] as const) {
+          const out = parseHedge({ ...base, [k]: typed }, TEXT);
+          expect(out.ok, `${mode} ${k}="${typed}"`).toBe(false);
+          if (!out.ok) expect(out.errors[k], `${mode} ${k}="${typed}"`).toBe(want);
+        }
+      }
+    }
+    // Câu của spec giữ nguyên.
+    const lev = parseHedge(filled({ leverage: "0" }), TEXT);
+    expect(lev.ok ? null : lev.errors.leverage).toBe("Must be at least 1×.");
   });
 
   it('reads whole numbers written with a decimal point ("5.0")', () => {

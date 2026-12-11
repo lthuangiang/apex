@@ -207,7 +207,13 @@ export function HedgeCreate({
   const levWarn = leverageWarning(checks.data);
   const sodexMissing = useSodexMissing();
   const errorText = useBotErrorText();
-  const label = (k: string) => (t.has(`labels.${k}`) ? t(`labels.${k}`) : k);
+  // Two exchanges chỉ có một ô Market (#744): lỗi của marketA / marketOndo gọi tên ô đó là "Market".
+  const label = (k: string) =>
+    two && (k === "marketA" || k === "marketOndo")
+      ? t("two.market")
+      : t.has(`labels.${k}`)
+        ? t(`labels.${k}`)
+        : k;
   // Lỗi đỏ chỉ hiện sau khi người dùng sửa một ô hoặc bấm Save / Start (như Create của chiến lược khác).
   const errors = {
     ...(touched && !parsed.ok ? parsed.errors : {}),

@@ -78,6 +78,8 @@ const TWO_MARKETS = {
     ["BTC-USD", "91240.5", "91238.1"],
     ["ETH-USD", "1467.35", "1467.26"],
     ["SOL-USD", "212.41", null],
+    // #744: market Ondo đã có bot team giữ → khoá kèm lý do trong ô chọn.
+    ["XAU-USD", "4205.3", "4205.1"],
   ].map(([asset, sodex, ondo]) => ({
     asset,
     sodex: {
@@ -363,6 +365,22 @@ async function routes(page: Page, baseURL: string | undefined) {
         new URL(r.request().url()).searchParams.get("venue") === "ondo" ? ONDO_PAIRS : PAIRS,
       );
     if (p === "/api/v1/team/hedge/two-markets") return json(TWO_MARKETS);
+    if (p === "/api/v1/team/venues/ondo/markets")
+      return json({
+        items: ["BTC-USD.P", "ETH-USD.P", "SOL-USD.P", "XAU-USD.P", "NVDA-USD.P", "AAPL-USD.P"].map(
+          (market) => ({
+            market,
+            disabled: false,
+            maxLeverage: "10",
+            last: null,
+            tickSize: null,
+            spreadBps: null,
+            bidDepth: null,
+            askDepth: null,
+            takenBy: market === "XAU-USD.P" ? { botId: "t1", mine: false, name: null } : null,
+          }),
+        ),
+      });
     if (p === "/api/v1/team/venues/ondo/key")
       return json({
         keys: [
@@ -477,6 +495,23 @@ async function shot(page: Page, name: string, narrow: boolean, project: string) 
     });
 }
 
+/**
+ * Chọn trong ô market dùng chung (`Picker`, #744). Desktop: gõ vào ô rồi bấm dòng trong danh sách thả xuống. 390: ô chỉ đọc,
+ * bấm mở bottom sheet có ô tìm riêng.
+ */
+async function openPicker(page: Page, label: string, narrow: boolean, query = "") {
+  const input = page.getByLabel(label, { exact: true });
+  await input.click();
+  if (query !== "")
+    await (narrow ? page.getByRole("combobox", { name: "Search markets" }) : input).fill(query);
+  return page.getByRole("listbox", { name: "Choose a market" });
+}
+
+async function pick(page: Page, label: string, narrow: boolean, query: string, option: RegExp) {
+  const list = await openPicker(page, label, narrow, query);
+  await list.getByRole("option", { name: option }).click();
+}
+
 for (const narrow of [false, true]) {
   const at = narrow ? " at 390" : "";
 
@@ -511,8 +546,8 @@ for (const narrow of [false, true]) {
     await page.goto("/bots/new/hedge");
     await page.getByRole("radio", { name: "Ondo Perps", exact: true }).click();
     await expect(page.getByText(/Ondo Perps has no pair suggestions/)).toBeVisible();
-    await page.getByRole("combobox", { name: "Market A" }).selectOption("NVDA-USD.P");
-    await page.getByRole("combobox", { name: "Market B" }).selectOption("AAPL-USD.P");
+    await pick(page, "Market A", narrow, "NVDA", /^NVDA-USD\.P/);
+    await pick(page, "Market B", narrow, "AAPL", /^AAPL-USD\.P/);
     await page.getByRole("textbox", { name: /Size per leg/ }).fill("400");
     await page.getByRole("textbox", { name: /Slice size/ }).fill("200");
     await page.getByRole("textbox", { name: /Max loss/ }).fill("50");
@@ -545,7 +580,7 @@ for (const narrow of [false, true]) {
     await routes(page, baseURL);
     await page.goto("/bots/new/hedge");
     await page.getByRole("radio", { name: /Two exchanges/ }).click();
-    await page.getByRole("combobox", { name: "Market" }).selectOption("ETH-USD");
+    await pick(page, "Market", narrow, "ETH", /^ETH-USD/);
     await expect(page.getByText(/higher by 0\.6 bp/)).toBeVisible();
     await page.getByRole("textbox", { name: /Size per leg/ }).fill("2000");
     await page.getByRole("textbox", { name: /Slice size/ }).fill("200");
@@ -556,6 +591,43 @@ for (const narrow of [false, true]) {
     await expect(page.getByText("Bot limits only (max loss, low margin guard)")).toBeVisible();
     expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
     await shot(page, "hedge-b-two", narrow, info.project.name);
+  });
+
+  test(`New Hedge bot, two exchanges, market list open${at}: shared picker, no side scroll`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    if (narrow) await page.setViewportSize({ width: 390, height: 844 });
+    await routes(page, baseURL);
+    await page.goto("/bots/new/hedge");
+    await page.getByRole("radio", { name: /Two exchanges/ }).click();
+    // Ô trống: "Required." thay cho câu zod; "To start" gọi tên ô "Market" (một ô ở chế độ này).
+    const size = page.getByRole("textbox", { name: /Size per leg/ });
+    await size.fill("1");
+    await size.fill("");
+    await expect(page.getByText("Expected a decimal string")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "fill in Market", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "fill in Market A" })).toHaveCount(0);
+    await expect(page.getByLabel("Market", { exact: true })).not.toHaveJSProperty(
+      "tagName",
+      "SELECT",
+    );
+    const list = await openPicker(page, "Market", narrow);
+    await expect(list.getByRole("group", { name: "Popular" })).toBeVisible();
+    await expect(list.getByRole("option", { name: /^ETH-USD/ })).toContainText(
+      "SoDEX 1,467.35 · Ondo 1,467.26",
+    );
+    await expect(list.getByRole("option", { name: /^SOL-USD/ })).toContainText("on both exchanges");
+    const xau = list.getByRole("option", { name: /^XAU-USD/ });
+    await expect(xau).toHaveAttribute("aria-disabled", "true");
+    await expect(xau).toContainText("Taken by a teammate");
+    expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
+    // Ảnh khung nhìn (không fullPage) để thấy danh sách đang mở.
+    const dir = process.env.HEDGE_SHOTS;
+    if (dir !== undefined && dir !== "")
+      await page.screenshot({
+        path: `${dir}/hedge-b-two-picker-${narrow ? "390" : info.project.name}.png`,
+      });
   });
 
   test(`Trading Agent, two exchanges${at}: no side scroll`, async ({ page, baseURL }, info) => {

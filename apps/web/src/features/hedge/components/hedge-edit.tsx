@@ -116,7 +116,12 @@ export function HedgeEdit({ botId }: { botId: string }) {
   const parsed = parseHedge(values, parseText, markets);
   const before = hedgeToConfig(base);
   const after = hedgeToConfig(values);
-  const label = (k: string) => (th.has(`labels.${k}`) ? th(`labels.${k}`) : k);
+  const label = (k: string) =>
+    two && (k === "marketA" || k === "marketOndo")
+      ? th("two.market")
+      : th.has(`labels.${k}`)
+        ? th(`labels.${k}`)
+        : k;
   const dash = th("dash");
   const shown = (v: unknown) =>
     typeof v === "string" ? (v === "" ? dash : v) : typeof v === "number" ? String(v) : dash;
