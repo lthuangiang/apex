@@ -1079,7 +1079,7 @@ describe("hedge on Ondo: exit limits carry no reduce-only, so a late fill never 
       /^Closed an opposite position on BTC-USD \| Ondo Perps showed BTC-USD/,
     );
     // Lệnh sửa khớp: sổ cái về 0, không gửi thêm.
-    const done = run.fill(fix[0]!, at + 2, outA.quantity, "103");
+    const done = run.fill(must(fix[0]), at + 2, outA.quantity, "103");
     expect(run.state.ledgers.A.position).toBe("0");
     expect(places(done).filter((o) => o.tag.includes(":fix:"))).toEqual([]);
   });
