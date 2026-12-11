@@ -1209,7 +1209,7 @@ describe("hedge on Ondo: exit limits carry no reduce-only, so a late fill never 
     expect(run.state.phase).toBe("exiting");
     const outA = byTag(out, "out1:A");
     const outB = byTag(out, "out1:B");
-    expect([outA.timeInForce, outA.reduceOnly]).toEqual(["GTC", true]);
+    expect([outA.timeInForce, outA.reduceOnly]).toEqual(["GTX", true]);
     const tpA = must(
       Object.entries(run.state.orders).find(([, o]) => o.role === "tp" && o.leg === "A"),
     )[0];
@@ -1281,5 +1281,134 @@ describe("hedge on Ondo: exit limits carry no reduce-only, so a late fill never 
       entryPrice: "50",
     });
     expect(places(none).filter((o) => o.tag.includes(":fix:"))).toEqual([]);
+  });
+});
+
+// DEC-445: lệnh vào / ra theo phần là post-only (GTX). Sổ cũ làm lệnh sẽ khớp ngay thì sàn từ chối (`PostOnly` SoDEX,
+// `post_only_has_match` Ondo): bot đặt lại theo sổ mới trong số lần thử, không ghi "Order refused", không pause.
+describe("hedge post-only slices (DEC-445)", () => {
+  const reject = (run: Run, id: string, at: number, code = "PostOnly") =>
+    run.step({ type: "orderReject", at, clOrdID: id, code });
+
+  it("sends entry and exit slices as post-only limits", () => {
+    const { run } = entered();
+    const entries = places(run.actions).filter((o) => /:in\d/.test(o.tag));
+    expect(entries.length).toBeGreaterThan(0);
+    expect(new Set(entries.map((o) => `${o.type} ${o.timeInForce}`))).toEqual(
+      new Set(["limit GTX"]),
+    );
+    const out = run.timer(Number(run.state.holdUntil));
+    const exits = places(out).filter((o) => /:out\d/.test(o.tag));
+    expect(exits.map((o) => `${o.type} ${o.timeInForce} ${String(o.reduceOnly)}`)).toEqual([
+      "limit GTX true",
+      "limit GTX true",
+    ]);
+  });
+
+  it("re-places only the refused leg at the new book, keeps the other leg resting, no error, no pause", () => {
+    const run = new Run(cfg());
+    run.prices(0, "100", "50");
+    run.step({ type: "book", at: 0, market: "BTC-USD", bid: "99.5", ask: "100.5" });
+    run.step({ type: "book", at: 0, market: "ETH-USD", bid: "49.9", ask: "50.1" });
+    const a = run.timer(1);
+    const A = byTag(a, "in1:A");
+    const B = byTag(a, "in1:B");
+    // Giá ETH chạy xuống: lệnh bán 50.1 không còn ở phía của mình.
+    run.step({ type: "book", at: 2, market: "ETH-USD", bid: "49.7", ask: "49.8" });
+    const r = reject(run, B.clOrdID, 3);
+    expect(logs(r)).toEqual([
+      "Slice 1: try 2 of 3 | BTC-USD long not filled yet. ETH-USD short not filled yet.",
+    ]);
+    expect(cancels(r)).toEqual([]);
+    const p = places(r);
+    expect(p.map((o) => `${bare(o.tag)} ${o.side} ${o.price ?? ""} ${o.timeInForce}`)).toEqual([
+      "hg:1:in1:B:t2 sell 49.8 GTX",
+    ]);
+    expect(r.some((x) => x.type === "pause" || x.type === "flag")).toBe(false);
+    expect(run.state.slice?.orders).toEqual([A.clOrdID, must(p[0]).clOrdID]);
+    expect(run.state.slice?.tries).toBe(2);
+    // Cả hai leg khớp: phần 2 bắt đầu như thường.
+    run.fill(A, 4);
+    const next = run.fill(must(p[0]), 5);
+    expect(places(next).some((o) => o.tag.includes("in2:A"))).toBe(true);
+  });
+
+  it("treats Ondo's post_only_has_match the same way", () => {
+    const run = new Run(cfg());
+    run.prices(0, "100", "50");
+    const a = run.timer(1);
+    const r = reject(run, byTag(a, "in1:A").clOrdID, 2, "post_only_has_match");
+    expect(logs(r).some((l) => l.startsWith("Order refused"))).toBe(false);
+    expect(places(r).map((o) => bare(o.tag))).toEqual(["hg:1:in1:A:t2"]);
+  });
+
+  it("with the other leg filled, the next try places the refused leg again", () => {
+    const run = new Run(cfg());
+    run.prices(0, "100", "50");
+    const a = run.timer(0);
+    run.fill(byTag(a, "in1:A"), 1);
+    const r = reject(run, byTag(a, "in1:B").clOrdID, 2);
+    expect(logs(r)).toEqual([
+      "Slice 1: try 2 of 3 | BTC-USD long 200 filled. ETH-USD short not filled yet.",
+    ]);
+    expect(places(r).map((o) => bare(o.tag))).toEqual(["hg:1:in1:B:t2"]);
+  });
+
+  it("out of tries: the old rule, cancel and close the filled leg at market", () => {
+    const run = new Run(cfg({ fillRetries: 2 }));
+    run.prices(0, "100", "50");
+    const a = run.timer(0);
+    run.fill(byTag(a, "in1:A"), 1);
+    const t2 = reject(run, byTag(a, "in1:B").clOrdID, 2);
+    const ex = reject(run, byTag(t2, "in1:B:t2").clOrdID, 3);
+    expect(logs(ex)).toEqual([
+      "Slice 1 not filled on both legs after 2 tries | Cancelled open orders on both legs and closed the filled 200 on BTC-USD.",
+    ]);
+    const trim = byTag(ex, "trim:A");
+    expect(`${trim.type} ${trim.timeInForce} ${String(trim.reduceOnly)}`).toBe("market IOC true");
+    expect(ex.some((x) => x.type === "pause")).toBe(false);
+  });
+
+  it("out of tries while the other leg still rests: waits for it, then the old rule", () => {
+    const run = new Run(cfg({ fillRetries: 2 }));
+    run.prices(0, "100", "50");
+    const a = run.timer(0);
+    const A = byTag(a, "in1:A");
+    const t2 = reject(run, byTag(a, "in1:B").clOrdID, 1);
+    const r = reject(run, byTag(t2, "in1:B:t2").clOrdID, 2);
+    // Hết lần thử: không đặt lại, leg A còn nằm sổ tới hết giờ chờ.
+    expect(places(r)).toEqual([]);
+    expect(cancels(run.timer(10_002))).toEqual([A.clOrdID]);
+    const ex = run.done(A.clOrdID, 10_003);
+    expect(logs(ex)[0]).toMatch(/^Slice 1 not filled on both legs after 2 tries/);
+    expect(run.state.phase).toBe("idle");
+  });
+
+  it("re-places a refused closing slice too", () => {
+    const { run } = entered();
+    const out = run.timer(Number(run.state.holdUntil));
+    const outB = byTag(out, "out1:B");
+    const r = reject(run, outB.clOrdID, Number(run.state.holdUntil) + 1);
+    expect(places(r).map((o) => `${bare(o.tag)} ${o.timeInForce} ${String(o.reduceOnly)}`)).toEqual(
+      ["hg:1:out1:B:t2 GTX true"],
+    );
+    expect(logs(r).some((l) => l.startsWith("Order refused"))).toBe(false);
+  });
+
+  it("other refusals still log Order refused", () => {
+    const run = new Run(cfg());
+    run.prices(0, "100", "50");
+    const a = run.timer(0);
+    const r = reject(run, byTag(a, "in1:B").clOrdID, 1, "X");
+    expect(logs(r)[0]).toBe("Order refused | SoDEX refused the order on ETH-USD (X).");
+  });
+
+  it("emergency closes stay market IOC reduce-only", () => {
+    const { run, sl } = entered();
+    const u = run.fill(must(sl[0]), 100, "4", "97");
+    const closeB = byTag(u, "close:B");
+    expect(`${closeB.type} ${closeB.timeInForce} ${String(closeB.reduceOnly)}`).toBe(
+      "market IOC true",
+    );
   });
 });

@@ -282,6 +282,8 @@ export function outcomeOrder(
  */
 export const NORMAL_REJECT_CODES = {
   postOnly: "PostOnly",
+  /** Ondo Perps: lệnh post-only sẽ khớp ngay (DEC-445). */
+  ondoPostOnly: "post_only_has_match",
   selfTrade: "SELF_TRADE_BLOCKED",
 } as const;
 /** Lệnh bị giới hạn rủi ro per-trade của DeskLabs chặn (không tới SoDEX): đếm riêng, không gọi là "refused by SoDEX". */

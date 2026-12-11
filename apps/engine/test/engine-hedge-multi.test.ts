@@ -83,6 +83,8 @@ class Recorder<A extends { id: string; venue: string }> {
   /** Approval builder fee mà sàn trả (chỉ SoDEX đọc). */
   approved = true;
   readonly closeLeaves = new Map<string, string>();
+  /** Mã từ chối cho từng lệnh phần (`:in` / `:out`) kế tiếp, mỗi mã một lần (DEC-445). */
+  rejectSlices: string[] = [];
   #n = 0;
   constructor(readonly idOf: (n: number) => bigint | string) {}
 
@@ -98,6 +100,10 @@ class Recorder<A extends { id: string; venue: string }> {
     return Promise.resolve(
       list.map((o): SubmitResult => {
         this.received.push(o);
+        if (/:(in|out)\d/.test(o.tag) && this.rejectSlices.length > 0) {
+          const code = this.rejectSlices.shift() ?? "";
+          return { clOrdID: o.clOrdID, outcome: "rejected", code, message: null };
+        }
         if (o.tag === "close")
           this.positions.set(o.market, {
             size: this.closeLeaves.get(o.market) ?? "0",
@@ -690,6 +696,58 @@ describe("Hedge two_exchanges on SoDEX and Ondo (#728)", () => {
     await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
   });
 
+  it("slices go post-only at the newest WS book, not the older REST read (DEC-445)", async () => {
+    const sodex = new FakeSodex();
+    const ondo = new FakeOndo();
+    const md = new FakeOndoMarket();
+    // Sổ REST SoDEX (cache tới 3 s) đứng ở 99.98 / 100.02; sổ WS `md.<market>.book` đã chạy xuống 99.90 / 99.93.
+    sodexTop = { bid: "99.98", ask: "100.02" };
+    const { botId } = await seedMulti({});
+    const e = makeEngine(sodex, ondo, md);
+    for (let i = 0; i < 10 && mine(sodex, botId).length === 0; i += 1) {
+      clock += 1_000;
+      md.top = { bid: "100.03", ask: "100.07", at: clock };
+      md.lastPrice = { price: "100.05", at: clock };
+      e.onFarmBook({ s: SODEX_M, b: "99.90", a: "99.93", E: clock, at: clock }, clock);
+      await e.onPrice(SODEX_M, "99.91", clock);
+      await e.pollOndoMarkets();
+      await e.tick();
+    }
+    const a = must(mine(sodex, botId).find((o) => o.tag.includes(":in1:")));
+    const b = must(mine(ondo, botId).find((o) => o.tag.includes(":in1:")));
+    // SoDEX rẻ hơn: Long SoDEX ở bid WS, Short Ondo ở ask Ondo. Cả hai post-only.
+    expect([a.side, a.type, a.price, a.timeInForce]).toEqual(["buy", "limit", "99.9", "GTX"]);
+    expect([b.side, b.type, b.price, b.timeInForce]).toEqual(["sell", "limit", "100.07", "GTX"]);
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+
+  it("a slice refused as PostOnly is placed again at the new book: no pause, no error line (DEC-445)", async () => {
+    const sodex = new FakeSodex();
+    const ondo = new FakeOndo();
+    const md = new FakeOndoMarket();
+    sodexTop = { bid: "99.98", ask: "100.02" };
+    sodex.rejectSlices = ["PostOnly"];
+    const { botId } = await seedMulti({});
+    const e = makeEngine(sodex, ondo, md);
+    const slices = () => mine(sodex, botId).filter((o) => o.tag.includes(":in1:A"));
+    for (let i = 0; i < 10 && slices().length < 2; i += 1) await seconds(e, md, 1);
+    const [first, again] = slices();
+    expect(must(first).tag).toContain(":t1");
+    expect(must(again).tag).toContain(":t2");
+    expect(must(again).timeInForce).toBe("GTX");
+    // Lệnh Ondo của lần thử 1 vẫn nằm sổ: không huỷ, không đặt lại.
+    expect(mine(ondo, botId).filter((o) => o.tag.includes(":in1:"))).toHaveLength(1);
+    const [bot] = await db.select({ state: bots.state }).from(bots).where(eq(bots.id, botId));
+    expect(bot?.state).toBe("running");
+    const events = await db
+      .select({ type: botEvents.type, decision: botEvents.decision })
+      .from(botEvents)
+      .where(eq(botEvents.botId, botId));
+    expect(events.filter((x) => x.type === "error")).toEqual([]);
+    expect(events.some((x) => x.decision?.startsWith("Order refused") === true)).toBe(false);
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+
   it("Ondo exit limits: the engine reads the Ondo position before each send, clamps the size and sends nothing on a flat leg (DEC-443)", async () => {
     const { sodex, ondo, md, e, botId, sodexId, ondoId, sliceA, sliceB } = await entered(true, {
       holdMinMin: 1,
@@ -707,7 +765,7 @@ describe("Hedge two_exchanges on SoDEX and Ondo (#728)", () => {
     expect([first.side, first.type, first.timeInForce, first.quantity]).toEqual([
       "buy",
       "limit",
-      "GTC",
+      "GTX",
       half,
     ]);
     // Leg Ondo đã về 0 (TP / người dùng đóng): lần thử sau không gửi gì tới Ondo, chiến lược nhận lần từ chối.

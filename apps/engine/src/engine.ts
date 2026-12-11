@@ -2872,6 +2872,43 @@ export class Engine {
   /** `at` của giá sổ lệnh đã đưa vào state của từng runner (runner nạp lại từ DB thì nhận lại giá mới nhất). */
   readonly #farmBookFed = new WeakMap<Runner, number>();
 
+  /** `at` của sổ WS đã đưa vào state Hedge của từng runner, theo market (DEC-445). */
+  readonly #hedgeBookFed = new WeakMap<Runner, Map<string, number>>();
+
+  /**
+   * Hedge (DEC-445): giá limit post-only của phần đặt theo sổ của state. Đỉnh sổ WS mới nhất của mỗi leg (SoDEX
+   * `md.<market>.book`, Ondo `md:book` qua `pollOndoMarkets`) vào state trước bước như Volume Farm (chỉ bộ nhớ, ghi DB cùng
+   * bước). Sổ REST đi kèm `timer` không mới hơn sổ WS đã đưa vào thì bỏ khỏi event, để không ghi đè giá mới bằng giá cũ (cache REST
+   * tới `BOOK_CACHE_MS`). Market không có sổ WS thì giữ nguyên sổ REST như trước.
+   */
+  #hedgeLiveBooks(r: Runner, event: StrategyEvent): StrategyEvent {
+    let fed = this.#hedgeBookFed.get(r);
+    if (fed === undefined) {
+      fed = new Map();
+      this.#hedgeBookFed.set(r, fed);
+    }
+    let out = event;
+    for (const m of this.#marketsOf(r.market, r.config)) {
+      const live = this.#farmBooks.get(m);
+      if (live === undefined) continue;
+      if (live.at > (fed.get(m) ?? -Infinity)) {
+        fed.set(m, live.at);
+        r.state = r.module.step(
+          r.config,
+          r.state,
+          { type: "book", at: live.at, market: m, bid: live.bid, ask: live.ask },
+          r.ctx,
+        ).state;
+      }
+      if (out.type !== "timer" || out.books === undefined || !(m in out.books)) continue;
+      const rest = out.books[m];
+      if (rest !== null && rest !== undefined && (rest.at ?? -Infinity) > live.at) continue;
+      const books = Object.fromEntries(Object.entries(out.books).filter(([k]) => k !== m));
+      out = { ...out, books };
+    }
+    return out;
+  }
+
   /** Giá tốt nhất SoDEX (WS) cho Volume Farm, cả tin `refresh`: chỉ lưu bản mới nhất của market (đồng bộ, không I/O). */
   onFarmBook(msg: MmBookMessage, recvAt: number): void {
     this.#notePrice(msg.s, recvAt);
@@ -5635,6 +5672,8 @@ export class Engine {
         ).state;
       }
     }
+    // Hedge (DEC-445): đỉnh sổ WS mới nhất của mỗi leg vào state trước bước, để giá post-only theo sổ mới nhất.
+    if (!accounting && r.strategy === Strategy.hedge) event = this.#hedgeLiveBooks(r, event);
     // Bot `multi` tiền thật (H6c): sức khoẻ hai sàn mới nhất trước mỗi bước; chiến lược tự pause `HEDGE_VENUE_DOWN`.
     if (r.legAccounts !== undefined && !r.paper) {
       const venueHealth = this.#venueHealthOf(r, event.at);

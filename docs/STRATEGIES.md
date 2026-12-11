@@ -501,6 +501,8 @@ Mở một Long và một Short cùng giá trị USDC, vào và ra theo từng p
 
 **Một vòng:** chọn chiều → vào từng phần (cả 2 leg khớp đủ mới sang phần sau; hết `fillRetries` thì huỷ lệnh chờ 2 leg và đóng phần đã khớp) → đặt / cập nhật SL + TP trên sàn → giữ ngẫu nhiên → đóng từng phần → vòng mới. SL / TP một leg khớp → đóng ngay leg kia, ghi Decisions. Lệnh `unknown` → đối soát trước khi gửi gì thêm. Hai leg lệch khối lượng ngoài một phần đang vào → pause, reason code `HEDGE_LEGS_MISMATCH` (outcome paused, label "Paused: legs don’t match.", DEC-437).
 
+**Lệnh theo phần là post-only (DEC-445):** lệnh vào / ra theo phần là limit **GTX** ở phía của mình (mua ở bid, bán ở ask) trên cả SoDEX và Ondo (Ondo: `postOnly`, không kèm reduce-only theo DEC-430). Giá lấy theo đỉnh sổ WS mới nhất của leg (SoDEX `md.<market>.book`, Ondo `md:book`), engine đưa vào bot trước mỗi bước; sổ REST (cache tới 3 s) chỉ dùng khi không có sổ WS mới hơn. Sàn từ chối vì lệnh sẽ khớp ngay (`PostOnly` / `post_only_has_match`) là bình thường: không ghi "Order refused", không vào Recent errors, không pause; leg đó được đặt lại theo sổ mới ngay (tính một lần thử, lệnh còn nằm sổ của leg kia giữ nguyên). Hết `fillRetries` thì luật cũ: huỷ và đóng phần lệch. Lệnh đóng khẩn (SL / TP khớp, margin guard, max loss, đóng sớm, sửa vị thế ngược chiều, đóng phần lệch) vẫn là market IOC reduce-only.
+
 **Giới hạn đã biết của giai đoạn 1 (#712):**
 - `hedge` chưa nằm trong `BOT_STRATEGIES` nên team chưa đặt được builder fee riêng cho Hedge theo user × chiến lược (DEC-159); Hedge dùng mức mặc định 0.01%.
 - API chặn tạo / Start bot Hedge khi market của leg đã có bot thật khác của account hoặc lệnh Signal Research đang mở (và ngược lại), nhưng không thấy được vị thế người dùng tự mở tay.
