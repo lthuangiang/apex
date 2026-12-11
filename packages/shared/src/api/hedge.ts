@@ -176,6 +176,8 @@ export const hedgeViewSchema = z.object({
   /** Thời gian giữ ngẫu nhiên của config (phút): "closes in" hiện khoảng như bản phác, không lộ mốc đã bốc. */
   holdMinMin: z.number().int().nonnegative(),
   holdMaxMin: z.number().int().nonnegative(),
+  /** "Close early at" của config (USDC, DEC-441); thiếu / null = tắt, giữ đủ thời gian. */
+  earlyCloseUsdc: decimalStringSchema.nullable().optional(),
   /** "Low margin guard" của config (% khoảng thanh lý lúc vào); cùng đơn vị với `liquidationRoomPct`. */
   marginGuardPct: decimalStringSchema,
   /**
