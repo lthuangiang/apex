@@ -3425,7 +3425,11 @@
     "hedge.agent.legs.twoWaiting",
     "hedge.agent.venueDown",
     "hedge.agent.gap.title",
-    "hedge.agent.gap.body"
+    "hedge.agent.gap.body",
+    "hedge.agent.venueDownNamed",
+    "hedge.agent.venueDownWs",
+    "hedge.form.two.usesKey",
+    "agent.stopBodyMulti"
   ],
   "beta": {
     "label": "Beta",
@@ -4339,7 +4343,8 @@
       "label": "Rewards",
       "sub": "check on Ondo Perps"
     },
-    "stopBodyOndo": "Cancels its open orders on Ondo Perps. Your assets stay in your account; nothing is sold."
+    "stopBodyOndo": "Cancels its open orders on Ondo Perps. Your assets stay in your account; nothing is sold.",
+    "stopBodyMulti": "Cancels its open orders on SoDEX and Ondo Perps. Your assets stay in your accounts; nothing is sold."
   },
   "orders": {
     "title": "Execution & Orders",
@@ -11931,7 +11936,8 @@
         "sideLater": "Picked at start",
         "last": "Last {price}",
         "lastMissing": "Last price: {missing}",
-        "higher": "higher by {bp} bp"
+        "higher": "higher by {bp} bp",
+        "usesKey": "The Ondo Perps leg uses your key <b>••{last4}</b>."
       },
       "feeSodexLeg": "SoDEX leg only",
       "ackTwo": "I understand this bot opens real leveraged positions on two exchanges, a leg can lose more than the other gains when prices jump, and DeskLabs never moves money between them."
@@ -12051,7 +12057,9 @@
       "gap": {
         "title": "Waiting: prices too far apart.",
         "body": "SoDEX and Ondo Perps are {gap}% apart (limit {limit}%). Usually a stale price on one exchange. The next slice waits until they are closer."
-      }
+      },
+      "venueDownNamed": "{venue} didn’t answer for 30 s. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
+      "venueDownWs": "{venue} dropped the live order connection. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume."
     }
   }
 }

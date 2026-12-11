@@ -259,6 +259,10 @@ describe("hedgeView, two_exchanges (H6e #730)", () => {
     expect(v.sizeUsdc).toBe("400");
     // |2004 − 2000| / 2000 = 0.2%.
     expect(v.gap).toEqual({ pct: "0.2", limitPct: "0.30", waiting: true });
+    expect(v.venueDown).toBeNull();
+    expect(
+      hedgeView(two(), { ...s, venueDown: { venue: "ondo", cause: "rest" } }, RULES).venueDown,
+    ).toEqual({ venue: "ondo", cause: "rest" });
   });
 
   it("gap is not available without both prices; one_exchange has no gap", () => {

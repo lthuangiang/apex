@@ -133,6 +133,7 @@ export function hedgeView(
     slicesPlanned: s.slicesPlanned,
     sizeUsdc: c.sizeUsdc,
     gap,
+    venueDown: s.venueDown ?? null,
     holdStartedAt: iso(s.holdStartedAt),
     holdUntil: iso(s.holdUntil),
     holdMinMin: c.holdMinMin,

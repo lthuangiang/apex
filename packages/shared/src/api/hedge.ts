@@ -162,6 +162,14 @@ export const hedgeViewSchema = z.object({
       waiting: z.boolean(),
     })
     .nullable(),
+  /**
+   * Chỉ `two_exchanges`: sàn và nguyên nhân của lần pause `HEDGE_VENUE_DOWN` gần nhất (`rest` / `price`: không trả lời 30 s,
+   * `ws`: mất kết nối lệnh trực tiếp). null khi chưa có lần nào (hoặc state ghi trước H6e). UI chỉ dùng khi bot đang pause
+   * vì lý do này.
+   */
+  venueDown: z
+    .object({ venue: z.enum(["sodex", "ondo"]), cause: z.enum(["rest", "price", "ws"]) })
+    .nullable(),
   /** Giữ vòng: lúc bắt đầu giữ và lúc sẽ đóng (ISO); null ngoài lúc giữ. */
   holdStartedAt: z.string().nullable(),
   holdUntil: z.string().nullable(),

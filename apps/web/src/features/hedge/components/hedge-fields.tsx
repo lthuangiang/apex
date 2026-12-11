@@ -138,7 +138,7 @@ function ModeCard({
             state={two?.state ?? "pending"}
             locked={locked}
           />
-          <OndoKeyLine ondoKey={ondoKey} />
+          <OndoKeyLine ondoKey={ondoKey} two />
           {setupLocked ? <p className={NOTE}>{t("setupLocked")}</p> : null}
         </>
       ) : (
@@ -159,13 +159,23 @@ function ModeCard({
 }
 
 /** Key Ondo đang dùng ("Uses key ••4f2a"), hoặc cảnh báo chưa có key kèm link Settings › Ondo Perps. */
-function OndoKeyLine({ ondoKey }: { ondoKey: HedgeFieldsProps["ondoKey"] }) {
+function OndoKeyLine({
+  ondoKey,
+  two = false,
+}: {
+  ondoKey: HedgeFieldsProps["ondoKey"];
+  /** Two exchanges: chỉ leg Ondo dùng key Ondo (câu riêng, không nói market / phí đến từ Ondo). */
+  two?: boolean;
+}) {
   const tk = useTranslations("createBot.venue");
+  const t = useTranslations("hedge.form.two");
   return (
     <>
       {typeof ondoKey?.last4 === "string" ? (
         <p className={NOTE}>
-          {tk.rich("usesKey", { b: (c: ReactNode) => <b>{c}</b>, last4: ondoKey.last4 })}
+          {two
+            ? t.rich("usesKey", { b: (c: ReactNode) => <b>{c}</b>, last4: ondoKey.last4 })
+            : tk.rich("usesKey", { b: (c: ReactNode) => <b>{c}</b>, last4: ondoKey.last4 })}
         </p>
       ) : null}
       {ondoKey?.missing === true ? (

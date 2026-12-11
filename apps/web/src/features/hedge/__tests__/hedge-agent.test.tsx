@@ -37,6 +37,7 @@ const VIEW: HedgeView = {
   slicesPlanned: 10,
   sizeUsdc: "2000",
   gap: null,
+  venueDown: null,
   holdStartedAt: "2026-12-10T10:00:00.000Z",
   holdUntil: "2026-12-10T10:13:00.000Z",
   holdMinMin: 13,
@@ -354,6 +355,19 @@ describe("Hedge Trading Agent, Two exchanges (screen D)", () => {
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "One exchange didn’t answer for 30 s. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
+    );
+  });
+
+  it("names the exchange that stopped answering when the engine recorded it (screen E)", async () => {
+    page.view = { ...TWO, venueDown: { venue: "ondo", cause: "rest" } };
+    wrap(
+      <HedgeAgent
+        bot={bot({ state: "paused", reasonCode: "HEDGE_VENUE_DOWN" })}
+        serverTime="2026-12-10T10:04:00.000Z"
+      />,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Ondo Perps didn’t answer for 30 s. No new slices.",
     );
   });
 

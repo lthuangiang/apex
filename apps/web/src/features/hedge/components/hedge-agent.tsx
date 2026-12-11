@@ -180,7 +180,12 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
           role="alert"
           className="m-0 rounded-[14px] bg-warn-bg px-4 py-3.5 text-[13px] leading-normal font-semibold text-warn"
         >
-          {t("venueDown")}
+          {/* Engine ghi sàn nào không phản hồi (state `venueDown`); state cũ không có thì câu chung. */}
+          {v.venueDown === null
+            ? t("venueDown")
+            : v.venueDown.cause === "ws"
+              ? t("venueDownWs", { venue: tv(v.venueDown.venue) })
+              : t("venueDownNamed", { venue: tv(v.venueDown.venue) })}
         </p>
       ) : null}
       {gapWait === null ? null : (
@@ -462,14 +467,14 @@ function SliceStrip({ v }: { v: HedgeView }) {
   return (
     <ol
       aria-label={t("strip", { filled, of: v.slicesPlanned })}
-      className="m-0 flex list-none flex-wrap gap-1.5 p-0"
+      className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(24px,1fr))] gap-1 p-0"
     >
       {Array.from({ length: v.slicesPlanned }, (_, i) => i + 1).map((n) => (
         <li
           key={n}
           data-slice={n <= filled ? "filled" : n === current ? "current" : "next"}
           className={cx(
-            "flex h-6 min-w-[28px] flex-1 items-center justify-center rounded-[6px] text-[11px] font-bold tabular-nums",
+            "flex h-6 items-center justify-center rounded-[6px] text-[11px] font-bold tabular-nums",
             n <= filled
               ? "bg-pos-bg text-pos"
               : n === current

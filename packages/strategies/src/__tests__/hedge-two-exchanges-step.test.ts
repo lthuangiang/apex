@@ -249,6 +249,8 @@ describe("hedge two_exchanges venue down (Q4 / Q5, review #732)", () => {
       "Paused: one exchange is not responding. | Ondo Perps didn't answer for 30 s. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
     ]);
     expect(run.state.phase).toBe("halted");
+    // Màn E nêu tên sàn (H6e #730).
+    expect(run.state.venueDown).toEqual({ venue: "ondo", cause: "rest" });
     // Đã pause: timer sau không pause lại.
     expect(run.timer(now + 1000).filter((x) => x.type === "pause")).toEqual([]);
   });

@@ -334,7 +334,7 @@ export function AgentPage({ botId }: { botId?: string }) {
             <div className="flex min-w-0 flex-col gap-1">
               <h2
                 id="agent-title"
-                className="m-0 flex min-w-0 items-center gap-2 text-xl font-extrabold"
+                className={`m-0 flex min-w-0 items-center gap-2 text-xl font-extrabold ${b.venue === "multi" ? "flex-wrap" : ""}`}
               >
                 <span className="truncate">{b.name}</span>
                 {b.mode === "paper" ? (
@@ -855,7 +855,13 @@ export function AgentPage({ botId }: { botId?: string }) {
                     {t("stopTitle")}
                   </h2>
                   <p className="m-0 text-sm text-neg-text">
-                    {t(ondoBot ? "stopBodyOndo" : "stopBody")}
+                    {t(
+                      bot.venue === "multi"
+                        ? "stopBodyMulti"
+                        : ondoBot
+                          ? "stopBodyOndo"
+                          : "stopBody",
+                    )}
                   </p>
                 </div>
                 <div className="flex w-full flex-col gap-2 lg:w-auto">
