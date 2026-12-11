@@ -49,6 +49,8 @@ import {
   hedgeVenueDown,
   venueDownActions,
   venueSideWhyText,
+  type HedgeVenueDownCause,
+  type HedgeVenueLeg,
 } from "./two-exchanges";
 
 export * from "./guards";
@@ -179,6 +181,11 @@ export interface HedgeState {
   gapWaiting?: boolean;
   /** Chỉ `two_exchanges`: số thứ tự phần vào đang chờ cổng giá (timer thử lại); null / thiếu = không chờ. */
   pendingSlice?: number | null;
+  /**
+   * Chỉ `two_exchanges`: sàn và nguyên nhân của lần pause `HEDGE_VENUE_DOWN` gần nhất (màn E nêu tên sàn, H6e #730). Giữ
+   * sau khi Resume; UI chỉ đọc khi bot đang pause vì lý do này.
+   */
+  venueDown?: { venue: HedgeVenueLeg; cause: HedgeVenueDownCause } | null;
 }
 
 /** Số vòng gần nhất giữ trong state cho bảng Rounds (lịch sử đầy đủ nằm ở Decisions). */
@@ -1259,6 +1266,7 @@ function venueDown(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number):
       slice: null,
       pendingSlice: null,
       gapWaiting: false,
+      venueDown: { venue: down.venue, cause: down.cause },
     },
   };
 }

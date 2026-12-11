@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   botSummarySchema,
   errorResponseSchema,
+  hedgeTwoMarketsSchema,
   startChecksSchema,
   type MdInstrumentValue,
 } from "@drift/shared";
@@ -254,6 +255,11 @@ describe("Hedge two_exchanges bots API (H6d #729)", () => {
     expect(ok.statusCode).toBe(200);
     const okChecks = startChecksSchema.parse(ok.json()).checks;
     expect(okChecks.find((c) => c.key === "api_key")?.ok).toBe(true);
+    // Bot multi không áp giới hạn theo account (S14.1 mục 7, review #740).
+    expect(okChecks.find((c) => c.key === "risk_limits")).toMatchObject({
+      ok: true,
+      detail: "bot_only",
+    });
     // Một key chỉ xuất hiện một lần.
     expect(new Set(okChecks.map((c) => c.key)).size).toBe(okChecks.length);
     // Giá Ondo cũ → fresh_price ✕ dù SoDEX có giá mới.
@@ -295,5 +301,31 @@ describe("Hedge two_exchanges bots API (H6d #729)", () => {
       },
     });
     expect(errorOf(mode.body).code).toBe("VALIDATION_FAILED");
+  });
+});
+
+describe("GET /api/v1/team/hedge/two-markets (H6e #730)", () => {
+  it("lists assets on both exchanges with each exchange's fees and last price", async () => {
+    const { client } = await teamUser();
+    env.prices.set("BTC-USD", { price: "100010", at: env.clock.now.getTime() });
+    const res = await client.request("GET", "/api/v1/team/hedge/two-markets");
+    expect(res.statusCode).toBe(200);
+    const body = hedgeTwoMarketsSchema.parse(res.json());
+    const btc = body.markets.find((m) => m.asset === "BTC-USD");
+    expect(btc).toMatchObject({
+      sodex: { market: "BTC-USD" },
+      ondo: { market: ONDO, maxLeverage: 10 },
+      sodexLast: { price: "100010" },
+      ondoLast: { price: "100000" },
+    });
+    // Chỉ tài sản có trên cả hai sàn: market SoDEX không có trên Ondo thì không có trong danh sách.
+    expect(body.markets.every((m) => m.ondo.market.endsWith(".P"))).toBe(true);
+  });
+
+  it("is 404 for users outside the team", async () => {
+    const { client, userId } = await teamUser();
+    await env.pool.query("update users set role = 'user' where id = $1", [userId]);
+    const res = await client.request("GET", "/api/v1/team/hedge/two-markets");
+    expect(res.statusCode).toBe(404);
   });
 });

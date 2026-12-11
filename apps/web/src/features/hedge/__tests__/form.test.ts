@@ -10,6 +10,7 @@ import {
   parseHedge,
   sliceCountOf,
   togetherText,
+  twoSides,
   type HedgeFormValues,
 } from "../form";
 
@@ -132,5 +133,66 @@ describe("text", () => {
     expect(fundingText("0.000013")).toBe("+0.0013%");
     expect(fundingText(null)).toBeNull();
     expect(togetherText("0.9134")).toBe("91%");
+  });
+});
+
+describe("hedge form, Two exchanges (H6e #730)", () => {
+  const two = (patch: Partial<HedgeFormValues> = {}) =>
+    filled({
+      mode: "two_exchanges",
+      marketB: "",
+      marketA: "ETH-USD",
+      marketOndo: "ETH-USD.P",
+      ...patch,
+    });
+
+  it("sends marketOndo and the price gap, never marketB", () => {
+    const c = hedgeToConfig(two());
+    expect(c).toMatchObject({
+      mode: "two_exchanges",
+      venue: "sodex",
+      marketOndo: "ETH-USD.P",
+      maxGapPct: "0.30",
+    });
+    expect(c).not.toHaveProperty("marketB");
+    expect(parseHedge(two(), TEXT).ok).toBe(true);
+    expect(hedgeFromConfig(hedgeToConfig(two()))).toMatchObject({ marketOndo: "ETH-USD.P" });
+  });
+
+  it("asks for the market in its one field", () => {
+    const r = parseHedge(two({ marketA: "", marketOndo: "" }), TEXT);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.errors.marketA).toBe("Required.");
+      expect(r.errors.marketOndo).toBeUndefined();
+    }
+  });
+
+  it("caps leverage at the lower of the two exchanges", () => {
+    const r = parseHedge(two({ leverage: "15" }), TEXT, [
+      { market: "ETH-USD", fundingRate: null, makerFee: null, takerFee: null, maxLeverage: 50 },
+      { market: "ETH-USD.P", fundingRate: null, makerFee: null, takerFee: null, maxLeverage: 10 },
+    ]);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors.leverage).toBe("Max 10× on ETH-USD.P.");
+  });
+
+  it("builder fee only on the SoDEX leg", () => {
+    const r = oneRound(
+      { sizeUsdc: "2000", targetVolumeUsdc: "" },
+      [
+        { makerFee: "0.00012", takerFee: "0.0004" },
+        { makerFee: "0.00019", takerFee: "0.000475" },
+      ],
+      [10, 0],
+    );
+    expect(r?.makerFees).toBe("1.64");
+  });
+
+  it("shorts the exchange with the higher price; equal or missing is decided at start", () => {
+    expect(twoSides("1467.35", "1467.26")).toEqual({ short: "sodex", bp: "0.6" });
+    expect(twoSides("100", "101")).toEqual({ short: "ondo", bp: "100.0" });
+    expect(twoSides("100", "100")).toBeNull();
+    expect(twoSides(null, "100")).toBeNull();
   });
 });

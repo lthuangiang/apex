@@ -79,26 +79,36 @@ export function CheckList({
   engine: string;
   /** Bot Ondo (#678): câu chữ nói "Ondo Perps" thay cho SoDEX khi có bản riêng (`beforeStart.ondo.*`). */
   venue?: Venue;
-  /** Bot Hedge (#713, bản phác hedge màn B): nhãn riêng khi có (`beforeStart.hedge.*`, ví dụ "Slice size"). */
-  variant?: "hedge";
+  /**
+   * Bot Hedge (#713, bản phác hedge màn B): nhãn riêng khi có (`beforeStart.hedge.*`, ví dụ "Slice size"). `hedgeTwo`
+   * (Two exchanges, H6e #730): checks SoDEX + Ondo đã gộp theo mục, nhãn `beforeStart.hedgeTwo.*` trước rồi `hedge.*`.
+   */
+  variant?: "hedge" | "hedgeTwo";
 }) {
   const tb = useTranslations("createBot.beforeStart");
   // Hedge trên Ondo (#734): nhãn `hedge.api_key` nói "SoDEX API key", nên với Ondo dùng `ondo.api_key`; nhãn Hedge khác
   // (ví dụ "Slice size") vẫn ưu tiên.
   const hedgeKey = (key: string) =>
-    variant === "hedge" && tb.has(`hedge.${key}`) && !(venue === "ondo" && key === "api_key");
+    variant !== undefined && tb.has(`hedge.${key}`) && !(venue === "ondo" && key === "api_key");
   const t = (key: string, values?: Record<string, string | number>) =>
     tb(
-      hedgeKey(key)
-        ? `hedge.${key}`
-        : venue === "ondo" && tb.has(`ondo.${key}`)
-          ? `ondo.${key}`
-          : key,
+      variant === "hedgeTwo" && tb.has(`hedgeTwo.${key}`)
+        ? `hedgeTwo.${key}`
+        : hedgeKey(key)
+          ? `hedge.${key}`
+          : venue === "ondo" && tb.has(`ondo.${key}`)
+            ? `ondo.${key}`
+            : key,
       values,
     );
   const detail = (c: Check) => {
     if (c.ok)
-      return c.detail === "exempt" ? t("okDetail.builder_fee_exempt") : t(`okDetail.${c.key}`);
+      return c.detail === "exempt"
+        ? t("okDetail.builder_fee_exempt")
+        : // Bot `multi`: không áp giới hạn rủi ro theo account (S14.1 mục 7).
+          c.key === "risk_limits" && c.detail === "bot_only"
+          ? t("okDetail.risk_limits_bot_only")
+          : t(`okDetail.${c.key}`);
     const d = c.data ?? {};
     if (c.key === "min_size" && d.smallest != null && d.required != null) {
       if (d.suggestedCapital == null)
@@ -164,7 +174,7 @@ export function CheckList({
               href={
                 c.key === "two_factor"
                   ? "/settings?tab=security"
-                  : venue === "ondo" && c.key === "api_key"
+                  : (venue === "ondo" || variant === "hedgeTwo") && c.key === "api_key"
                     ? "/settings?tab=ondo"
                     : "/settings"
               }

@@ -1,6 +1,6 @@
 "use client";
 
-import type { HedgeMarket } from "@drift/shared";
+import type { HedgeMarket, HedgeTwoMarket } from "@drift/shared";
 import { cx } from "@drift/ui";
 import { useTranslations } from "next-intl";
 
@@ -79,18 +79,33 @@ export function HedgeOneRound({
   markets,
   builderRate,
   venue = "sodex",
+  two = null,
 }: {
   values: HedgeFormValues;
   markets: readonly HedgeMarket[] | undefined;
   builderRate: number;
   /** Ondo Perps (#734): không builder fee (DEC-421 mục 5), câu chú thích bỏ phần builder fee. */
   venue?: "sodex" | "ondo";
+  /**
+   * Two exchanges (H6e #730): market đã chọn trên hai sàn. Leg SoDEX có builder fee, leg Ondo không (DEC-439 mục 5); câu
+   * chú thích ghi phí theo sàn. null khi chưa chọn market hoặc không phải Two exchanges.
+   */
+  two?: HedgeTwoMarket | null;
 }) {
   const t = useTranslations("hedge.form.round");
+  const tv = useTranslations("common.venue");
   const names = useMarketNames();
-  const a = marketOf(markets, values.marketA);
-  const b = marketOf(markets, values.marketB);
-  const r = oneRound(values, [a, b], builderRate);
+  const isTwo = values.mode === "two_exchanges";
+  const a = isTwo ? (two?.sodex ?? null) : marketOf(markets, values.marketA);
+  const b = isTwo ? (two?.ondo ?? null) : marketOf(markets, values.marketB);
+  const r = oneRound(values, [a, b], isTwo ? [builderRate, 0] : builderRate);
+  const venueRate = (v: "sodex" | "ondo", m: HedgeMarket | null) => {
+    const maker = m?.makerFee ?? null;
+    const taker = m?.takerFee ?? null;
+    return maker === null || taker === null
+      ? t("rateMissing", { market: tv(v) })
+      : t("rate", { market: tv(v), maker: feePctText(maker), taker: feePctText(taker) });
+  };
   const usdc = (v: string | null) =>
     v === null ? t("notAvailable") : t("usdc", { value: formatMoney(v) ?? v });
   const rates = [a, b]
@@ -152,13 +167,21 @@ export function HedgeOneRound({
         </table>
       )}
       <p className={NOTE}>
-        {venue === "ondo"
-          ? rates.length === 0
-            ? t("noteNoMarketsOndo")
-            : t("noteOndo", { rates: rates.join(", ") })
-          : rates.length === 0
-            ? t("noteNoMarkets", { builder: feeLabels(builderRate).pct })
-            : t("note", { rates: rates.join(", "), builder: feeLabels(builderRate).pct })}
+        {isTwo
+          ? two === null
+            ? t("noteNoMarketsTwo", { builder: feeLabels(builderRate).pct })
+            : t("noteTwo", {
+                sodex: venueRate("sodex", a),
+                ondo: venueRate("ondo", b),
+                builder: feeLabels(builderRate).pct,
+              })
+          : venue === "ondo"
+            ? rates.length === 0
+              ? t("noteNoMarketsOndo")
+              : t("noteOndo", { rates: rates.join(", ") })
+            : rates.length === 0
+              ? t("noteNoMarkets", { builder: feeLabels(builderRate).pct })
+              : t("note", { rates: rates.join(", "), builder: feeLabels(builderRate).pct })}
       </p>
     </section>
   );

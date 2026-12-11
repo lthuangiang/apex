@@ -60,9 +60,11 @@ export function hedgeView(
             price,
           });
     const real = s.real[market];
+    const venue = c.mode === "two_exchanges" ? (leg === "A" ? "sodex" : "ondo") : c.venue;
     const realSize = real === undefined ? null : dec(real.size);
     return {
       market,
+      venue,
       side,
       sizeUsdc: flat ? "0" : str2(pos.abs().mul(l.avgCost)),
       entry: flat ? null : str(dec(l.avgCost)),
@@ -99,7 +101,20 @@ export function hedgeView(
     net === null || volume.isZero() ? null : str2(net.neg().div(volume).mul(1_000_000));
 
   const slice = s.slice;
+  // `two_exchanges` (màn E): lệch giá giữa hai sàn theo giá engine đọc gần nhất, cùng công thức với cổng vào phần
+  // (`hedgeEntryGate`: |a − b| / giá nhỏ hơn).
+  let gap: HedgeView["gap"] = null;
+  if (c.mode === "two_exchanges") {
+    const pa = s.prices[hedgeMarketOf(c, "A")];
+    const pb = s.prices[hedgeMarketOf(c, "B")];
+    const pct =
+      pa === undefined || pb === undefined || !dec(pa).gt(0) || !dec(pb).gt(0)
+        ? null
+        : str2(dec(pa).sub(pb).abs().div(Decimal.min(pa, pb)).mul(100));
+    gap = { pct, limitPct: c.maxGapPct, waiting: s.gapWaiting === true };
+  }
   return {
+    mode: c.mode,
     phase: s.phase,
     round: s.round,
     sides: c.sides,
@@ -116,6 +131,9 @@ export function hedgeView(
             maxTries: c.fillRetries,
           },
     slicesPlanned: s.slicesPlanned,
+    sizeUsdc: c.sizeUsdc,
+    gap,
+    venueDown: s.venueDown ?? null,
     holdStartedAt: iso(s.holdStartedAt),
     holdUntil: iso(s.holdUntil),
     holdMinMin: c.holdMinMin,

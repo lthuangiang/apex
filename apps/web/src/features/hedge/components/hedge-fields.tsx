@@ -1,6 +1,6 @@
 "use client";
 
-import type { HedgePairs } from "@drift/shared";
+import type { HedgePairs, HedgeTwoMarkets } from "@drift/shared";
 import { ComingSoonChip, cx, Field, inputClassName, SegmentedControl, Select } from "@drift/ui";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
@@ -17,9 +17,12 @@ import {
   type HedgeParseText,
 } from "../form";
 
-// Cột trái của form Hedge (bản phác docs/mockups/hedge màn C + phần chung của màn B): Mode (chọn sàn, cặp gợi ý, tự chọn
-// cặp, Sides each round), Size and slices, Exits. `one_exchange` trên SoDEX, hoặc trên Ondo Perps khi team bật Ondo (#734,
-// DEC-438); "Two exchanges" hiện nhưng khoá "Coming soon" (api cũng từ chối).
+import { TwoMarket } from "./hedge-two";
+
+// Cột trái của form Hedge (bản phác docs/mockups/hedge màn B, C): Mode, Size and slices, Exits. `one_exchange` trên SoDEX,
+// hoặc trên Ondo Perps khi team bật Ondo (#734, DEC-438): chọn sàn, cặp gợi ý, tự chọn cặp, Sides each round. `two_exchanges`
+// (H6e #730, DEC-439) khi team bật Ondo: một Market chung trên SoDEX và Ondo Perps, chiều theo giá; tắt Ondo thì "Two
+// exchanges" khoá "Coming soon".
 
 const CARD =
   "flex flex-col gap-3.5 rounded-card border border-border bg-surface p-[18px] lg:px-[22px] lg:py-5";
@@ -38,8 +41,10 @@ export interface HedgeFieldsProps {
   disabled?: boolean;
   /** Team bật Ondo Perps (`ondoTeam`): chọn được Ondo. Tắt thì Ondo hiện nhưng khoá "Coming soon". */
   ondoAvailable?: boolean;
-  /** Key Ondo mainnet khi đang chọn Ondo (`missing` = đã đọc mà không có key). */
+  /** Key Ondo mainnet khi đang chọn Ondo hoặc Two exchanges (`missing` = đã đọc mà không có key). */
   ondoKey?: { last4: string | null; missing: boolean } | undefined;
+  /** Market Two exchanges (`/team/hedge/two-markets`); chỉ đọc khi đang chọn Two exchanges. */
+  two?: { data: HedgeTwoMarkets | undefined; state: "pending" | "error" | "success" } | undefined;
 }
 
 /** Câu lỗi i18n cho `parseHedge`. */
@@ -72,10 +77,135 @@ function ModeCard({
   disabled = false,
   ondoAvailable = false,
   ondoKey,
+  two,
+}: HedgeFieldsProps) {
+  const t = useTranslations("hedge.form");
+  const locked = setupLocked || disabled;
+  return (
+    <section aria-labelledby="hedge-mode" className={CARD}>
+      <h2 id="hedge-mode" className="m-0 text-[17px] font-extrabold">
+        {t("mode.title")}
+      </h2>
+      {/* Two exchanges (DEC-439) chỉ chọn được khi team bật Ondo; đổi chế độ thì bỏ market đang chọn (tên khác nhau). */}
+      <div role="radiogroup" aria-labelledby="hedge-mode" className="flex flex-wrap gap-3.5">
+        {(
+          [
+            { mode: "two_exchanges", title: t("mode.two"), body: t("mode.twoBody") },
+            { mode: "one_exchange", title: t("mode.one"), body: t("mode.oneBody") },
+          ] as const
+        ).map((o) => {
+          const on = values.mode === o.mode;
+          const off = o.mode === "two_exchanges" && !ondoAvailable;
+          return (
+            <button
+              key={o.mode}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              disabled={(locked && !on) || off}
+              onClick={() => {
+                if (!on)
+                  onChange({
+                    mode: o.mode,
+                    venue: "sodex",
+                    marketA: "",
+                    marketB: "",
+                    marketOndo: "",
+                  });
+              }}
+              className={cx(
+                "flex min-w-[220px] flex-[1_1_0] flex-col gap-1 rounded-[14px] px-4 py-3.5 text-left disabled:cursor-not-allowed",
+                on ? "border-2 border-accent bg-accent-tint/40" : "border border-border bg-surface",
+                off ? "opacity-70" : "",
+              )}
+            >
+              <span className="flex flex-wrap items-center gap-2">
+                <b>{o.title}</b>
+                {off ? <ComingSoonChip label={t("comingSoon")} /> : null}
+              </span>
+              <span className={NOTE}>{o.body}</span>
+            </button>
+          );
+        })}
+      </div>
+      {values.mode === "two_exchanges" ? (
+        <>
+          <TwoMarket
+            values={values}
+            onChange={onChange}
+            error={errors.marketA}
+            data={two?.data}
+            state={two?.state ?? "pending"}
+            locked={locked}
+          />
+          <OndoKeyLine ondoKey={ondoKey} two />
+          {setupLocked ? <p className={NOTE}>{t("setupLocked")}</p> : null}
+        </>
+      ) : (
+        <OneExchange
+          values={values}
+          onChange={onChange}
+          errors={errors}
+          pairs={pairs}
+          pairsState={pairsState}
+          setupLocked={setupLocked}
+          disabled={disabled}
+          ondoAvailable={ondoAvailable}
+          ondoKey={ondoKey}
+        />
+      )}
+    </section>
+  );
+}
+
+/** Key Ondo đang dùng ("Uses key ••4f2a"), hoặc cảnh báo chưa có key kèm link Settings › Ondo Perps. */
+function OndoKeyLine({
+  ondoKey,
+  two = false,
+}: {
+  ondoKey: HedgeFieldsProps["ondoKey"];
+  /** Two exchanges: chỉ leg Ondo dùng key Ondo (câu riêng, không nói market / phí đến từ Ondo). */
+  two?: boolean;
+}) {
+  const tk = useTranslations("createBot.venue");
+  const t = useTranslations("hedge.form.two");
+  return (
+    <>
+      {typeof ondoKey?.last4 === "string" ? (
+        <p className={NOTE}>
+          {two
+            ? t.rich("usesKey", { b: (c: ReactNode) => <b>{c}</b>, last4: ondoKey.last4 })
+            : tk.rich("usesKey", { b: (c: ReactNode) => <b>{c}</b>, last4: ondoKey.last4 })}
+        </p>
+      ) : null}
+      {ondoKey?.missing === true ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-tile bg-warn-bg px-4 py-3 text-[13px] font-semibold text-warn"
+        >
+          <span>{tk("noKey")}</span>
+          <Link href="/settings?tab=ondo" className="font-extrabold text-warn">
+            {tk("noKeyLink")} →
+          </Link>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function OneExchange({
+  values,
+  onChange,
+  errors,
+  pairs,
+  pairsState,
+  setupLocked = false,
+  disabled = false,
+  ondoAvailable = false,
+  ondoKey,
 }: HedgeFieldsProps) {
   const t = useTranslations("hedge.form");
   const tv = useTranslations("common.venue");
-  const tk = useTranslations("createBot.venue");
   const names = useMarketNames();
   const locked = setupLocked || disabled;
   const markets = pairs?.markets ?? [];
@@ -85,35 +215,7 @@ function ModeCard({
     (values.marketA === a && values.marketB === b) ||
     (values.marketA === b && values.marketB === a);
   return (
-    <section aria-labelledby="hedge-mode" className={CARD}>
-      <h2 id="hedge-mode" className="m-0 text-[17px] font-extrabold">
-        {t("mode.title")}
-      </h2>
-      {/* Chỉ một lựa chọn bật trong giai đoạn 1: nhóm radio chỉ đọc (lựa chọn đang chọn + lựa chọn khoá). */}
-      <div role="radiogroup" aria-labelledby="hedge-mode" className="flex flex-wrap gap-3.5">
-        {/* Two exchanges: giai đoạn 3 (DEC-433). Hiện để biết sắp có, không chọn được. */}
-        <div
-          role="radio"
-          aria-checked="false"
-          aria-disabled="true"
-          className="flex min-w-[220px] flex-[1_1_0] flex-col gap-1 rounded-[14px] border border-border px-4 py-3.5 opacity-70"
-        >
-          <span className="flex flex-wrap items-center gap-2">
-            <b>{t("mode.two")}</b>
-            <ComingSoonChip label={t("comingSoon")} />
-          </span>
-          <span className={NOTE}>{t("mode.twoBody")}</span>
-        </div>
-        <div
-          role="radio"
-          aria-checked="true"
-          tabIndex={0}
-          className="flex min-w-[220px] flex-[1_1_0] flex-col gap-1 rounded-[14px] border-2 border-accent bg-accent-tint/40 px-4 py-3.5"
-        >
-          <b>{t("mode.one")}</b>
-          <span className={NOTE}>{t("mode.oneBody")}</span>
-        </div>
-      </div>
+    <>
       <div className="flex flex-col gap-1.5">
         <span className="text-[12.5px] font-extrabold text-ink">{t("exchange")}</span>
         <div className="flex flex-wrap items-center gap-2">
@@ -139,22 +241,7 @@ function ModeCard({
           />
           {ondoAvailable ? null : <ComingSoonChip label={t("ondoSoon")} />}
         </div>
-        {values.venue === "ondo" && typeof ondoKey?.last4 === "string" ? (
-          <p className={NOTE}>
-            {tk.rich("usesKey", { b: (c: ReactNode) => <b>{c}</b>, last4: ondoKey.last4 })}
-          </p>
-        ) : null}
-        {values.venue === "ondo" && ondoKey?.missing === true ? (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-tile bg-warn-bg px-4 py-3 text-[13px] font-semibold text-warn"
-          >
-            <span>{tk("noKey")}</span>
-            <Link href="/settings?tab=ondo" className="font-extrabold text-warn">
-              {tk("noKeyLink")} →
-            </Link>
-          </div>
-        ) : null}
+        {values.venue === "ondo" ? <OndoKeyLine ondoKey={ondoKey} /> : null}
         {values.venue === "ondo" ? <p className={NOTE}>{t("ondoNote")}</p> : null}
       </div>
 
@@ -302,7 +389,7 @@ function ModeCard({
         {t("warn")}
       </p>
       <p className={NOTE}>{t("pastData")}</p>
-    </section>
+    </>
   );
 }
 
@@ -378,8 +465,18 @@ function SizeCard({ values, onChange, errors, disabled = false }: HedgeFieldsPro
           {...common}
         />
         <NumField k="retryWaitSec" label={t("size.wait")} unit={t("units.sec")} {...common} />
+        {values.mode === "two_exchanges" ? (
+          <NumField k="maxGapPct" label={t("size.gap")} unit={t("units.pct")} {...common} />
+        ) : null}
       </div>
-      <p className={NOTE}>{t("size.retryNote", { tries: values.fillRetries || t("dash") })}</p>
+      <p className={NOTE}>
+        {values.mode === "two_exchanges"
+          ? t("size.retryNoteTwo", {
+              tries: values.fillRetries || t("dash"),
+              gap: values.maxGapPct || t("dash"),
+            })
+          : t("size.retryNote", { tries: values.fillRetries || t("dash") })}
+      </p>
     </section>
   );
 }

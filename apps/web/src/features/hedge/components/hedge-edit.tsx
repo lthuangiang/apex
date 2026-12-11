@@ -17,7 +17,7 @@ import { useFinancialMutation } from "@/lib/financial-action";
 import { formatDateTime } from "@/lib/format";
 import { useBuilderFeeRate, useMe } from "@/lib/queries";
 
-import { useHedgePairs } from "../api";
+import { useHedgePairs, useHedgeTwoMarkets } from "../api";
 import {
   firstErrors,
   HEDGE_INPUT_KEYS,
@@ -30,6 +30,7 @@ import {
 import { HedgeCreate } from "./hedge-create";
 import { HedgeFields, useHedgeParseText } from "./hedge-fields";
 import { HedgeLegs, HedgeOneRound } from "./hedge-side";
+import { twoMarketOf } from "./hedge-two";
 
 // Sửa bot Hedge (SCREENS 8.4 áp cho Hedge, #713): thay đổi lưu thành version mới; version cũ chạy tiếp tới khi engine xác
 // nhận version mới (quy tắc 1.6). Chế độ, sàn và hai market khoá (api cũng chặn). Draft chưa chạy mở form tạo với config đã
@@ -72,7 +73,10 @@ export function HedgeEdit({ botId }: { botId: string }) {
   useEffect(() => {
     if (values === null && base !== null) setValues(base);
   }, [values, base]);
-  const pairs = useHedgePairs(values?.venue ?? "sodex", values !== null);
+  // Two exchanges (H6e #730): market của hai sàn thay cho danh sách một sàn.
+  const two = values?.mode === "two_exchanges";
+  const pairs = useHedgePairs(values?.venue ?? "sodex", values !== null && !two);
+  const twoMarkets = useHedgeTwoMarkets(two);
   const parseText = useHedgeParseText();
   const apply = useFinancialMutation({
     mutationFn: (_: null, idempotencyKey: string) => {
@@ -103,7 +107,13 @@ export function HedgeEdit({ botId }: { botId: string }) {
   const live = waiting !== null && active.version >= waiting;
   const note = pendingNoteOf(bot.strategy, bot.state);
   const next = Math.max(...(detail.data?.versions ?? [active]).map((v) => v.version)) + 1;
-  const parsed = parseHedge(values, parseText, pairs.data?.markets);
+  const twoPicked = two ? twoMarketOf(twoMarkets.data, values.marketA) : null;
+  const markets = two
+    ? twoPicked === null
+      ? undefined
+      : [twoPicked.sodex, twoPicked.ondo]
+    : pairs.data?.markets;
+  const parsed = parseHedge(values, parseText, markets);
   const before = hedgeToConfig(base);
   const after = hedgeToConfig(values);
   const label = (k: string) => (th.has(`labels.${k}`) ? th(`labels.${k}`) : k);
@@ -139,16 +149,19 @@ export function HedgeEdit({ botId }: { botId: string }) {
               errors={errors}
               pairs={pairs.data}
               pairsState={pairs.status}
+              two={{ data: twoMarkets.data, state: twoMarkets.status }}
               setupLocked
               disabled={waiting !== null && !live}
             />
           </div>
           <div className="flex min-w-0 flex-[1_1_340px] flex-col gap-[18px]">
-            <HedgeLegs values={values} markets={pairs.data?.markets} />
+            {two ? null : <HedgeLegs values={values} markets={markets} />}
             <HedgeOneRound
               values={values}
-              markets={pairs.data?.markets}
+              markets={markets}
               builderRate={builderRate}
+              venue={values.venue}
+              two={twoPicked}
             />
             <aside
               aria-labelledby="hedge-diff"

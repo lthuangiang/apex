@@ -7,6 +7,10 @@ import { expect, test, type Page } from "@playwright/test";
 const NOW = "2026-12-10T10:04:00.000Z";
 const RUN_ID = "51111111-1111-4111-8111-111111111111";
 const PAUSED_ID = "61111111-1111-4111-8111-111111111111";
+// H6e (#730): bot `multi` (Two exchanges) đang vào phần, pause vì một sàn không phản hồi, và chờ vì lệch giá.
+const TWO_ID = "71111111-1111-4111-8111-111111111111";
+const TWO_DOWN_ID = "81111111-1111-4111-8111-111111111111";
+const TWO_GAP_ID = "91111111-1111-4111-8111-111111111111";
 
 const summary = (id: string, state: string, reasonCode: string | null) => ({
   id,
@@ -30,10 +34,70 @@ const summary = (id: string, state: string, reasonCode: string | null) => ({
   updatedAt: NOW,
 });
 
+const two = (id: string, state: string, reasonCode: string | null) => ({
+  ...summary(id, state, reasonCode),
+  name: "Hedge · ETH-USD",
+  market: "ETH-USD",
+  netPnl: "-9.4",
+  venue: "multi",
+});
+
 const BOTS = [
   summary(RUN_ID, "running", null),
   summary(PAUSED_ID, "paused", "HEDGE_LEGS_MISMATCH"),
+  two(TWO_ID, "running", null),
+  two(TWO_DOWN_ID, "paused", "HEDGE_VENUE_DOWN"),
+  two(TWO_GAP_ID, "running", null),
 ];
+
+const TWO_CONFIG = {
+  mode: "two_exchanges",
+  venue: "sodex",
+  marketA: "ETH-USD",
+  marketOndo: "ETH-USD.P",
+  sides: "funding",
+  sizeUsdc: "2000",
+  sliceUsdc: "200",
+  leverage: 5,
+  fillRetries: 3,
+  retryWaitSec: 10,
+  maxGapPct: "0.30",
+  slPct: "3",
+  tpPct: "3",
+  holdMinMin: 5,
+  holdMaxMin: 30,
+  maxLossUsdc: "50",
+  targetVolumeUsdc: "200000",
+  marginGuardPct: "40",
+};
+
+// Market Two exchanges (dữ liệu mẫu như bản phác màn B): SoDEX cao hơn Ondo 0.6 bp.
+const TWO_MARKETS = {
+  asOf: NOW,
+  markets: [
+    ["BTC-USD", "91240.5", "91238.1"],
+    ["ETH-USD", "1467.35", "1467.26"],
+    ["SOL-USD", "212.41", null],
+  ].map(([asset, sodex, ondo]) => ({
+    asset,
+    sodex: {
+      market: asset,
+      fundingRate: null,
+      makerFee: "0.00012",
+      takerFee: "0.0004",
+      maxLeverage: 20,
+    },
+    ondo: {
+      market: `${String(asset)}.P`,
+      fundingRate: null,
+      makerFee: "0.00019",
+      takerFee: "0.000475",
+      maxLeverage: 10,
+    },
+    sodexLast: sodex === null ? null : { price: sodex, at: NOW },
+    ondoLast: ondo === null ? null : { price: ondo, at: NOW },
+  })),
+};
 
 const CONFIG = {
   mode: "one_exchange",
@@ -95,8 +159,15 @@ const ONDO_PAIRS = {
   pairs: [],
 };
 
-const leg = (market: string, side: "long" | "short", size: string, extra: object) => ({
+const leg = (
+  market: string,
+  side: "long" | "short",
+  size: string,
+  extra: object,
+  venue: "sodex" | "ondo" = "sodex",
+) => ({
   market,
+  venue,
   side,
   sizeUsdc: size,
   fundingRate: null,
@@ -110,6 +181,10 @@ const leg = (market: string, side: "long" | "short", size: string, extra: object
 });
 
 const VIEW = {
+  mode: "one_exchange",
+  sizeUsdc: "2000",
+  gap: null,
+  venueDown: null,
   phase: "holding",
   round: 12,
   sides: "funding",
@@ -186,6 +261,73 @@ const VIEW = {
   ],
 };
 
+// Màn D (dữ liệu mẫu như bản phác): vòng 7, phần 7 / 10 lần thử 2 / 3, SoDEX Short 1,400, Ondo Perps Long 1,200.
+const TWO_VIEW = {
+  ...VIEW,
+  mode: "two_exchanges",
+  phase: "entering",
+  round: 7,
+  sidesWhy: "price_higher",
+  longMarket: "ETH-USD.P",
+  slice: { dir: "in", index: 7, of: 10, tries: 2, maxTries: 3 },
+  holdStartedAt: null,
+  holdUntil: null,
+  gap: { pct: "0.01", limitPct: "0.30", waiting: false },
+  legs: [
+    leg("ETH-USD", "short", "1400", {
+      entry: "1467.8",
+      stopLoss: "1511.83",
+      takeProfit: "1423.77",
+      liquidationRoomPct: "18.9",
+      unrealizedPnl: "0.42",
+    }),
+    leg(
+      "ETH-USD.P",
+      "long",
+      "1200",
+      {
+        entry: "1467.65",
+        stopLoss: "1423.62",
+        takeProfit: "1511.68",
+        unrealizedPnl: "-0.51",
+      },
+      "ondo",
+    ),
+  ],
+  totals: {
+    volume: "52400",
+    fees: "14.82",
+    net: "-9.4",
+    costPerMillion: "283.4",
+    targetVolume: "200000",
+    maxLoss: "50",
+  },
+  rounds: [
+    {
+      round: 6,
+      long: "ETH-USD.P",
+      short: "ETH-USD",
+      why: "price_higher",
+      heldMs: 1_320_000,
+      volume: "8000",
+      fees: "2.31",
+      net: "-0.86",
+      ended: null,
+    },
+    {
+      round: 4,
+      long: "ETH-USD",
+      short: "ETH-USD.P",
+      why: "price_higher",
+      heldMs: 540_000,
+      volume: "8000",
+      fees: "2.2",
+      net: "-3.1",
+      ended: "Stop loss filled on SoDEX short. Closed the Ondo Perps long right away.",
+    },
+  ],
+};
+
 async function routes(page: Page, baseURL: string | undefined) {
   await page
     .context()
@@ -220,6 +362,7 @@ async function routes(page: Page, baseURL: string | undefined) {
       return json(
         new URL(r.request().url()).searchParams.get("venue") === "ondo" ? ONDO_PAIRS : PAIRS,
       );
+    if (p === "/api/v1/team/hedge/two-markets") return json(TWO_MARKETS);
     if (p === "/api/v1/team/venues/ondo/key")
       return json({
         keys: [
@@ -243,12 +386,36 @@ async function routes(page: Page, baseURL: string | undefined) {
             : [{ key: "builder_fee", ok: true, detail: null }]),
           { key: "balance", ok: true, detail: null },
           { key: "min_size", ok: true, detail: null },
-          { key: "risk_limits", ok: true, detail: null },
+          // Bot multi (Two exchanges): giới hạn của bot, không theo account (review #740).
+          {
+            key: "risk_limits",
+            ok: true,
+            detail:
+              (r.request().postDataJSON() as { config?: { mode?: string } } | null)?.config
+                ?.mode === "two_exchanges"
+                ? "bot_only"
+                : null,
+          },
           { key: "fresh_price", ok: true, detail: NOW },
         ],
       });
     if (p === "/api/v1/bots") return json({ items: BOTS });
     const hedge = BOTS.find((b) => p === `/api/v1/bots/${b.id}/hedge`);
+    if (hedge?.id === TWO_ID) return json({ view: TWO_VIEW });
+    if (hedge?.id === TWO_DOWN_ID)
+      return json({
+        view: {
+          ...TWO_VIEW,
+          phase: "halted",
+          slice: null,
+          venueDown: { venue: "ondo", cause: "rest" },
+          stateAt: "2026-12-10T10:03:30.000Z",
+        },
+      });
+    if (hedge?.id === TWO_GAP_ID)
+      return json({
+        view: { ...TWO_VIEW, gap: { pct: "0.42", limitPct: "0.30", waiting: true } },
+      });
     if (hedge !== undefined)
       return json({
         view:
@@ -277,7 +444,7 @@ async function routes(page: Page, baseURL: string | undefined) {
           {
             id: "44444444-4444-4444-8444-444444444444",
             version: 1,
-            config: CONFIG,
+            config: bot.venue === "multi" ? TWO_CONFIG : CONFIG,
             paramSource: "manual",
             status: "active",
             appliedAt: NOW,
@@ -371,5 +538,57 @@ for (const narrow of [false, true]) {
     await expect(page.getByText("BTC-USD shows 1,400 short")).toBeVisible();
     expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
     await shot(page, "hedge-e-paused", narrow, info.project.name);
+  });
+
+  test(`New Hedge bot, two exchanges${at}: no side scroll`, async ({ page, baseURL }, info) => {
+    if (narrow) await page.setViewportSize({ width: 390, height: 844 });
+    await routes(page, baseURL);
+    await page.goto("/bots/new/hedge");
+    await page.getByRole("radio", { name: /Two exchanges/ }).click();
+    await page.getByRole("combobox", { name: "Market" }).selectOption("ETH-USD");
+    await expect(page.getByText(/higher by 0\.6 bp/)).toBeVisible();
+    await page.getByRole("textbox", { name: /Size per leg/ }).fill("2000");
+    await page.getByRole("textbox", { name: /Slice size/ }).fill("200");
+    await page.getByRole("textbox", { name: /Max loss/ }).fill("50");
+    await page.getByRole("textbox", { name: /Target volume/ }).fill("200000");
+    await expect(page.getByText("1.64 USDC")).toBeVisible();
+    await expect(page.getByText("SoDEX and Ondo Perps keys")).toBeVisible();
+    await expect(page.getByText("Bot limits only (max loss, low margin guard)")).toBeVisible();
+    expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
+    await shot(page, "hedge-b-two", narrow, info.project.name);
+  });
+
+  test(`Trading Agent, two exchanges${at}: no side scroll`, async ({ page, baseURL }, info) => {
+    if (narrow) await page.setViewportSize({ width: 390, height: 844 });
+    await routes(page, baseURL);
+    await page.goto(`/agent/${TWO_ID}`);
+    await expect(page.getByRole("region", { name: "Round 7 · slices" })).toBeVisible();
+    await expect(page.getByText(/Slice 7 is waiting for Ondo Perps to fill/)).toBeVisible();
+    expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
+    await shot(page, "hedge-d-two", narrow, info.project.name);
+  });
+
+  test(`Hedge two exchanges, one exchange down${at}: no side scroll`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    if (narrow) await page.setViewportSize({ width: 390, height: 844 });
+    await routes(page, baseURL);
+    await page.goto(`/agent/${TWO_DOWN_ID}`);
+    await expect(page.getByText(/Ondo Perps didn’t answer for 30 s/)).toBeVisible();
+    expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
+    await shot(page, "hedge-e-venue-down", narrow, info.project.name);
+  });
+
+  test(`Hedge two exchanges, prices too far apart${at}: no side scroll`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    if (narrow) await page.setViewportSize({ width: 390, height: 844 });
+    await routes(page, baseURL);
+    await page.goto(`/agent/${TWO_GAP_ID}`);
+    await expect(page.getByText("Waiting: prices too far apart.")).toBeVisible();
+    expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
+    await shot(page, "hedge-e-gap", narrow, info.project.name);
   });
 }

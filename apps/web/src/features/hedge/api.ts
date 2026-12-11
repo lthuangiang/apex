@@ -1,6 +1,6 @@
 "use client";
 
-import { hedgePairsSchema, type HedgeMarket } from "@drift/shared";
+import { hedgePairsSchema, hedgeTwoMarketsSchema, type HedgeMarket } from "@drift/shared";
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
@@ -27,4 +27,18 @@ export function marketOf(
   name: string,
 ): HedgeMarket | null {
   return markets?.find((m) => m.market === name) ?? null;
+}
+
+/**
+ * Market Two exchanges (H6e #730): tài sản niêm yết trên cả SoDEX và Ondo Perps, phí / đòn bẩy và giá gần nhất của từng
+ * sàn. Giá đổi nhanh nên đọc lại mỗi 10 s khi form đang mở.
+ */
+export function useHedgeTwoMarkets(enabled: boolean) {
+  return useQuery({
+    queryKey: ["hedge-two-markets"],
+    queryFn: () => api("GET", "/api/v1/team/hedge/two-markets", hedgeTwoMarketsSchema),
+    enabled,
+    staleTime: 10_000,
+    refetchInterval: enabled ? 10_000 : false,
+  });
 }
