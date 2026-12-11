@@ -3407,6 +3407,9 @@
     "hedge.form.round.noteTwo",
     "hedge.form.round.noteNoMarketsTwo",
     "hedge.form.feeSodexLeg",
+    "hedge.form.exits.early",
+    "hedge.form.exits.earlyNote",
+    "hedge.agent.legs.earlyAt",
     "hedge.form.ackTwo",
     "createBot.beforeStart.hedgeTwo.api_key",
     "createBot.beforeStart.hedgeTwo.balance",
@@ -11865,7 +11868,9 @@
         "target": "Target volume (optional)",
         "guard": "Low margin guard",
         "guardUnit": "% to liquidation",
-        "note2": "Target volume: the bot stops after this much traded volume; empty runs until you stop it. Low margin guard: if either leg gets within {pct}% of its liquidation price, the bot closes both legs."
+        "note2": "Target volume: the bot stops after this much traded volume; empty runs until you stop it. Low margin guard: if either leg gets within {pct}% of its liquidation price, the bot closes both legs.",
+        "early": "Close early at",
+        "earlyNote": "When both legs together are up this much after all fees, the bot closes the round and starts the next one. Empty = hold for the full time."
       },
       "legs": {
         "title": "Legs",
@@ -11991,6 +11996,7 @@
         "slice": "Slice {index} of {of} · try {try} of {max}",
         "closingSlice": "Closing slice {index} of {of}",
         "held": "All {of} slices filled · held {mins} min",
+        "earlyAt": "Close early at +{target} USDC",
         "cols": {
           "market": "Market",
           "side": "Side",

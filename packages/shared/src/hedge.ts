@@ -94,6 +94,11 @@ export const hedgeConfigSchema = z
     maxLossUsdc: positive(),
     /** Tuỳ chọn: đạt thì dừng sau vòng hiện tại; thiếu = chạy tới khi dừng. */
     targetVolumeUsdc: positive().optional(),
+    /**
+     * Tuỳ chọn (DEC-441): đang holding mà hai leg cộng lại lãi ít nhất ngần này USDC sau mọi phí (đã trả + phí đóng taker
+     * ước tính) và funding thì đóng vòng sớm. Thiếu / null = giữ đủ thời gian.
+     */
+    earlyCloseUsdc: positive().nullable().optional(),
     marginGuardPct: pctBetween(
       HEDGE_LIMITS.marginGuardPct.min,
       HEDGE_LIMITS.marginGuardPct.max,

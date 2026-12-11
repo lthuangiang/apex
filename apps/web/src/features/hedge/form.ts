@@ -36,6 +36,8 @@ export interface HedgeFormValues {
   holdMaxMin: string;
   maxLossUsdc: string;
   targetVolumeUsdc: string;
+  /** Tuỳ chọn (DEC-441): đóng vòng sớm khi hai leg cộng lại lãi ngần này USDC sau phí; trống = tắt. */
+  earlyCloseUsdc: string;
   marginGuardPct: string;
   /** Chỉ `two_exchanges`: lệch giá tối đa giữa hai sàn (%) trước phần sau. */
   maxGapPct: string;
@@ -58,6 +60,7 @@ export const HEDGE_INPUT_KEYS = [
   "maxLossUsdc",
   "targetVolumeUsdc",
   "marginGuardPct",
+  "earlyCloseUsdc",
 ] as const;
 export type HedgeInputKey = (typeof HEDGE_INPUT_KEYS)[number];
 
@@ -81,6 +84,7 @@ export function emptyHedgeValues(): HedgeFormValues {
     holdMaxMin: String(HEDGE_LIMITS.holdMax.default),
     maxLossUsdc: "",
     targetVolumeUsdc: "",
+    earlyCloseUsdc: "",
     marginGuardPct: HEDGE_LIMITS.marginGuardPct.default,
     maxGapPct: HEDGE_LIMITS.maxGapPct.default,
   };
@@ -98,6 +102,7 @@ const int = (v: string) => {
 /** Config gửi api. Ô tuỳ chọn để trống thì bỏ khỏi config (Target volume trống = chạy tới khi dừng). */
 export function hedgeToConfig(v: HedgeFormValues): Record<string, unknown> {
   const target = clean(v.targetVolumeUsdc);
+  const early = clean(v.earlyCloseUsdc);
   const two = v.mode === "two_exchanges";
   return {
     mode: v.mode,
@@ -117,6 +122,7 @@ export function hedgeToConfig(v: HedgeFormValues): Record<string, unknown> {
     holdMaxMin: int(v.holdMaxMin),
     maxLossUsdc: clean(v.maxLossUsdc),
     ...(target === "" ? {} : { targetVolumeUsdc: target }),
+    ...(early === "" ? {} : { earlyCloseUsdc: early }),
     marginGuardPct: clean(v.marginGuardPct),
   };
 }
@@ -149,6 +155,7 @@ export function hedgeFromConfig(config: Record<string, unknown>): HedgeFormValue
     holdMaxMin: str("holdMaxMin"),
     maxLossUsdc: str("maxLossUsdc"),
     targetVolumeUsdc: typeof config.targetVolumeUsdc === "string" ? config.targetVolumeUsdc : "",
+    earlyCloseUsdc: typeof config.earlyCloseUsdc === "string" ? config.earlyCloseUsdc : "",
     marginGuardPct: str("marginGuardPct"),
     maxGapPct: str("maxGapPct"),
   };

@@ -163,6 +163,11 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
         : v.phase === "holding" && heldMins !== null
           ? t("legs.held", { of: v.slicesPlanned, mins: heldMins })
           : null;
+  // Đóng sớm (DEC-441): hiện mục tiêu khi config có.
+  const early =
+    v.earlyCloseUsdc === null || v.earlyCloseUsdc === undefined
+      ? null
+      : t("legs.earlyAt", { target: money(v.earlyCloseUsdc) });
   const why = (w: HedgeView["rounds"][number]["why"], long: string) =>
     w === "funding_lower" ? t("why.funding_lower", { market: short(long) }) : t(`why.${w}`);
   const mismatch = bot.state === BotState.paused && bot.reasonCode === ReasonCode.hedgeLegsMismatch;
@@ -261,9 +266,9 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
                 ? t("legs.titleSlices", { round: v.round })
                 : t("legs.title", { round: v.round })}
           </h2>
-          {status === null && asOf === null ? null : (
+          {status === null && asOf === null && early === null ? null : (
             <span className="text-xs font-semibold text-ink-2">
-              {[status, asOf === null ? null : t("asOf", { time: asOf })]
+              {[status, early, asOf === null ? null : t("asOf", { time: asOf })]
                 .filter((x) => x !== null)
                 .join(" · ")}
             </span>

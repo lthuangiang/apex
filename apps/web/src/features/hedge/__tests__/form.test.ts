@@ -116,6 +116,16 @@ describe("hedge form", () => {
     expect(hedgeToConfig(filled({ targetVolumeUsdc: "200,000" })).targetVolumeUsdc).toBe("200000");
   });
 
+  it("Close early at is optional: empty is off, a positive USDC amount is kept (DEC-441)", () => {
+    expect("earlyCloseUsdc" in hedgeToConfig(filled())).toBe(false);
+    const on = parseHedge(filled({ earlyCloseUsdc: "1,500" }), TEXT);
+    expect(on.ok && on.config.earlyCloseUsdc).toBe("1500");
+    const zero = parseHedge(filled({ earlyCloseUsdc: "0" }), TEXT);
+    expect(zero.ok ? null : zero.errors.earlyCloseUsdc).toBe("Must be above 0.");
+    const bad = parseHedge(filled({ earlyCloseUsdc: "abc" }), TEXT);
+    expect(bad.ok ? null : bad.errors.earlyCloseUsdc).toBe(TEXT.invalid);
+  });
+
   it("reports same market, slice above size and hold min above max", () => {
     const r = parseHedge(
       filled({ marketB: "BTC-USD", sliceUsdc: "3000", holdMinMin: "40", holdMaxMin: "30" }),
@@ -129,7 +139,9 @@ describe("hedge form", () => {
   });
 
   it("round-trips a saved config", () => {
-    const c = hedgeToConfig(filled({ sides: "fixed", targetVolumeUsdc: "1000" }));
+    const c = hedgeToConfig(
+      filled({ sides: "fixed", targetVolumeUsdc: "1000", earlyCloseUsdc: "5" }),
+    );
     expect(hedgeToConfig(hedgeFromConfig(c))).toEqual(c);
   });
 

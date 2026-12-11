@@ -146,6 +146,7 @@ export function hedgeView(
     holdUntil: iso(s.holdUntil),
     holdMinMin: c.holdMinMin,
     holdMaxMin: c.holdMaxMin,
+    earlyCloseUsdc: c.earlyCloseUsdc ?? null,
     marginGuardPct: c.marginGuardPct,
     stateAt: iso(stateAt),
     legs,

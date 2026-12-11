@@ -454,3 +454,81 @@ describe("hedge two_exchanges venue waiting (DEC-444, replaces the hard pause of
     expect(run.state.venueWaiting).toBeNull();
   });
 });
+
+describe("hedge two_exchanges early close (DEC-441)", () => {
+  /** Vào đủ 2 phần (long SoDEX từ 100, short Ondo từ 100.1), trả về lúc bắt đầu giữ. */
+  const holding = (target: string): { run: Run; h: number } => {
+    const run = new Run(cfg({ earlyCloseUsdc: target }));
+    run.ctx = {
+      ...baseCtx,
+      takerFeeRate: "0.0005",
+      rules: { [S]: rules, [O]: { ...rules, takerFee: "0.0004" } },
+    };
+    run.prices(0, "100", "100.1");
+    const a1 = run.timer(1);
+    run.fill(byTag(a1, "in1:A"), 2);
+    const s2 = run.fill(byTag(a1, "in1:B"), 3);
+    run.prices(4, "100", "100.1");
+    const a2 = [...s2, ...run.timer(4)];
+    run.fill(byTag(a2, "in2:A"), 5);
+    run.fill(byTag(a2, "in2:B"), 6);
+    expect(run.state.phase).toBe("holding");
+    return { run, h: run.state.holdStartedAt ?? 0 };
+  };
+
+  it("estimates the SoDEX close with taker + builder fee and the Ondo close with Ondo's taker fee only", () => {
+    const probe = holding("1000").run.state.ledgers;
+    const qA = Number(probe.A.position);
+    const qB = Math.abs(Number(probe.B.position));
+    // SoDEX 101 (long +1 mỗi đơn vị), Ondo đứng yên ở 100.1.
+    const pnl = qA * (101 - Number(probe.A.avgCost)) - qB * (100.1 - Number(probe.B.avgCost));
+    const fee = qA * 101 * 0.0005 + qB * 100.1 * 0.0004;
+    const net = (pnl - fee).toFixed(6);
+    // Nếu leg Ondo bị tính builder fee như leg SoDEX (0.0005) thì net thấp hơn mức này và không đóng.
+    const at = (target: string) => {
+      const { run, h } = holding(target);
+      run.prices(h + 60_000, "101", "100.1");
+      return run.state.phase;
+    };
+    expect(at(net)).toBe("unwinding");
+    expect(at((Number(net) + 0.000001).toFixed(6))).toBe("holding");
+  });
+});
+
+describe("hedge two_exchanges: no early close while waiting for an exchange (DEC-441 × DEC-444)", () => {
+  it("holds even when both legs are up the target, while Ondo is not responding", () => {
+    const run = new Run(
+      cfg({ sizeUsdc: "200", holdMinMin: 30, holdMaxMin: 30, earlyCloseUsdc: "0.01" }),
+    );
+    const health = (at: number, ondoFail: boolean): Record<"sodex" | "ondo", HedgeVenueHealth> => ({
+      sodex: { restFailingSince: null, priceAt: at, restOkAt: at },
+      ondo: ondoFail
+        ? {
+            restFailingSince: 1_000,
+            restFailing: true,
+            priceAt: at,
+            wsDownSince: null,
+            restOkAt: 0,
+          }
+        : { restFailingSince: null, priceAt: at, wsDownSince: null, restOkAt: at },
+    });
+    run.ctx = { ...baseCtx, venueHealth: { health: health(0, false), watchSince: 0 } };
+    run.prices(0, "100", "100.1");
+    const a = run.timer(1);
+    run.fill(byTag(a, "in1:A"), 2);
+    run.fill(byTag(a, "in1:B"), 3);
+    run.ctx = { ...baseCtx, venueHealth: { health: health(31_000, true), watchSince: 0 } };
+    run.timer(31_000);
+    expect(run.state.venueWaiting).not.toBeNull();
+    // Leg long SoDEX lên 5%: đủ target, nhưng đang chờ Ondo.
+    for (let t = 70_000; t < 90_000; t += 1_000) {
+      run.ctx = { ...baseCtx, venueHealth: { health: health(t, true), watchSince: 0 } };
+      const ticks = [
+        ...run.step({ type: "tick", at: t, market: S, price: "105" }),
+        ...run.step({ type: "tick", at: t, market: O, price: "100.1" }),
+      ];
+      expect(places([...ticks, ...run.timer(t + 1)])).toEqual([]);
+    }
+    expect(run.state.phase).toBe("holding");
+  });
+});
