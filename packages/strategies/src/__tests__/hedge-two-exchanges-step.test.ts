@@ -5,6 +5,7 @@ import type { OrderIntent, StepContext, StrategyAction, StrategyEvent } from "..
 import {
   HEDGE_PRICE_FRESH_MS,
   HEDGE_VENUE_DOWN_MS,
+  HEDGE_VENUE_WAIT_MAX_MS,
   initialHedgeState,
   stepHedge,
   type HedgeState,
@@ -16,10 +17,6 @@ import {
 const S = "BTC-USD";
 const O = "BTC-USD.P";
 const rules = { tickSize: "0.01", stepSize: "0.001", minQuantity: "0.001", minNotional: "5" };
-const healthy = (at: number): Record<"sodex" | "ondo", HedgeVenueHealth> => ({
-  sodex: { restFailingSince: null, priceAt: at },
-  ondo: { restFailingSince: null, priceAt: at, wsDownSince: null },
-});
 const baseCtx: StepContext = {
   botId: "bot-hedge-2x",
   version: 1,
@@ -212,90 +209,248 @@ describe("hedge two_exchanges per exchange copy and take profit", () => {
   });
 });
 
-describe("hedge two_exchanges venue down (Q4 / Q5, review #732)", () => {
-  const entering = (): { run: Run; a: StrategyAction[] } => {
-    const run = new Run();
-    run.ctx = { ...baseCtx, venueHealth: { health: healthy(0), watchSince: 0 } };
+describe("hedge two_exchanges venue waiting (DEC-444, replaces the hard pause of DEC-439 item 5)", () => {
+  /** Sức khoẻ: SoDEX ổn; Ondo theo tham số. Giá hai sàn mới ở `at`. */
+  const health = (
+    at: number,
+    ondo: Partial<HedgeVenueHealth> = {},
+  ): Record<"sodex" | "ondo", HedgeVenueHealth> => ({
+    sodex: { restFailingSince: null, priceAt: at, restOkAt: at },
+    ondo: { restFailingSince: null, priceAt: at, wsDownSince: null, restOkAt: at, ...ondo },
+  });
+  const at = (run: Run, now: number, ondo: Partial<HedgeVenueHealth> = {}) => {
+    run.ctx = { ...baseCtx, venueHealth: { health: health(now, ondo), watchSince: 0 } };
+    return run.timer(now);
+  };
+  /** Một phần (200 = 200): vào đủ hai leg là giữ. */
+  const holding = (holdMin = 10) => {
+    const run = new Run(cfg({ sizeUsdc: "200", holdMinMin: holdMin, holdMaxMin: holdMin }));
+    run.ctx = { ...baseCtx, venueHealth: { health: health(0), watchSince: 0 } };
     run.prices(0, "100", "100.1");
     const a = run.timer(1);
-    return { run, a };
+    const inA = byTag(a, "in1:A");
+    const inB = byTag(a, "in1:B");
+    run.fill(inA, 2);
+    run.fill(inB, 3);
+    expect(run.state.phase).toBe("holding");
+    return { run, inA, inB };
+  };
+  /** Ondo trả lỗi REST từ `from` (DEC-442 đã tính đủ 3 lần thử). */
+  const ondoDown = (from: number) => ({ restFailingSince: from, restFailing: true, restOkAt: 0 });
+  const sync = (run: Run, now: number, a: string, b: string) => {
+    run.step({ type: "positionSync", at: now, market: S, size: a, entryPrice: "100" });
+    run.step({ type: "positionSync", at: now, market: O, size: b, entryPrice: "100" });
   };
 
-  it("cancels the open slice orders, keeps stops, flags and pauses; never closes a leg", () => {
-    const { run, a } = entering();
-    // Phần 1 khớp ở SoDEX, Ondo chưa: rồi Ondo không trả lời REST 30 s.
-    const sFill = run.fill(byTag(a, "in1:A"), 2);
-    expect(sFill).toEqual([]);
-    const now = 40_000;
-    run.ctx = {
-      ...baseCtx,
-      venueHealth: {
-        health: {
-          sodex: { restFailingSince: null, priceAt: now },
-          ondo: { restFailingSince: now - HEDGE_VENUE_DOWN_MS, priceAt: now, wsDownSince: null },
-        },
-        watchSince: 0,
-      },
-    };
-    const r = run.timer(now);
+  it("Ondo answering 521 for 47 s: no pause, no new orders while waiting, then continues by itself", () => {
+    const { run, inA, inB } = holding();
+    const all: StrategyAction[] = [];
+    // 1 s → 31 s: lỗi chưa đủ 30 s (engine chưa báo `restFailingSince` đủ lâu): không có gì.
+    for (let t = 1_000; t < 31_000; t += 1_000) all.push(...at(run, t, ondoDown(1_000)));
+    expect(run.state.venueWaiting ?? null).toBeNull();
+    const enter = at(run, 31_000, ondoDown(1_000));
+    expect(logs(enter)).toEqual([
+      "Waiting: Ondo Perps is not responding. | No new slices; stop loss and take profit stay on each exchange.",
+    ]);
+    expect(enter.filter((x) => x.type === "pause" || x.type === "flag")).toEqual([]);
+    expect(run.state.venueWaiting).toMatchObject({ venue: "ondo", cause: "rest", since: 31_000 });
+    // Còn lỗi tới 48 s: dòng chờ không lặp, không lệnh nào.
+    const during: StrategyAction[] = [];
+    for (let t = 32_000; t < 48_000; t += 1_000) during.push(...at(run, t, ondoDown(1_000)));
+    expect(during.filter((x) => x.type !== "log")).toEqual([]);
+    expect(logs(during)).toEqual([]);
+    // 48 s: Ondo trả lời lại. Cần 30 s liên tục và một cặp vị thế thật đọc sau lúc đó.
+    for (let t = 48_000; t < 78_000; t += 1_000) {
+      if (t === 60_000) sync(run, t, inA.quantity, `-${inB.quantity}`);
+      const r = at(run, t);
+      expect(r.filter((x) => x.type !== "log")).toEqual([]);
+      expect(logs(r)).toEqual([]);
+    }
+    const back = at(run, 78_000);
+    expect(logs(back)[0]).toBe(
+      "Ondo Perps is back. Continuing. | Both exchanges answered for 30 s and the open legs match the bot's records.",
+    );
+    expect(run.state.venueWaiting).toBeNull();
+    expect(run.state.phase).toBe("holding");
+    expect([...all, ...enter, ...during, ...back].filter((x) => x.type === "pause")).toEqual([]);
+  });
+
+  it("cancels the open slice orders, keeps stops and never closes a leg when a wait starts mid-entry", () => {
+    const run = new Run();
+    run.ctx = { ...baseCtx, venueHealth: { health: health(0), watchSince: 0 } };
+    run.prices(0, "100", "100.1");
+    const a = run.timer(1);
+    expect(run.fill(byTag(a, "in1:A"), 2)).toEqual([]);
+    const r = at(run, 40_000, ondoDown(40_000 - HEDGE_VENUE_DOWN_MS));
     expect(cancels(r)).toEqual([byTag(a, "in1:B").clOrdID]);
     expect(places(r)).toEqual([]);
-    expect(r.filter((x) => x.type === "stop")).toEqual([]);
+    expect(r.filter((x) => x.type === "stop" || x.type === "pause")).toEqual([]);
+    expect(run.state.phase).toBe("entering");
+    expect(run.state.slice).toBeNull();
+    // Sàn về, sổ cái leg A long, Ondo phẳng: khớp sổ cái → giữ phần đã vào như Resume.
+    run.step({ type: "orderDone", at: 40_500, clOrdID: byTag(a, "in1:B").clOrdID });
+    sync(run, 50_000, byTag(a, "in1:A").quantity, "0");
+    for (let t = 41_000; t < 71_000; t += 1_000) at(run, t);
+    const back = at(run, 71_000);
+    expect(logs(back)[0]).toMatch(/^Ondo Perps is back\. Continuing\./);
+    expect(run.state.phase).toBe("holding");
+  });
+
+  it("waits on a dropped Ondo live order connection and needs it logged in again before continuing", () => {
+    const { run, inA, inB } = holding();
+    const enter = at(run, 31_000, { wsDownSince: 1_000 });
+    expect(logs(enter)[0]).toMatch(/^Waiting: Ondo Perps is not responding\./);
+    expect(run.state.venueWaiting).toMatchObject({ cause: "ws" });
+    sync(run, 40_000, inA.quantity, `-${inB.quantity}`);
+    // REST và giá ổn nhưng WS chưa login lại: không chạy tiếp.
+    for (let t = 32_000; t < 80_000; t += 1_000)
+      expect(logs(at(run, t, { wsDownSince: 1_000 }))).toEqual([]);
+    expect(run.state.venueWaiting).not.toBeNull();
+  });
+
+  it("waits up to 15 minutes, then pauses HEDGE_VENUE_DOWN with Needs attention", () => {
+    const { run } = holding(60);
+    at(run, 31_000, ondoDown(1_000));
+    for (let t = 60_000; t < 31_000 + HEDGE_VENUE_WAIT_MAX_MS; t += 60_000)
+      expect(at(run, t, ondoDown(1_000)).filter((x) => x.type === "pause")).toEqual([]);
+    const r = at(run, 31_000 + HEDGE_VENUE_WAIT_MAX_MS, ondoDown(1_000));
     expect(r.slice(-2)).toEqual([
       { type: "flag", needsAttention: true },
       { type: "pause", reason: ReasonCode.hedgeVenueDown },
     ]);
     expect(logs(r)).toEqual([
-      "Paused: one exchange is not responding. | Ondo Perps didn't answer for 30 s. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
+      "Paused: one exchange is not responding. | Ondo Perps didn't answer for 15 min. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
     ]);
     expect(run.state.phase).toBe("halted");
-    // Màn E nêu tên sàn (H6e #730).
     expect(run.state.venueDown).toEqual({ venue: "ondo", cause: "rest" });
-    // Đã pause: timer sau không pause lại.
-    expect(run.timer(now + 1000).filter((x) => x.type === "pause")).toEqual([]);
+    expect(run.state.venueWaiting).toBeNull();
+    expect(at(run, 32_000 + HEDGE_VENUE_WAIT_MAX_MS).filter((x) => x.type === "pause")).toEqual([]);
+    // Resume tay như cũ.
+    run.step({ type: "resumed", at: 33_000 + HEDGE_VENUE_WAIT_MAX_MS, prices: {} });
+    expect(run.state.phase).toBe("holding");
   });
 
-  it("does not pause while the Ondo live order connection is back within 30 s", () => {
-    const { run } = entering();
-    run.ctx = {
-      ...baseCtx,
-      venueHealth: {
-        health: {
-          ...healthy(20_000),
-          ondo: { restFailingSince: null, priceAt: 20_000, wsDownSince: 20_000 - 29_000 },
-        },
-        watchSince: 0,
-      },
+  it("closes the round right away when the hold time ended during the wait", () => {
+    const { run, inA, inB } = holding(1);
+    at(run, 31_000, ondoDown(1_000));
+    // Hết giờ giữ (60 s) trong lúc chờ: không ra theo phần.
+    for (let t = 32_000; t < 90_000; t += 1_000)
+      expect(places(at(run, t, ondoDown(1_000)))).toEqual([]);
+    expect(run.state.phase).toBe("holding");
+    sync(run, 100_000, inA.quantity, `-${inB.quantity}`);
+    for (let t = 90_000; t < 120_000; t += 1_000) at(run, t);
+    const back = at(run, 120_000);
+    expect(logs(back).slice(0, 2)).toEqual([
+      "Ondo Perps is back. Continuing. | Both exchanges answered for 30 s and the open legs match the bot's records.",
+      "Round 1: closing | The hold time ended while waiting for Ondo Perps. Closing both legs now.",
+    ]);
+    expect(places(back).map((o) => [o.market, o.type, o.reduceOnly])).toEqual([
+      [S, "market", true],
+      [O, "market", true],
+    ]);
+    expect(run.state.phase).toBe("unwinding");
+  });
+
+  it("pauses HEDGE_LEGS_MISMATCH when the real positions after the wait differ from the bot's records", () => {
+    const { run, inA } = holding();
+    at(run, 31_000, ondoDown(1_000));
+    // Ondo về, nhưng leg Ondo phẳng trên sàn (đã bị đóng trong lúc chờ).
+    for (let t = 48_000; t < 78_000; t += 1_000) at(run, t);
+    // Mỗi cặp lần đọc: gom hành động của lần đọc và timer kế (DEC-437 hay DEC-444, bên nào thấy trước). Cặp đầu chưa pause.
+    const pair = (t: number) => {
+      const out: StrategyAction[] = [];
+      for (const [m, size] of [
+        [S, inA.quantity],
+        [O, "0"],
+      ] as const)
+        out.push(...run.step({ type: "positionSync", at: t, market: m, size, entryPrice: "100" }));
+      return [...out, ...at(run, t + 500)];
     };
-    expect(run.timer(20_000).filter((x) => x.type === "pause")).toEqual([]);
-    run.ctx = {
-      ...baseCtx,
-      venueHealth: {
-        health: {
-          ...healthy(21_000),
-          ondo: { restFailingSince: null, priceAt: 21_000, wsDownSince: 21_000 - 30_000 },
-        },
-        watchSince: 0,
-      },
-    };
-    const r = run.timer(21_000);
-    expect(r.at(-1)).toEqual({ type: "pause", reason: ReasonCode.hedgeVenueDown });
+    expect(pair(78_000).filter((x) => x.type === "pause")).toEqual([]);
+    const r = pair(79_000);
+    expect(r.filter((x) => x.type === "pause")).toEqual([
+      { type: "pause", reason: ReasonCode.hedgeLegsMismatch },
+    ]);
+    expect(logs(r).at(-1)).toMatch(/^Paused: legs don’t match\. \| /);
+    expect(run.state.venueWaiting ?? null).toBeNull();
+  });
+
+  it("stop loss fills during the wait: closes the other leg at once if its exchange is alive", () => {
+    // SoDEX đang chờ; SL của leg Ondo (B) khớp → đóng leg SoDEX? Không: SoDEX chết. Ở đây Ondo chờ, SL của leg Ondo khớp
+    // (stop gốc của Ondo đóng cả leg) → đóng leg SoDEX ngay vì SoDEX sống; không cờ "one leg".
+    const { run } = holding();
+    at(run, 31_000, ondoDown(1_000));
+    const slB = Object.entries(run.state.orders).find(([, o]) => o.role === "sl" && o.leg === "B");
+    if (slB === undefined) throw new Error("no sl B");
+    const hit = run.step({
+      type: "fill",
+      at: 32_000,
+      clOrdID: slB[0],
+      price: "101",
+      quantity: slB[1].qty,
+      fee: "0",
+    });
+    expect(places(hit).map((o) => [o.market, o.type, o.reduceOnly])).toEqual([[S, "market", true]]);
+    expect(logs(hit).some((l) => l.startsWith("Only one leg is open"))).toBe(false);
+  });
+
+  it("stop loss fills during the wait and the other leg is on the dead exchange: Needs attention at once, keeps retrying", () => {
+    const { run } = holding();
+    at(run, 31_000, ondoDown(1_000));
+    const slA = Object.entries(run.state.orders).find(([, o]) => o.role === "sl" && o.leg === "A");
+    if (slA === undefined) throw new Error("no sl A");
+    const hit = run.step({
+      type: "fill",
+      at: 32_000,
+      clOrdID: slA[0],
+      price: "99",
+      quantity: slA[1].qty,
+      fee: "0",
+    });
+    const close = places(hit);
+    expect(close.map((o) => [o.market, o.type, o.reduceOnly])).toEqual([[O, "market", true]]);
+    expect(hit).toContainEqual({ type: "flag", needsAttention: true });
+    expect(logs(hit)).toContain(
+      `Only one leg is open | Ondo Perps is not responding, so the bot could not close ${O} yet. It keeps trying. Please check this leg.`,
+    );
+    // Ondo từ chối mãi: quá 3 lần vẫn không pause, thử lại mỗi 5 s.
+    let last = close[0];
+    let t = 33_000;
+    const sent: number[] = [];
+    for (let i = 0; i < 40; i += 1, t += 1_000) {
+      if (last !== undefined) {
+        const rej = run.step({
+          type: "orderReject",
+          at: t,
+          clOrdID: last.clOrdID,
+          code: "TIMEOUT",
+        });
+        expect(rej.filter((x) => x.type === "pause")).toEqual([]);
+        last = places(rej)[0];
+        if (last !== undefined) sent.push(t);
+      }
+      const r = at(run, t + 500, ondoDown(1_000));
+      expect(r.filter((x) => x.type === "pause")).toEqual([]);
+      const p = places(r)[0];
+      if (p !== undefined) {
+        last = p;
+        sent.push(t + 500);
+      }
+    }
+    expect(run.state.phase).toBe("unwinding");
+    expect(sent.length).toBeGreaterThan(5);
   });
 
   it("resumes flat into idle after a venue down pause", () => {
     const run = new Run();
     run.prices(0, "100", "100.1");
-    // SoDEX chưa có giá nào sau 30 s theo dõi.
-    run.ctx = {
-      ...baseCtx,
-      venueHealth: {
-        health: { ...healthy(0), sodex: { restFailingSince: null, priceAt: null } },
-        watchSince: -HEDGE_VENUE_DOWN_MS,
-      },
-    };
-    const r = run.timer(1);
-    expect(r.at(-1)).toEqual({ type: "pause", reason: ReasonCode.hedgeVenueDown });
-    run.step({ type: "resumed", at: 2, prices: {} });
+    run.ctx = { ...baseCtx, venueHealth: { health: health(0, ondoDown(0)), watchSince: 0 } };
+    run.timer(31_000);
+    expect(run.state.venueWaiting).not.toBeNull();
+    run.timer(31_000 + HEDGE_VENUE_WAIT_MAX_MS);
+    expect(run.state.phase).toBe("halted");
+    run.step({ type: "resumed", at: 32_000 + HEDGE_VENUE_WAIT_MAX_MS, prices: {} });
     expect(run.state.phase).toBe("idle");
+    expect(run.state.venueWaiting).toBeNull();
   });
 });

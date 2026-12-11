@@ -151,6 +151,50 @@ export interface HedgeVenueHealth {
   restFailingSince: number | null;
   priceAt: number | null;
   wsDownSince?: number | null;
+  /** Lần REST thành công gần nhất của leg (DEC-444: điều kiện chạy tiếp). Thiếu = không biết. */
+  restOkAt?: number | null;
+  /** Leg đang có lỗi REST chưa được thành công nào xoá (`hedgeRestFailing`). */
+  restFailing?: boolean;
+}
+
+/** DEC-444: chờ liên tục quá ngần này (ms) thì mới pause `HEDGE_VENUE_DOWN`. */
+export const HEDGE_VENUE_WAIT_MAX_MS = 15 * 60_000;
+/** DEC-444: sàn phải ổn liên tục ngần này (ms) trước khi bot chạy tiếp. */
+export const HEDGE_VENUE_BACK_MS = 30_000;
+
+/**
+ * DEC-444: sàn đang chờ đã ổn lại chưa (một lần xét): sàn đó có REST thành công sau lúc bắt đầu chờ và không còn lỗi REST
+ * chưa xoá; giá của CẢ HAI sàn mới (≤ `HEDGE_PRICE_FRESH_MS`); nguyên nhân là WS thì WS private Ondo đã login lại. Bot chỉ
+ * chạy tiếp khi điều này đúng liên tục `HEDGE_VENUE_BACK_MS`.
+ */
+export function hedgeVenueBack(input: {
+  health: Readonly<Record<HedgeVenueLeg, HedgeVenueHealth>>;
+  venue: HedgeVenueLeg;
+  cause: HedgeVenueDownCause;
+  since: number;
+  now: number;
+}): boolean {
+  const h = input.health[input.venue];
+  if (h.restFailing === true || h.restFailingSince !== null) return false;
+  if (h.restOkAt === undefined || h.restOkAt === null || h.restOkAt <= input.since) return false;
+  for (const v of HEDGE_VENUE_LEGS) {
+    const at = input.health[v].priceAt;
+    if (at === null || input.now - at > HEDGE_PRICE_FRESH_MS) return false;
+  }
+  if (input.cause === "ws") {
+    const ws = input.health.ondo.wsDownSince;
+    if (ws !== undefined && ws !== null) return false;
+  }
+  return true;
+}
+
+/** Dòng Decisions khi bắt đầu chờ một sàn (DEC-444, ghi một lần mỗi đợt chờ). */
+export function venueWaitLog(venue: HedgeVenueLeg): StrategyAction {
+  return {
+    type: "log",
+    decision: `Waiting: ${HEDGE_VENUE_NAME[venue]} is not responding.`,
+    why: "No new slices; stop loss and take profit stay on each exchange.",
+  };
 }
 
 /** Lịch sử REST gần nhất của một leg (engine giữ): lần thành công cuối, lần lỗi đầu và cuối kể từ lần thành công đó. */
@@ -250,14 +294,17 @@ export function hedgeVenueDown(input: {
  */
 export function venueDownActions(down: HedgeVenueDown): StrategyAction[] {
   const name = HEDGE_VENUE_NAME[down.venue];
-  const secs = String(Math.max(30, Math.round(down.forMs / 1000)));
+  // DEC-444: pause chỉ sau 15 phút chờ, nên thời gian dài ghi theo phút.
+  const secsN = Math.max(30, Math.round(down.forMs / 1000));
+  const secs = secsN >= 120 ? String(Math.floor(secsN / 60)) : String(secsN);
+  const unit = secsN >= 120 ? "min" : "s";
   // Câu theo đúng nguyên nhân (quy tắc 1.8, #746): giá cũ không phải là sàn "không trả lời".
   const what =
     down.cause === "ws"
       ? `${name} dropped the live order connection.`
       : down.cause === "price"
-        ? `No fresh ${name} price for ${secs} s.`
-        : `${name} didn't answer for ${secs} s.`;
+        ? `No fresh ${name} price for ${secs} ${unit}.`
+        : `${name} didn't answer for ${secs} ${unit}.`;
   return [
     {
       type: "log",

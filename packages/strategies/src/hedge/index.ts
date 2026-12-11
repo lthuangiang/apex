@@ -4,6 +4,7 @@ import {
   HedgeMode,
   ReasonCode,
   RoundMode,
+  Venue,
   type DecimalInput,
   type HedgeConfig,
 } from "@drift/shared";
@@ -46,8 +47,14 @@ import {
   chooseVenueSides,
   gapWaitLog,
   hedgeEntryGate,
+  hedgeVenueBack,
   hedgeVenueDown,
+  HEDGE_VENUE_BACK_MS,
+  HEDGE_VENUE_WAIT_MAX_MS,
+  HEDGE_REST_PROBE_MS,
+  HEDGE_VENUE_NAME,
   venueDownActions,
+  venueWaitLog,
   venueSideWhyText,
   type HedgeVenueDownCause,
   type HedgeVenueLeg,
@@ -187,6 +194,20 @@ export interface HedgeState {
    * sau khi Resume; UI chỉ đọc khi bot đang pause vì lý do này.
    */
   venueDown?: { venue: HedgeVenueLeg; cause: HedgeVenueDownCause } | null;
+  /**
+   * Chỉ `two_exchanges` (DEC-444): đang chờ một sàn không phản hồi. Bot vẫn `running`: không vào phần / vòng mới, giữ SL /
+   * TP. `backSince`: lúc sàn bắt đầu ổn lại liên tục; `pairAt` / `strikes`: lần so vị thế thật với sổ cái trước khi chạy
+   * tiếp; `closeRetryAt`: lần gửi lại lệnh đóng gần nhất khi đang đóng một leg trên sàn đang chờ.
+   */
+  venueWaiting?: {
+    venue: HedgeVenueLeg;
+    cause: HedgeVenueDownCause;
+    since: number;
+    backSince: number | null;
+    pairAt: number;
+    strikes: number;
+    closeRetryAt: number | null;
+  } | null;
 }
 
 /** Số vòng gần nhất giữ trong state cho bảng Rounds (lịch sử đầy đủ nằm ở Decisions). */
@@ -402,6 +423,7 @@ function entryGate(
   s: HedgeState,
   at: number,
 ): { ok: true; state: HedgeState } | { ok: false; r: R } {
+  if (s.venueWaiting != null) return { ok: false, r: none(s) };
   const mA = hedgeMarketOf(c, "A");
   const mB = hedgeMarketOf(c, "B");
   const quote = (m: string) => {
@@ -1166,6 +1188,20 @@ function placeCloses(c: HedgeConfig, s: HedgeState, ctx: StepContext, skip: Hedg
 
 /** Unwinding: mọi lệnh đã kết thúc. Còn vị thế thì đóng tiếp (tối đa vài lần rồi pause), hết thì kết thúc vòng. */
 function unwindSettled(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R {
+  // DEC-444 mục 4: leg còn mở nằm trên sàn đang chờ: thử đóng lại liên tục (mỗi 5 s), không pause, không chờ lệnh huỷ ở sàn
+  // chết được xác nhận (lệnh đóng là reduce-only). Needs attention đã bật lúc SL / TP khớp.
+  const w = s.venueWaiting ?? null;
+  if (w !== null) {
+    const stuck = LEGS.some(
+      (leg) =>
+        legVenue(leg) === w.venue && !legQty(s, leg, ctx.rules[hedgeMarketOf(c, leg)]).isZero(),
+    );
+    const closing = liveIds(s).some((id) => s.orders[id]?.role === "close");
+    if (stuck && !closing) {
+      if (w.closeRetryAt !== null && at - w.closeRetryAt < HEDGE_REST_PROBE_MS) return none(s);
+      return placeCloses(c, { ...s, venueWaiting: { ...w, closeRetryAt: at } }, ctx, null);
+    }
+  }
   if (liveIds(s).length > 0) return none(s);
   const open = LEGS.some((leg) => !legQty(s, leg, ctx.rules[hedgeMarketOf(c, leg)]).isZero());
   if (open) {
@@ -1201,6 +1237,8 @@ function halt(
       phase: "halted",
       slice: null,
       ...(s.pendingSlice != null ? { pendingSlice: null } : {}),
+      // Bot pause thì không còn "đang chờ sàn" (DEC-444): màn E đọc lý do pause.
+      ...(s.venueWaiting != null ? { venueWaiting: null } : {}),
     },
   };
 }
@@ -1249,27 +1287,176 @@ const nativeTakeProfitOn = (ctx: StepContext, market: string) =>
  * sống huỷ được ngay, review #732; sàn chết thử lại như mọi lệnh huỷ), giữ SL / TP, bật Needs attention, pause
  * `HEDGE_VENUE_DOWN`. Không bao giờ tự đóng leg ở sàn còn sống. Đang đóng (unwinding) thì không xen vào.
  */
-function venueDown(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R | null {
+function must<T>(v: T | null | undefined): T {
+  if (v === null || v === undefined) throw new Error("hedge: missing value");
+  return v;
+}
+
+/** Sàn của leg trong `two_exchanges`: A trên SoDEX, B trên Ondo. */
+function legVenue(leg: HedgeLeg): HedgeVenueLeg {
+  return leg === "A" ? Venue.sodex : Venue.ondo;
+}
+
+/**
+ * Theo dõi sàn (DEC-444, thay DEC-439 mục 5): sàn có vấn đề (điều kiện DEC-442) thì bot vẫn chạy nhưng vào trạng thái chờ:
+ * huỷ lệnh chờ của phần dở (giữ SL / TP), không vào phần / vòng mới, Decisions ghi một lần. Sàn ổn lại liên tục 30 s và vị
+ * thế thật khớp sổ cái thì tự chạy tiếp. Chờ quá 15 phút thì mới pause `HEDGE_VENUE_DOWN` (Needs attention, Resume tay).
+ */
+function venueWatch(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R | null {
   if (!isTwo(c) || ctx.venueHealth === undefined) return null;
-  if (s.phase === "unwinding" || s.phase === "halted" || s.phase === "stopped") return null;
-  const down = hedgeVenueDown({
+  if (s.phase === "halted" || s.phase === "stopped") return null;
+  const w = s.venueWaiting ?? null;
+  if (w === null) {
+    if (s.phase === "unwinding") return null;
+    const down = hedgeVenueDown({
+      health: ctx.venueHealth.health,
+      watchSince: ctx.venueHealth.watchSince,
+      now: at,
+    });
+    if (down === null) return null;
+    const cancelled = cancelAllLive(s, at, protIds(s));
+    return {
+      actions: [...cancelled.actions, venueWaitLog(down.venue)],
+      state: {
+        ...cancelled.state,
+        slice: null,
+        pendingSlice: null,
+        gapWaiting: false,
+        venueWaiting: {
+          venue: down.venue,
+          cause: down.cause,
+          since: at,
+          backSince: null,
+          pairAt: 0,
+          strikes: 0,
+          closeRetryAt: null,
+        },
+      },
+    };
+  }
+  // Đang đóng leg (SL / TP khớp lúc chờ): để đóng xong; không leo thang giữa chừng.
+  if (s.phase !== "unwinding" && at - w.since >= HEDGE_VENUE_WAIT_MAX_MS) {
+    const cancelled = cancelAllLive(s, at, protIds(s));
+    return {
+      actions: [
+        ...cancelled.actions,
+        ...venueDownActions({
+          venue: w.venue,
+          cause: w.cause,
+          forMs: at - w.since + HEDGE_VENUE_DOWN_GRACE_MS,
+        }),
+      ],
+      state: {
+        ...cancelled.state,
+        phase: "halted",
+        slice: null,
+        pendingSlice: null,
+        gapWaiting: false,
+        venueWaiting: null,
+        venueDown: { venue: w.venue, cause: w.cause },
+      },
+    };
+  }
+  const ok = hedgeVenueBack({
     health: ctx.venueHealth.health,
-    watchSince: ctx.venueHealth.watchSince,
+    venue: w.venue,
+    cause: w.cause,
+    since: w.since,
     now: at,
   });
-  if (down === null) return null;
-  const cancelled = cancelAllLive(s, at, protIds(s));
-  return {
-    actions: [...cancelled.actions, ...venueDownActions(down)],
-    state: {
-      ...cancelled.state,
-      phase: "halted",
-      slice: null,
-      pendingSlice: null,
-      gapWaiting: false,
-      venueDown: { venue: down.venue, cause: down.cause },
-    },
+  if (!ok)
+    return w.backSince === null ? none(s) : none({ ...s, venueWaiting: { ...w, backSince: null } });
+  const backSince = w.backSince ?? at;
+  const waiting = { ...w, backSince };
+  if (at - backSince < HEDGE_VENUE_BACK_MS || s.phase === "unwinding")
+    return none({ ...s, venueWaiting: waiting });
+  return venueBack(c, { ...s, venueWaiting: waiting }, ctx, at);
+}
+
+/** Thời gian lỗi trước khi vào chờ (DEC-442: 30 s), cộng vào lúc báo tổng thời gian sàn không phản hồi khi pause. */
+const HEDGE_VENUE_DOWN_GRACE_MS = 30_000;
+
+/**
+ * DEC-444 mục 2: trước khi chạy tiếp, so vị thế thật của hai sàn (đọc sau lúc sàn ổn lại) với sổ cái. Lệch đủ
+ * `HEDGE_MISMATCH_STRIKES` cặp lần đọc thì pause `HEDGE_LEGS_MISMATCH` như DEC-437; khớp thì chạy tiếp, hết giờ giữ thì
+ * đóng vòng ngay.
+ */
+function venueBack(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R {
+  const w = must(s.venueWaiting);
+  const mA = hedgeMarketOf(c, "A");
+  const mB = hedgeMarketOf(c, "B");
+  const a = s.real[mA];
+  const b = s.real[mB];
+  const from = must(w.backSince);
+  if (a === undefined || b === undefined || a.at < from || b.at < from) return none(s);
+  const pairAt = Math.min(a.at, b.at);
+  if (pairAt <= w.pairAt) return none(s);
+  const off = LEGS.filter((leg) => {
+    const m = hedgeMarketOf(c, leg);
+    const real = must(s.real[m]);
+    const diff = dec(real.size).sub(s.ledgers[leg].position).abs();
+    if (diff.isZero()) return false;
+    const price = markPrice(s, m) ?? real.entryPrice;
+    return diff.mul(price).gte(ctx.rules[m]?.minNotional ?? "0");
+  });
+  if (off.length > 0) {
+    const strikes = w.strikes + 1;
+    if (strikes < HEDGE_MISMATCH_STRIKES)
+      return none({ ...s, venueWaiting: { ...w, pairAt, strikes } });
+    const word = (size: string) =>
+      dec(size).isNegative() ? "short" : dec(size).isZero() ? "flat" : "long";
+    const val = (r: { size: string; entryPrice: string }) =>
+      hedgeAmount(dec(r.size).abs().mul(r.entryPrice));
+    const cancelled = cancelAllLive(s, at, protIds(s));
+    return halt(
+      { ...cancelled.state, venueWaiting: null, mismatchStrikes: 0 },
+      ReasonCode.hedgeLegsMismatch,
+      `${HEDGE_VENUE_NAME[w.venue]} is back, but ${venueName(ctx, mA)} shows ${mA} ${val(a)} ${word(a.size)}, ${venueName(ctx, mB)} shows ${mB} ${val(b)} ${word(b.size)}, which is not what the bot expects. The bot stopped new slices and needs you to check. Withdraw or transfer: never.`,
+      "Paused: legs don’t match.",
+      [...cancelled.actions, { type: "flag", needsAttention: true }],
+    );
+  }
+  const state: HedgeState = { ...s, venueWaiting: null, mismatchStrikes: 0 };
+  const back: StrategyAction = {
+    type: "log",
+    decision: `${HEDGE_VENUE_NAME[w.venue]} is back. Continuing.`,
+    why: "Both exchanges answered for 30 s and the open legs match the bot's records.",
   };
+  const withBack = (r: R): R => ({ actions: [back, ...r.actions], state: r.state });
+  const open = LEGS.some((leg) => !dec(state.ledgers[leg].position).isZero());
+  const holdEnded = (): R =>
+    unwind(
+      c,
+      state,
+      ctx,
+      at,
+      {
+        type: "log",
+        decision: `Round ${String(state.round)}: closing`,
+        why: `The hold time ended while waiting for ${HEDGE_VENUE_NAME[w.venue]}. Closing both legs now.`,
+      },
+      null,
+      "hold ended while waiting",
+    );
+  switch (state.phase) {
+    case "holding":
+      if (state.holdUntil !== null && at >= state.holdUntil) return withBack(holdEnded());
+      return withBack(reprotect(c, state, ctx, at));
+    case "exiting":
+      return withBack(open ? holdEnded() : { actions: [], state: { ...state, phase: "idle" } });
+    case "entering": {
+      if (!open) return withBack({ actions: [], state: { ...state, phase: "idle" } });
+      // Phần vào dở khi bắt đầu chờ: giữ phần đã vào như Resume (SL / TP theo sổ cái, thời gian giữ mới).
+      const prot = protect(c, state, ctx, at);
+      const held = startHold(c, prot.state, ctx, at, "Continuing with the slices already filled.");
+      return withBack({ actions: [...prot.actions, ...held.actions], state: held.state });
+    }
+    case "idle":
+    case "unwinding":
+    case "halted":
+    case "stopped":
+      return withBack(none(state));
+  }
 }
 
 /* -------------------------------------------------------- Chốt -------------------------------------------------------- */
@@ -1330,6 +1517,23 @@ function protectionHit(
   const m = hedgeMarketOf(c, leg);
   const o = hedgeMarketOf(c, other(leg));
   const what = role === "sl" ? "stop loss" : "take profit";
+  const w = s.venueWaiting ?? null;
+  if (w !== null && isTwo(c) && legVenue(other(leg)) === w.venue) {
+    // DEC-444 mục 4: leg kia nằm trên sàn đang không phản hồi: một leg đang trần. Báo ngay, đóng thử lại liên tục.
+    const r = protectionHit(c, { ...s, venueWaiting: null }, ctx, leg, role, at, whole);
+    return {
+      actions: [
+        ...r.actions,
+        { type: "flag", needsAttention: true },
+        {
+          type: "log",
+          decision: `Only one leg is open`,
+          why: `${HEDGE_VENUE_NAME[w.venue]} is not responding, so the bot could not close ${o} yet. It keeps trying. Please check this leg.`,
+        },
+      ],
+      state: { ...r.state, venueWaiting: w },
+    };
+  }
   return unwind(
     c,
     s,
@@ -1618,8 +1822,15 @@ function onTimer(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
     };
   }
   const withActions = (r: R): R => ({ actions: [...actions, ...r.actions], state: r.state });
-  const down = venueDown(c, state, ctx, at);
-  if (down !== null) return withActions(down);
+  const watched = venueWatch(c, state, ctx, at);
+  if (watched !== null) {
+    state = watched.state;
+    actions.push(...watched.actions);
+  }
+  // DEC-444: đang chờ một sàn (hoặc vừa pause vì chờ quá lâu): không vào phần / vòng mới, không ra theo phần. Chỉ việc
+  // đóng leg đang dở (SL / TP khớp lúc chờ) tiếp tục.
+  if (state.phase === "halted" || (state.venueWaiting != null && state.phase !== "unwinding"))
+    return withActions(none(state));
   switch (state.phase) {
     case "idle":
       return withActions(startRound(c, state, ctx, at));
@@ -1646,7 +1857,6 @@ function onTimer(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
     }
     case "unwinding":
       return withActions(unwindSettled(c, state, ctx, at));
-    case "halted":
     case "stopped":
       return withActions(none(state));
   }
@@ -1831,7 +2041,7 @@ function onResumed(
     mismatchStrikes: 0,
     real: {},
     prot: { A: noProt(), B: noProt() },
-    ...(isTwo(c) ? { pendingSlice: null, gapWaiting: false } : {}),
+    ...(isTwo(c) ? { pendingSlice: null, gapWaiting: false, venueWaiting: null } : {}),
   };
   const open = LEGS.some((leg) => !dec(state.ledgers[leg].position).isZero());
   if (!open) return { actions: cancelled.actions, state: { ...state, phase: "idle" } };
