@@ -211,15 +211,23 @@ describe("hedge two_exchanges venue down (DEC-439, Q4 / Q5)", () => {
       {
         type: "log",
         decision: "Paused: one exchange is not responding.",
-        why: "Ondo Perps didn't answer for 30 s. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
+        why: "No fresh Ondo Perps price for 30 s. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
       },
       { type: "flag", needsAttention: true },
       { type: "pause", reason: ReasonCode.hedgeVenueDown },
     ]);
     expect(actions.some((a) => a.type === "place" || a.type === "stop")).toBe(false);
-    expect(venueDownActions({ venue: "sodex", cause: "rest", forMs: 45_000 })[0]).toMatchObject({
-      why: expect.stringContaining("SoDEX didn't answer for 45 s.") as unknown,
-    });
+    // Câu theo nguyên nhân (#746): rest = không trả lời, price = không có giá mới, ws = mất kết nối lệnh trực tiếp.
+    const why = (venue: "sodex" | "ondo", cause: "rest" | "price" | "ws", forMs: number) =>
+      (venueDownActions({ venue, cause, forMs })[0] as { why: string }).why;
+    expect(why("sodex", "rest", 45_000)).toMatch(/^SoDEX didn't answer for 45 s\. No new slices\./);
+    expect(why("sodex", "price", 31_000)).toMatch(
+      /^No fresh SoDEX price for 31 s\. No new slices\./,
+    );
+    expect(why("sodex", "price", 31_000)).not.toContain("didn't answer");
+    expect(why("ondo", "ws", 30_000)).toMatch(
+      /^Ondo Perps dropped the live order connection\. No new slices\./,
+    );
   });
 });
 

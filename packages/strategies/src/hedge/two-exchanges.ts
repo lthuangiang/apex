@@ -217,10 +217,14 @@ export function hedgeVenueDown(input: {
  */
 export function venueDownActions(down: HedgeVenueDown): StrategyAction[] {
   const name = HEDGE_VENUE_NAME[down.venue];
+  const secs = String(Math.max(30, Math.round(down.forMs / 1000)));
+  // Câu theo đúng nguyên nhân (quy tắc 1.8, #746): giá cũ không phải là sàn "không trả lời".
   const what =
     down.cause === "ws"
       ? `${name} dropped the live order connection.`
-      : `${name} didn't answer for ${String(Math.max(30, Math.round(down.forMs / 1000)))} s.`;
+      : down.cause === "price"
+        ? `No fresh ${name} price for ${secs} s.`
+        : `${name} didn't answer for ${secs} s.`;
   return [
     {
       type: "log",

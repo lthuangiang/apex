@@ -371,6 +371,28 @@ describe("Hedge Trading Agent, Two exchanges (screen D)", () => {
     );
   });
 
+  it("says which kind of silence paused the bot: no fresh price, or the live connection dropped (#746)", async () => {
+    for (const [venueDown, text] of [
+      [{ venue: "sodex", cause: "price" }, "No fresh SoDEX price for 30 s. No new slices."],
+      [
+        { venue: "ondo", cause: "ws" },
+        "Ondo Perps dropped the live order connection. No new slices.",
+      ],
+    ] as const) {
+      page.view = { ...TWO, venueDown };
+      const { unmount } = wrap(
+        <HedgeAgent
+          bot={bot({ state: "paused", reasonCode: "HEDGE_VENUE_DOWN" })}
+          serverTime="2026-12-10T10:04:00.000Z"
+        />,
+      );
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(text);
+      expect(alert).not.toHaveTextContent("didn’t answer");
+      unmount();
+    }
+  });
+
   it("legs don’t match names each exchange (screen E)", async () => {
     page.view = {
       ...TWO,

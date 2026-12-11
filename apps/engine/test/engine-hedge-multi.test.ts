@@ -450,6 +450,16 @@ async function ledgers(botId: string) {
   return (rt?.state as { ledgers: Record<"A" | "B", { position: string }> }).ledgers;
 }
 
+/** Decisions của bot (`decision | why`). */
+async function decisions(botId: string) {
+  return (
+    await db
+      .select({ decision: botEvents.decision, why: botEvents.why })
+      .from(botEvents)
+      .where(eq(botEvents.botId, botId))
+  ).map((x) => `${x.decision ?? ""} | ${x.why ?? ""}`);
+}
+
 describe("Hedge two_exchanges on SoDEX and Ondo (#728)", () => {
   it("routes leg A only to SoDEX and leg B only to Ondo, each with its own account and leverage", async () => {
     const { sodex, ondo, e, botId, sodexId, ondoId, sliceA, sliceB } = await entered(false);
@@ -649,6 +659,38 @@ describe("Hedge two_exchanges on SoDEX and Ondo (#728)", () => {
     await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
   });
 
+  it("no fresh SoDEX price for 30 s pauses with cause price and says so, not didn't answer (#746)", async () => {
+    const { sodex, ondo, md, e, botId, sliceA, sliceB } = await entered();
+    sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
+    ondo.positions.set(ONDO_M, { size: `-${sliceB.quantity}`, entryPrice: "100" });
+    await seconds(e, md, 35);
+    expect((await botOf(botId))?.state).toBe("running");
+    // Bot 01a26363: marketdata mất leader, giá SoDEX ngừng; REST SoDEX vẫn trả lời, Ondo vẫn có giá.
+    for (let i = 0; i < 60 && (await botOf(botId))?.state === "running"; i += 1) {
+      clock += 1_000;
+      md.top = { bid: "100.03", ask: "100.07", at: clock };
+      md.lastPrice = { price: "100.05", at: clock };
+      await e.pollOndoMarkets();
+      await e.tick();
+    }
+    const b = await botOf(botId);
+    expect(b?.state).toBe("paused");
+    expect(b?.reasonCode).toBe(ReasonCode.hedgeVenueDown);
+    const [rt] = await db
+      .select({ state: botRuntime.state })
+      .from(botRuntime)
+      .where(eq(botRuntime.botId, botId));
+    expect((rt?.state as { venueDown?: unknown }).venueDown).toEqual({
+      venue: "sodex",
+      cause: "price",
+    });
+    const why = await decisions(botId);
+    expect(why).toContainEqual(expect.stringContaining("No fresh SoDEX price for"));
+    expect(why.some((x) => x.includes("didn't answer"))).toBe(false);
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+
   it("pauses with HEDGE_VENUE_DOWN when SoDEX REST fails for 30 s", async () => {
     const { sodex, ondo, md, e, botId, sliceA, sliceB } = await entered();
     sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
@@ -671,14 +713,6 @@ describe("Hedge two_exchanges on SoDEX and Ondo (#728)", () => {
  * khi account Ondo có vị thế tay trên cùng market, revoke builder fee SoDEX.
  */
 describe("Hedge two_exchanges scenarios (#731)", () => {
-  const decisions = async (botId: string) =>
-    (
-      await db
-        .select({ decision: botEvents.decision, why: botEvents.why })
-        .from(botEvents)
-        .where(eq(botEvents.botId, botId))
-    ).map((x) => `${x.decision ?? ""} | ${x.why ?? ""}`);
-
   it("Ondo stops answering mid-position: pauses, keeps SL / TP on both venues, never closes the SoDEX leg, stays paused when Ondo is back", async () => {
     const { sodex, ondo, md, e, botId, sliceA, sliceB } = await entered();
     sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
