@@ -134,6 +134,14 @@ export function hedgeView(
     sizeUsdc: c.sizeUsdc,
     gap,
     venueDown: s.venueDown ?? null,
+    venueWaiting:
+      s.venueWaiting == null
+        ? null
+        : {
+            venue: s.venueWaiting.venue,
+            cause: s.venueWaiting.cause,
+            since: new Date(s.venueWaiting.since).toISOString(),
+          },
     holdStartedAt: iso(s.holdStartedAt),
     holdUntil: iso(s.holdUntil),
     holdMinMin: c.holdMinMin,

@@ -355,6 +355,37 @@ describe("Hedge Trading Agent, Two exchanges (screen D)", () => {
     );
   });
 
+  it("waits for an exchange that is not responding, still running, with the time waited (DEC-444)", async () => {
+    page.view = {
+      ...TWO,
+      gap: { pct: "0.42", limitPct: "0.30", waiting: true },
+      venueWaiting: { venue: "ondo", cause: "rest", since: "2026-12-10T10:01:30.000Z" },
+    };
+    wrap(<HedgeAgent bot={bot()} serverTime="2026-12-10T10:04:00.000Z" />);
+    const status = await screen.findByText("Waiting: Ondo Perps is not responding.");
+    expect(status.parentElement).toHaveTextContent(
+      "(2 min). No new slices; stop loss and take profit stay on each exchange. The bot continues by itself when Ondo Perps is back, or pauses after 15 min.",
+    );
+    // Một banner chờ: chờ sàn đứng trước chờ lệch giá.
+    expect(screen.queryByText("Waiting: prices too far apart.")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows no exchange wait once the bot is paused", async () => {
+    page.view = {
+      ...TWO,
+      venueWaiting: { venue: "ondo", cause: "rest", since: "2026-12-10T10:01:30.000Z" },
+    };
+    wrap(
+      <HedgeAgent
+        bot={bot({ state: "paused", reasonCode: "HEDGE_VENUE_DOWN" })}
+        serverTime="2026-12-10T10:04:00.000Z"
+      />,
+    );
+    await screen.findByRole("alert");
+    expect(screen.queryByText("Waiting: Ondo Perps is not responding.")).toBeNull();
+  });
+
   it("one exchange not responding explains what stays on the books (screen E)", async () => {
     page.view = TWO;
     wrap(
@@ -364,7 +395,7 @@ describe("Hedge Trading Agent, Two exchanges (screen D)", () => {
       />,
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "One exchange didn’t answer for 30 s. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
+      "One exchange didn’t answer for 15 min. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
     );
   });
 
@@ -377,16 +408,16 @@ describe("Hedge Trading Agent, Two exchanges (screen D)", () => {
       />,
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Ondo Perps didn’t answer for 30 s. No new slices.",
+      "Ondo Perps didn’t answer for 15 min. No new slices.",
     );
   });
 
   it("says which kind of silence paused the bot: no fresh price, or the live connection dropped (#746)", async () => {
     for (const [venueDown, text] of [
-      [{ venue: "sodex", cause: "price" }, "No fresh SoDEX price for 30 s. No new slices."],
+      [{ venue: "sodex", cause: "price" }, "No fresh SoDEX price for 15 min. No new slices."],
       [
         { venue: "ondo", cause: "ws" },
-        "Ondo Perps dropped the live order connection. No new slices.",
+        "Ondo Perps dropped the live order connection for 15 min. No new slices.",
       ],
     ] as const) {
       page.view = { ...TWO, venueDown };

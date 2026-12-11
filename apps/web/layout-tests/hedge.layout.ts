@@ -11,6 +11,8 @@ const PAUSED_ID = "61111111-1111-4111-8111-111111111111";
 const TWO_ID = "71111111-1111-4111-8111-111111111111";
 const TWO_DOWN_ID = "81111111-1111-4111-8111-111111111111";
 const TWO_GAP_ID = "91111111-1111-4111-8111-111111111111";
+// DEC-444: bot `multi` đang chờ Ondo không phản hồi (vẫn running).
+const TWO_WAIT_ID = "a1111111-1111-4111-8111-111111111111";
 
 const summary = (id: string, state: string, reasonCode: string | null) => ({
   id,
@@ -48,6 +50,7 @@ const BOTS = [
   two(TWO_ID, "running", null),
   two(TWO_DOWN_ID, "paused", "HEDGE_VENUE_DOWN"),
   two(TWO_GAP_ID, "running", null),
+  two(TWO_WAIT_ID, "running", null),
 ];
 
 const TWO_CONFIG = {
@@ -432,6 +435,15 @@ async function routes(page: Page, baseURL: string | undefined) {
           stateAt: "2026-12-10T10:03:30.000Z",
         },
       });
+    if (hedge?.id === TWO_WAIT_ID)
+      return json({
+        view: {
+          ...TWO_VIEW,
+          phase: "holding",
+          slice: null,
+          venueWaiting: { venue: "ondo", cause: "rest", since: "2026-12-10T10:01:30.000Z" },
+        },
+      });
     if (hedge?.id === TWO_GAP_ID)
       return json({
         view: { ...TWO_VIEW, gap: { pct: "0.42", limitPct: "0.30", waiting: true } },
@@ -654,7 +666,7 @@ for (const narrow of [false, true]) {
     if (narrow) await page.setViewportSize({ width: 390, height: 844 });
     await routes(page, baseURL);
     await page.goto(`/agent/${TWO_DOWN_ID}`);
-    await expect(page.getByText(/Ondo Perps didn’t answer for 30 s/)).toBeVisible();
+    await expect(page.getByText(/Ondo Perps didn’t answer for 15 min/)).toBeVisible();
     expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
     await shot(page, "hedge-e-venue-down", narrow, info.project.name);
   });
@@ -669,5 +681,18 @@ for (const narrow of [false, true]) {
     await expect(page.getByText("Waiting: prices too far apart.")).toBeVisible();
     expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
     await shot(page, "hedge-e-gap", narrow, info.project.name);
+  });
+
+  test(`Hedge two exchanges, waiting for an exchange${at}: no side scroll`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    if (narrow) await page.setViewportSize({ width: 390, height: 844 });
+    await routes(page, baseURL);
+    await page.goto(`/agent/${TWO_WAIT_ID}`);
+    await expect(page.getByText("Waiting: Ondo Perps is not responding.")).toBeVisible();
+    await expect(page.getByText(/or pauses after 15 min/)).toBeVisible();
+    expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
+    await shot(page, "hedge-d-venue-wait", narrow, info.project.name);
   });
 }
