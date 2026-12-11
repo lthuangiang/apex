@@ -291,6 +291,19 @@ export class MultiVenueGateway implements Gateway<VenueAccountRef> {
   }
 
   /**
+   * Thăm dò một sàn đang có lỗi REST (DEC-442): một lần đọc vị thế của chính account leg đó (không dùng ngân sách đọc gấp,
+   * không đụng bot khác). Kết quả chỉ để báo sức khoẻ (`note`); lỗi được nuốt ở caller.
+   */
+  async probe(venue: MultiVenue): Promise<void> {
+    const legs = this.#legs();
+    await this.#call(venue, () =>
+      venue === Venue.ondo
+        ? legs.ondo.gateway.readPositions(legs.ondo.account)
+        : legs.sodex.gateway.readPositions(legs.sodex.account),
+    );
+  }
+
+  /**
    * Vị thế của cả hai sàn trong một map (market hai sàn luôn khác nhau). Một sàn đọc lỗi thì ném lỗi: caller (Stop, kiểm
    * tra vị thế) không bao giờ thấy một nửa (DEC-439 mục 3: một sàn đọc lỗi → cả bot giữ `stopping`).
    */

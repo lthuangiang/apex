@@ -72,6 +72,10 @@ class Recorder<A extends { id: string; venue: string }> {
   positions = new Map<string, Pos>();
   /** Lỗi khi đọc vị thế (null = đọc được). */
   positionsError: Error | null = null;
+  /** Lỗi cho từng lần đọc vị thế kế tiếp, mỗi lỗi một lần (rồi về `positionsError`). */
+  positionsErrorsOnce: Error[] = [];
+  /** Số lần đọc vị thế (gồm lần thăm dò của DEC-442). */
+  positionReads = 0;
   /** Lỗi khi huỷ (null = huỷ được). */
   cancelError: Error | null = null;
   /** Lỗi khi tra lệnh (null = tra được). */
@@ -132,6 +136,9 @@ class Recorder<A extends { id: string; venue: string }> {
   }
   readPositions(a: A): Promise<Map<string, Pos>> {
     this.touch(a);
+    this.positionReads += 1;
+    const once = this.positionsErrorsOnce.shift();
+    if (once !== undefined) return Promise.reject(once);
     if (this.positionsError !== null) return Promise.reject(this.positionsError);
     return Promise.resolve(new Map(this.positions));
   }
@@ -607,6 +614,57 @@ describe("Hedge two_exchanges on SoDEX and Ondo (#728)", () => {
       await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
     }
   });
+  it("one slow SoDEX request that times out is one try: never pauses, the probe clears it (DEC-442)", async () => {
+    const { sodex, ondo, md, e, botId, sliceA, sliceB } = await entered();
+    sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
+    ondo.positions.set(ONDO_M, { size: `-${sliceB.quantity}`, entryPrice: "100" });
+    await seconds(e, md, 35);
+    // Bot 01a26363: một request duy nhất treo tới timeout, trả lỗi khi mốc 30 s đã qua.
+    sodex.positionsErrorsOnce = [new Error("SoDEX request timed out")];
+    const reads = sodex.positionReads;
+    await seconds(e, md, 60);
+    expect((await botOf(botId))?.state).toBe("running");
+    expect(sodex.positionsErrorsOnce).toEqual([]);
+    // Có thăm dò sau lần lỗi, và nó thành công.
+    expect(sodex.positionReads).toBeGreaterThan(reads + 1);
+    expect(await decisions(botId)).not.toContainEqual(expect.stringContaining("didn't answer"));
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+
+  it("SoDEX failing 30 s with at least 3 separate tries pauses; a success in between starts over (DEC-442)", async () => {
+    const { sodex, ondo, md, e, botId, sliceA, sliceB } = await entered();
+    sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
+    ondo.positions.set(ONDO_M, { size: `-${sliceB.quantity}`, entryPrice: "100" });
+    await seconds(e, md, 35);
+    // Lỗi 25 s, một lần thành công, lại lỗi 25 s: không lúc nào đủ 30 s không có thành công.
+    sodex.positionsError = new Error("ETIMEDOUT");
+    await seconds(e, md, 25);
+    sodex.positionsError = null;
+    await seconds(e, md, 6);
+    sodex.positionsError = new Error("ETIMEDOUT");
+    await seconds(e, md, 25);
+    expect((await botOf(botId))?.state).toBe("running");
+    // Còn lỗi: engine thăm dò mỗi 5 s nên đủ 3 lần thử riêng biệt, pause khi qua 30 s.
+    const reads = sodex.positionReads;
+    for (let i = 0; i < 40 && (await botOf(botId))?.state === "running"; i += 1)
+      await seconds(e, md, 1);
+    const b = await botOf(botId);
+    expect(b?.state).toBe("paused");
+    expect(b?.reasonCode).toBe(ReasonCode.hedgeVenueDown);
+    expect(sodex.positionReads - reads).toBeGreaterThanOrEqual(1);
+    const [rt] = await db
+      .select({ state: botRuntime.state })
+      .from(botRuntime)
+      .where(eq(botRuntime.botId, botId));
+    expect((rt?.state as { venueDown?: unknown }).venueDown).toEqual({
+      venue: "sodex",
+      cause: "rest",
+    });
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+
   it("keeps the Ondo dead man's switch off for a multi bot's Ondo account (DEC-440)", async () => {
     const { e, ondoId, botId } = await entered();
     const acc = e.activeOndoAccounts().find((x) => x.account.id === ondoId);

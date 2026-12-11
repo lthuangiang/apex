@@ -119,7 +119,10 @@ import {
   SELL_STOP_TAG,
   SELL_WAIT_UNKNOWN,
   sellStopActive,
+  HEDGE_REST_PROBE_MS,
+  hedgeRestFailing,
   hedgeRestFailingSince,
+  noteHedgeRest,
   type HedgeRestTrack,
 } from "@drift/strategies";
 import {
@@ -1457,6 +1460,9 @@ export class Engine {
    * tính bằng `hedgeRestFailingSince`.
    */
   readonly #restTrack = new Map<string, HedgeRestTrack>();
+  /** DEC-442: lúc thăm dò gần nhất và account đang có lần thăm dò chưa xong (theo id account). */
+  readonly #probeAt = new Map<string, number>();
+  readonly #probing = new Set<string>();
   /** Account Ondo vừa có bot `ondo` vừa có bot `multi` đã được cảnh báo (DMS tắt, DEC-440): cảnh báo một lần. */
   readonly #dmsMixedWarned = new Set<string>();
   /** Lúc nhận giá / sổ gần nhất theo market (giá khớp, sổ tốt nhất; SoDEX qua NATS, Ondo qua `pollOndoMarkets`). */
@@ -1673,21 +1679,34 @@ export class Engine {
 
   /** Tín hiệu REST của một leg bot `multi`: thành công xoá mốc lỗi, thất bại đặt mốc nếu chưa có. */
   #noteRest(accountId: string, outcome: "ok" | "fail"): void {
+    this.#restTrack.set(
+      accountId,
+      noteHedgeRest(this.#restTrack.get(accountId), outcome, this.#d.now()),
+    );
+  }
+
+  /**
+   * DEC-442: leg của bot `multi` đang có lỗi REST thì thăm dò sàn đó mỗi `HEDGE_REST_PROBE_MS` bằng một lần đọc vị thế của
+   * chính account (không chờ: một request treo không làm chậm vòng). Mỗi account tối đa một lần thăm dò đang chạy.
+   */
+  #probeFailingVenues(): void {
     const now = this.#d.now();
-    if (outcome === "ok") {
-      this.#restTrack.set(accountId, { okAt: now, firstFailAt: null, lastFailAt: null });
-      return;
+    for (const r of this.#runners.values()) {
+      if (r.legAccounts === undefined || r.paper || !(r.gateway instanceof MultiVenueGateway))
+        continue;
+      const gateway = r.gateway;
+      for (const a of Object.values(r.legAccounts)) {
+        if (a.venue !== Venue.sodex && a.venue !== Venue.ondo) continue;
+        if (!hedgeRestFailing(this.#restTrack.get(a.id)) || this.#probing.has(a.id)) continue;
+        if (now - (this.#probeAt.get(a.id) ?? -Infinity) < HEDGE_REST_PROBE_MS) continue;
+        this.#probing.add(a.id);
+        this.#probeAt.set(a.id, now);
+        void gateway
+          .probe(a.venue)
+          .catch(() => undefined)
+          .finally(() => this.#probing.delete(a.id));
+      }
     }
-    const cur = this.#restTrack.get(accountId) ?? {
-      okAt: null,
-      firstFailAt: null,
-      lastFailAt: null,
-    };
-    this.#restTrack.set(accountId, {
-      okAt: cur.okAt,
-      firstFailAt: cur.firstFailAt ?? now,
-      lastFailAt: now,
-    });
   }
 
   #restFailingSince(accountId: string): number | null {
@@ -1787,6 +1806,7 @@ export class Engine {
       snapshot: this.#clockMono() - managed,
     };
     this.#pruneGaveUpRetry(snap);
+    this.#probeFailingVenues();
     // Dữ liệu tín hiệu news đọc một lần mỗi vòng, lúc shard đầu tiên cần (sau `syncBots`, nên có cả bot vừa nạp).
     let news: Promise<NewsSnapshot | null> | null = null;
     const steps: Record<ShardPhase, (shard: number) => Promise<void>> = {
