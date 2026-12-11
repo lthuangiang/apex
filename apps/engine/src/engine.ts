@@ -1767,6 +1767,12 @@ export class Engine {
     }
   }
 
+  /** DEC-444: lần REST thành công cuối và còn lỗi chưa xoá của account (điều kiện chạy tiếp sau khi chờ sàn). */
+  #restOk(accountId: string): { restOkAt: number | null; restFailing: boolean } {
+    const t = this.#restTrack.get(accountId);
+    return { restOkAt: t?.okAt ?? null, restFailing: hedgeRestFailing(t) };
+  }
+
   #restFailingSince(accountId: string): number | null {
     const t = this.#restTrack.get(accountId);
     return t === undefined ? null : hedgeRestFailingSince(t);
@@ -1806,11 +1812,13 @@ export class Engine {
         sodex: {
           restFailingSince: this.#restFailingSince(sodexAccount.id),
           priceAt: this.#priceSeenAt.get(sodexMarket) ?? null,
+          ...this.#restOk(sodexAccount.id),
         },
         ondo: {
           restFailingSince: this.#restFailingSince(ondoAccount.id),
           priceAt: this.#priceSeenAt.get(ondoMarket) ?? null,
           wsDownSince: this.#wsDown(ondoAccount.id, now),
+          ...this.#restOk(ondoAccount.id),
         },
       },
       watchSince: r.watchSince ?? now,
