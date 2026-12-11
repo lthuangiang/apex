@@ -1677,6 +1677,65 @@ export class Engine {
     return [...this.#leases.keys()].sort((a, b) => a - b);
   }
 
+  /** Lệnh ra limit nằm sổ (GTC / GTX, reduce-only theo ý chiến lược) tới Ondo: OndoGateway bỏ reduce-only (DEC-443). */
+  #ondoRestingExit(r: Runner, o: OrderIntent): boolean {
+    return (
+      o.reduceOnly &&
+      o.type === "limit" &&
+      o.timeInForce !== "IOC" &&
+      o.stop === undefined &&
+      accountFor(r, o.market).venue === Venue.ondo
+    );
+  }
+
+  /**
+   * DEC-443: một lần đọc vị thế Ondo (account Ondo của bot, hoặc leg Ondo của bot `multi`), rồi kẹp từng lệnh ra limit nằm
+   * sổ: lệnh bán cần vị thế long, lệnh mua cần vị thế short; khối lượng = min(lệnh, |vị thế thật|). Không có vị thế đúng
+   * chiều, hoặc đọc lỗi → bỏ lệnh, trả mã cho `orderReject`.
+   */
+  async #clampOndoExits(
+    r: Runner,
+    places: OrderIntent[],
+  ): Promise<{ places: OrderIntent[]; refused: Map<string, string> }> {
+    const refused = new Map<string, string>();
+    let real: Map<string, { size: string }> | null = null;
+    try {
+      real =
+        r.gateway instanceof MultiVenueGateway
+          ? await r.gateway.readVenuePositions(Venue.ondo)
+          : await r.gateway.readPositions(r.account);
+    } catch (error) {
+      this.#d.log.warn(
+        { err: error, botId: r.botId },
+        "Ondo position read failed; Hedge exit order not sent",
+      );
+    }
+    const out: OrderIntent[] = [];
+    for (const o of places) {
+      if (!this.#ondoRestingExit(r, o)) {
+        out.push(o);
+        continue;
+      }
+      if (real === null) {
+        refused.set(o.clOrdID, "POSITION_READ_FAILED");
+        continue;
+      }
+      const size = dec(real.get(o.market)?.size ?? "0");
+      const room = (o.side === "sell" ? size.isPositive() : size.isNegative()) ? size.abs() : null;
+      if (room === null || room.isZero()) {
+        refused.set(o.clOrdID, "NO_OPEN_POSITION");
+        continue;
+      }
+      out.push(room.lt(o.quantity) ? { ...o, quantity: room.toString() } : o);
+    }
+    if (refused.size > 0)
+      this.#d.log.info(
+        { botId: r.botId, refused: Object.fromEntries(refused) },
+        "Hedge exit order on Ondo not sent: no open position to reduce",
+      );
+    return { places: out, refused };
+  }
+
   /** Tín hiệu REST của một leg bot `multi`: thành công xoá mốc lỗi, thất bại đặt mốc nếu chưa có. */
   #noteRest(accountId: string, outcome: "ok" | "fail"): void {
     this.#restTrack.set(
@@ -4963,6 +5022,8 @@ export class Engine {
                 venueName: ONDO_NAME,
                 // Hedge (#715): TP là lệnh stop `takeProfit` của Ondo trên vị thế, như stop loss.
                 nativeTakeProfit: true,
+                // DEC-443: lệnh limit nằm sổ đi không reduce-only.
+                restingReduceOnly: false,
               },
             }
           : {}),
@@ -4974,7 +5035,10 @@ export class Engine {
                 legs: Object.fromEntries(
                   Object.entries(multi.legAccounts)
                     .filter(([, a]) => a.venue === Venue.ondo)
-                    .map(([m]) => [m, { venueName: ONDO_NAME, nativeTakeProfit: true }]),
+                    .map(([m]) => [
+                      m,
+                      { venueName: ONDO_NAME, nativeTakeProfit: true, restingReduceOnly: false },
+                    ]),
                 ),
               },
             }
@@ -6220,6 +6284,19 @@ export class Engine {
               code: "BOT_NOT_RUNNING",
             });
       }
+    }
+    // DEC-443: lệnh ra limit nằm sổ của Hedge trên Ondo đi không kèm reduce-only (#750), nên đọc vị thế Ondo ngay trước mỗi
+    // lần gửi (kể cả lần thử lại) và kẹp khối lượng theo vị thế thật (như DEC-436). Vị thế về 0 / ngược chiều, hoặc đọc lỗi:
+    // không gửi, chiến lược nhận `orderReject` (tính như lần thử không khớp).
+    if (
+      source !== null &&
+      r.strategy === Strategy.hedge &&
+      places.some((o) => this.#ondoRestingExit(r, o))
+    ) {
+      const held = await this.#clampOndoExits(r, places);
+      places = held.places;
+      for (const [clOrdID, code] of held.refused)
+        await this.#feed(r, { type: "orderReject", at, clOrdID, code });
     }
     // Quy tắc 7 (DEC-409), lớp engine: lệnh bán "Sell and stop" của một market không đi khi bot còn lệnh `unknown` ở market
     // đó (chiến lược đã tự chờ; đây là lưới an toàn). DEC-416: chỉ tính lệnh `unknown` chiến lược CHƯA được báo kết thúc

@@ -295,8 +295,15 @@ export class MultiVenueGateway implements Gateway<VenueAccountRef> {
    * không đụng bot khác). Kết quả chỉ để báo sức khoẻ (`note`); lỗi được nuốt ở caller.
    */
   async probe(venue: MultiVenue): Promise<void> {
+    await this.readVenuePositions(venue);
+  }
+
+  /** Vị thế của MỘT sàn (account leg đó), báo sức khoẻ như mọi lời gọi. Kẹp lệnh ra Ondo trước khi gửi (DEC-443). */
+  readVenuePositions(
+    venue: MultiVenue,
+  ): Promise<Map<string, { size: string; entryPrice: string }>> {
     const legs = this.#legs();
-    await this.#call(venue, () =>
+    return this.#call(venue, () =>
       venue === Venue.ondo
         ? legs.ondo.gateway.readPositions(legs.ondo.account)
         : legs.sodex.gateway.readPositions(legs.sodex.account),

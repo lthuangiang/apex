@@ -393,6 +393,11 @@ export interface StepContext {
     postOnlyReduceOnly?: boolean;
     venueName?: string;
     /**
+     * `false` = sàn không nhận reduce-only trên lệnh limit nằm sổ (Ondo, DEC-443): OndoGateway gửi lệnh đó không reduce-only.
+     * Hedge sửa ngay vị thế ngược chiều do lệnh ra khớp muộn. Thiếu = có (SoDEX).
+     */
+    restingReduceOnly?: boolean;
+    /**
      * Sàn có take profit gốc trên vị thế (Ondo, #715): Hedge đặt TP bằng `stop: { kind: "tp" }` (đóng cả vị thế lúc kích
      * hoạt, dời giá bằng `modifyStop`) thay cho lệnh limit reduce-only.
      */
@@ -401,7 +406,10 @@ export interface StepContext {
      * Bot nhiều sàn (Hedge `two_exchanges`, DEC-439): khả năng riêng theo MARKET của từng leg, đè lên các field ở trên cho
      * lệnh / câu chữ của market đó (ví dụ `{ "ETH-USD.P": { venueName: "Ondo Perps", nativeTakeProfit: true } }`).
      */
-    legs?: Record<string, { venueName?: string; nativeTakeProfit?: boolean }>;
+    legs?: Record<
+      string,
+      { venueName?: string; nativeTakeProfit?: boolean; restingReduceOnly?: boolean }
+    >;
   };
   /**
    * Chỉ bot Hedge `two_exchanges` tiền thật (H6c, #728): sức khoẻ từng sàn engine theo dõi, và lúc bắt đầu theo dõi (Start
