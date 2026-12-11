@@ -8,15 +8,20 @@ import {
   chooseHedgeSides,
   HEDGE_CANCEL_RETRY_MS,
   HEDGE_CANCEL_TRIES,
+  HEDGE_EARLY_MIN_HOLD_MS,
   hedgeAmount,
+  hedgeCloseFeeEstimate,
+  hedgeEarlyClose,
   hedgeHoldMs,
   hedgeLegsMismatch,
   hedgeLiquidationPrice,
   hedgeLiquidationRoomPct,
   initialHedgeState,
   stepHedge,
+  type HedgeEarlyLeg,
   type HedgeState,
 } from "../hedge";
+import { HEDGE_PRICE_FRESH_MS } from "../hedge/two-exchanges";
 import { STRATEGIES } from "../registry";
 
 const rules = { tickSize: "0.01", stepSize: "0.001", minQuantity: "0.001", minNotional: "5" };
@@ -1020,5 +1025,165 @@ describe("hedge on Ondo: take profit as a native stop order (#715)", () => {
     );
     expect(places(u).map((o) => `${bare(o.tag)} ${o.quantity}`)).toEqual(["hg:1:close:A:0 4"]);
     expect(run.state.ledgers.B.position).toBe("0");
+  });
+});
+
+describe("hedge early close when both legs together cover the fees (DEC-441)", () => {
+  const leg = (over: Partial<HedgeEarlyLeg> = {}): HedgeEarlyLeg => ({
+    position: "4",
+    price: "100",
+    priceAt: 100_000,
+    takerRate: "0",
+    ...over,
+  });
+  const check = (over: Partial<Parameters<typeof hedgeEarlyClose>[0]> = {}) =>
+    hedgeEarlyClose({
+      targetUsdc: "2",
+      holdStartedAt: 40_000,
+      now: 100_000,
+      busy: false,
+      roundNet: "2",
+      legs: [leg(), leg({ position: "-8", price: "50" })],
+      ...over,
+    });
+
+  it("closes at exactly the target and not a cent below", () => {
+    expect(check()).toMatchObject({ close: true });
+    expect(check({ roundNet: "1.99" })).toMatchObject({ close: false, why: "below" });
+  });
+
+  it("subtracts the taker fee to close each leg at that leg's price and rate", () => {
+    const legs = [
+      leg({ takerRate: "0.0005" }),
+      leg({ position: "-8", price: "50", takerRate: "0.001" }),
+    ];
+    // 4 × 100 × 0.0005 + 8 × 50 × 0.001 = 0.2 + 0.4
+    expect(hedgeCloseFeeEstimate(legs).toString()).toBe("0.6");
+    expect(check({ roundNet: "2.6", legs })).toMatchObject({ close: true });
+    expect(check({ roundNet: "2.59", legs })).toMatchObject({ close: false, why: "below" });
+  });
+
+  it("waits a full minute after the last slice filled", () => {
+    expect(check({ holdStartedAt: 100_000 - HEDGE_EARLY_MIN_HOLD_MS + 1 })).toMatchObject({
+      close: false,
+      why: "too_soon",
+    });
+    expect(check({ holdStartedAt: 100_000 - HEDGE_EARLY_MIN_HOLD_MS })).toMatchObject({
+      close: true,
+    });
+    expect(check({ holdStartedAt: null })).toMatchObject({ why: "too_soon" });
+  });
+
+  it("never closes on a stale or missing price on either leg", () => {
+    const old = 100_000 - HEDGE_PRICE_FRESH_MS - 1;
+    expect(check({ legs: [leg(), leg({ position: "-8", priceAt: old })] })).toMatchObject({
+      why: "stale",
+    });
+    expect(
+      check({ legs: [leg(), leg({ position: "-8", priceAt: 100_000 - HEDGE_PRICE_FRESH_MS })] }),
+    ).toMatchObject({ close: true });
+    expect(check({ legs: [leg({ priceAt: undefined }), leg({ position: "-8" })] })).toMatchObject({
+      why: "stale",
+    });
+    expect(check({ legs: [leg({ price: undefined }), leg({ position: "-8" })] })).toMatchObject({
+      why: "stale",
+    });
+  });
+
+  it("never closes while a leg is half open, an order is working, or the target is off", () => {
+    expect(check({ legs: [leg(), leg({ position: "0" })] })).toMatchObject({ why: "legs" });
+    expect(check({ busy: true })).toMatchObject({ why: "busy" });
+    expect(check({ targetUsdc: null })).toMatchObject({ why: "off" });
+    expect(check({ targetUsdc: undefined })).toMatchObject({ why: "off" });
+  });
+
+  const takerCtx: StepContext = { ...ctx, takerFeeRate: "0.0005" };
+  const holding = (over: Partial<Record<string, unknown>> = {}) => {
+    const run = new Run(cfg({ earlyCloseUsdc: "2", ...over }), initialHedgeState(), takerCtx);
+    run.prices(0, "100", "50");
+    const a1 = run.timer(1);
+    run.fill(byTag(a1, "in1:A"), 2);
+    const s2 = run.fill(byTag(a1, "in1:B"), 3);
+    run.fill(byTag(s2, "in2:A"), 4);
+    run.fill(byTag(s2, "in2:B"), 5);
+    run.settle(6);
+    expect(run.state.phase).toBe("holding");
+    return { run, h: must(run.state.holdStartedAt) };
+  };
+
+  it("closes the round with taker reduce-only orders on both legs and starts the next round", () => {
+    const { run, h } = holding();
+    // Long 4 BTC từ 100, short 8 ETH từ 50: BTC 101 = +4; phí đóng 4 × 101 × 0.0005 + 8 × 50 × 0.0005 = 0.402.
+    run.prices(h + 30_000, "101", "50");
+    expect(run.state.phase).toBe("holding");
+    const a = run.step({ type: "tick", at: h + 60_000, market: "BTC-USD", price: "101" });
+    expect(a).toEqual([]);
+    const out = run.step({ type: "tick", at: h + 60_000, market: "ETH-USD", price: "50" });
+    expect(logs(out)[0]).toBe(
+      "Round 1: closing early | Both legs together are up 3.60 USDC after fees (target 2).",
+    );
+    const closes = places(out);
+    expect(
+      closes.map((o) => [o.market, o.side, o.type, o.timeInForce, o.reduceOnly, o.quantity]),
+    ).toEqual([
+      ["BTC-USD", "sell", "market", "IOC", true, "4"],
+      ["ETH-USD", "buy", "market", "IOC", true, "8"],
+    ]);
+    expect(run.state.phase).toBe("unwinding");
+    for (const o of closes)
+      run.fill(o, h + 60_100, o.quantity, o.market === "BTC-USD" ? "101" : "50");
+    for (const o of closes) run.done(o.clOrdID, h + 60_100);
+    run.settle(h + 60_200);
+    expect(run.state.phase).toBe("idle");
+    expect(run.state.rounds[0]).toMatchObject({ round: 1, ended: "closed early" });
+    expect(run.state.closeClamp).toBe(false);
+    run.prices(h + 61_000, "101", "50");
+    run.timer(h + 61_001);
+    expect(run.state.round).toBe(2);
+    expect(run.state.phase).toBe("entering");
+  });
+
+  it("does not close below the target, before a minute, or on a stale price", () => {
+    const { run, h } = holding();
+    run.prices(h + 59_000, "101", "50");
+    run.timer(h + 59_999);
+    expect(run.state.phase).toBe("holding");
+    // Đủ phút nhưng giá cũ hơn 5 s (không tick mới): timer không đóng.
+    expect(logs(run.timer(h + 65_000))).toEqual([]);
+    expect(run.state.phase).toBe("holding");
+    // Giá mới nhưng lãi sau phí dưới mục tiêu: 4 × 0.5 − 0.401 = 1.599.
+    run.prices(h + 70_000, "100.5", "50");
+    expect(run.state.phase).toBe("holding");
+    run.prices(h + 71_000, "101", "50");
+    expect(run.state.phase).toBe("unwinding");
+  });
+
+  it("stays off without a target and caps each close at the real position like Stop (DEC-436)", () => {
+    const off = holding({ earlyCloseUsdc: undefined });
+    off.run.prices(off.h + 60_000, "110", "50");
+    expect(off.run.state.phase).toBe("holding");
+    expect(off.run.state.priceAt).toBeUndefined();
+
+    const { run, h } = holding();
+    run.step({
+      type: "positionSync",
+      at: h + 1_000,
+      market: "BTC-USD",
+      size: "3",
+      entryPrice: "100",
+    });
+    run.step({
+      type: "positionSync",
+      at: h + 1_000,
+      market: "ETH-USD",
+      size: "-8",
+      entryPrice: "50",
+    });
+    run.prices(h + 60_000, "101", "50");
+    const closes = places(run.actions).filter((o) => o.tag.includes(":close:"));
+    expect(closes.map((o) => [o.market, o.quantity])).toEqual([
+      ["BTC-USD", "3"],
+      ["ETH-USD", "8"],
+    ]);
   });
 });
