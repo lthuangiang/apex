@@ -239,3 +239,33 @@ describe("hedgeView (#714)", () => {
     expect(v.holdUntil).toBeNull();
   });
 });
+
+describe("hedgeView, two_exchanges (H6e #730)", () => {
+  const two = () =>
+    cfg({ mode: "two_exchanges", marketA: "ETH-USD", marketB: undefined, marketOndo: "ETH-USD.P" });
+
+  it("names each leg's exchange, carries the size per leg and the price gap", () => {
+    const s: HedgeState = {
+      ...initialHedgeState(),
+      prices: { "ETH-USD": "2004", "ETH-USD.P": "2000" },
+      gapWaiting: true,
+    };
+    const v = hedgeViewSchema.parse(hedgeView(two(), s, RULES));
+    expect(v.mode).toBe("two_exchanges");
+    expect(v.legs.map((l) => [l.market, l.venue])).toEqual([
+      ["ETH-USD", "sodex"],
+      ["ETH-USD.P", "ondo"],
+    ]);
+    expect(v.sizeUsdc).toBe("400");
+    // |2004 − 2000| / 2000 = 0.2%.
+    expect(v.gap).toEqual({ pct: "0.2", limitPct: "0.30", waiting: true });
+  });
+
+  it("gap is not available without both prices; one_exchange has no gap", () => {
+    const v = hedgeView(two(), initialHedgeState(), RULES);
+    expect(v.gap).toEqual({ pct: null, limitPct: "0.30", waiting: false });
+    const one = hedgeView(cfg(), initialHedgeState(), RULES);
+    expect(one.gap).toBeNull();
+    expect(one.legs.map((l) => l.venue)).toEqual(["sodex", "sodex"]);
+  });
+});

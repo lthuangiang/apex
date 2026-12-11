@@ -3,6 +3,7 @@
 import {
   BotState,
   dec,
+  Decimal,
   hedgeViewResponseSchema,
   ReasonCode,
   type BotSummary,
@@ -21,7 +22,8 @@ import { fundingText } from "../form";
 
 import { shortName } from "./hedge-fields";
 
-// Trading Agent của bot Hedge `one_exchange` (bản phác docs/mockups/hedge màn F, trạng thái pause màn E; #714). Số đọc từ
+// Trading Agent của bot Hedge (bản phác docs/mockups/hedge màn F `one_exchange`, màn D `two_exchanges` H6e #730, trạng thái
+// màn E; #714). Số đọc từ
 // `GET /api/v1/bots/:id/hedge` (state engine, sổ cái theo fill thật). Thiếu số thì "Not available", không bao giờ 0
 // (quy tắc 1.8). Nút Edit / Pause / Stop là của trang Agent chung.
 
@@ -80,7 +82,8 @@ export function useHedgeSubline() {
             ? t("closesIn", { mins: range.high })
             : t("closesInRange", { low: range.low, high: range.high }),
       );
-    parts.push(t(`sides.${v.sides}`));
+    // Two exchanges: chiều luôn theo giá (Short ở sàn giá cao hơn), không theo `sides` của config.
+    parts.push(v.mode === "two_exchanges" ? t("sides.price") : t(`sides.${v.sides}`));
     return parts.join(" · ");
   };
 }
@@ -104,6 +107,7 @@ export function HedgeSubline({ bot, serverTime }: { bot: BotSummary; serverTime:
 export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: string }) {
   const t = useTranslations("hedge.agent");
   const tm = useTranslations("common.missing");
+  const tv = useTranslations("common.venue");
   const names = useMarketNames();
   const q = useHedgeView(bot.id, liveState(bot));
   const v = q.data?.view;
@@ -126,8 +130,15 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
   const int = (x: string) => formatAmount(dec(x).toDecimalPlaces(0).toString(), 0)?.text ?? x;
   const price = (m: string, x: string | null) =>
     x === null ? tm("notAvailable") : (formatAmount(x, names.priceDigits(m))?.text ?? x);
-  const short = (m: string) => shortName(names.market(m));
-  const open = v.legs.filter((l) => l.side !== null);
+  const two = v.mode === "two_exchanges";
+  // Two exchanges: hai leg cùng tài sản, nên gọi leg theo sàn ("SoDEX" / "Ondo Perps") thay cho tên market.
+  const short = (m: string) => {
+    const leg = two ? v.legs.find((l) => l.market === m) : undefined;
+    return leg === undefined ? shortName(names.market(m)) : tv(leg.venue);
+  };
+  // Two exchanges (màn D): hiện cả hai leg khi vòng đã có vị thế, kể cả leg còn phẳng trong lúc vào phần đầu.
+  const open =
+    two && v.legs.some((l) => l.side !== null) ? v.legs : v.legs.filter((l) => l.side !== null);
   const longLeg = open.find((l) => l.side === "long");
   const shortLeg = open.find((l) => l.side === "short");
   const combined = open.reduce<string | null>(
@@ -155,12 +166,37 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
   const why = (w: HedgeView["rounds"][number]["why"], long: string) =>
     w === "funding_lower" ? t("why.funding_lower", { market: short(long) }) : t(`why.${w}`);
   const mismatch = bot.state === BotState.paused && bot.reasonCode === ReasonCode.hedgeLegsMismatch;
+  const venueDown = bot.state === BotState.paused && bot.reasonCode === ReasonCode.hedgeVenueDown;
+  const gapWait = bot.state === BotState.running && v.gap?.waiting === true ? v.gap : null;
   // Bot không chạy: giá / funding không cập nhật nữa, nên uPnL, Net, Funding, To liquidation là số tại lần engine ghi cuối.
   const asOf = bot.state !== BotState.running && v.stateAt !== null ? clock(v.stateAt) : null;
 
   return (
     <div className="flex min-w-0 flex-col gap-5">
-      {mismatch ? <LegsMismatch legs={v.legs} /> : null}
+      {mismatch ? <LegsMismatch legs={v.legs} two={two} /> : null}
+      {/* Màn E: tiêu đề "Paused: one exchange is not responding." đã ở hero; ở đây là phần giải thích. */}
+      {venueDown ? (
+        <p
+          role="alert"
+          className="m-0 rounded-[14px] bg-warn-bg px-4 py-3.5 text-[13px] leading-normal font-semibold text-warn"
+        >
+          {t("venueDown")}
+        </p>
+      ) : null}
+      {gapWait === null ? null : (
+        <div
+          role="status"
+          className="flex flex-col gap-1 rounded-[14px] bg-warn-bg px-4 py-3.5 text-[13px] leading-normal font-semibold text-warn"
+        >
+          <b>{t("gap.title")}</b>
+          <span>
+            {t("gap.body", {
+              gap: gapWait.pct ?? tm("notAvailable"),
+              limit: gapWait.limitPct,
+            })}
+          </span>
+        </div>
+      )}
       <dl className="m-0 grid grid-cols-2 gap-3.5 lg:grid-cols-4">
         <Kpi label={t("kpi.volume")} value={int(v.totals.volume)}>
           {v.totals.targetVolume === null
@@ -168,7 +204,7 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
             : t("kpi.ofTarget", { target: int(v.totals.targetVolume) })}
         </Kpi>
         <Kpi label={t("kpi.fees")} value={money(v.totals.fees)}>
-          {t("kpi.usdc")}
+          {two ? t("kpi.usdcBoth") : t("kpi.usdc")}
         </Kpi>
         <Kpi label={t("kpi.net")} value={money(v.totals.net, true)} className={tone(v.totals.net)}>
           {t("kpi.netSub", { maxLoss: int(v.totals.maxLoss) })}
@@ -191,7 +227,11 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
       <section aria-labelledby="hedge-open" className={CARD}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="hedge-open" className="m-0 text-[17px] font-extrabold">
-            {v.round === 0 ? t("legs.titleNoRound") : t("legs.title", { round: v.round })}
+            {v.round === 0
+              ? t("legs.titleNoRound")
+              : two
+                ? t("legs.titleSlices", { round: v.round })
+                : t("legs.title", { round: v.round })}
           </h2>
           {status === null && asOf === null ? null : (
             <span className="text-xs font-semibold text-ink-2">
@@ -201,8 +241,11 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
             </span>
           )}
         </div>
+        {two ? <SliceStrip v={v} /> : null}
         {open.length === 0 ? (
           <p className="m-0 text-sm text-ink-2">{t("legs.none")}</p>
+        ) : two ? (
+          <TwoLegsTable v={v} legs={open} />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
@@ -263,7 +306,8 @@ export function HedgeAgent({ bot, serverTime }: { bot: BotSummary; serverTime: s
             </table>
           </div>
         )}
-        {longLeg === undefined || shortLeg === undefined || v.sidesWhy === null ? null : (
+        {two ? <TwoLegsNote v={v} /> : null}
+        {two || longLeg === undefined || shortLeg === undefined || v.sidesWhy === null ? null : (
           <p className="m-0 text-[12.5px] leading-normal font-medium text-ink-2">
             {t("legs.note", {
               long: short(longLeg.market),
@@ -366,9 +410,10 @@ function Kpi({
  * Màn E: vị thế thật hai leg engine đọc trên sàn (`real`, không phải sổ cái), kèm lúc đọc. Tiêu đề "Paused: legs don’t
  * match." đã có ở hero (lý do pause), nên ở đây không lặp lại. Chưa đọc được leg nào thì "Not available".
  */
-function LegsMismatch({ legs }: { legs: readonly HedgeLegView[] }) {
+function LegsMismatch({ legs, two }: { legs: readonly HedgeLegView[]; two: boolean }) {
   const t = useTranslations("hedge.agent.mismatch");
   const tm = useTranslations("common.missing");
+  const tv = useTranslations("common.venue");
   const names = useMarketNames();
   const size = (l: HedgeLegView | undefined) =>
     l?.real == null
@@ -379,8 +424,9 @@ function LegsMismatch({ legs }: { legs: readonly HedgeLegView[] }) {
             l.real.sizeUsdc,
           side: l.real.side === null ? t("flat") : t(l.real.side),
         });
+  // Two exchanges: hai leg cùng market, gọi theo sàn ("SoDEX shows 1,400 short, Ondo Perps 1,200 long", màn E).
   const market = (l: HedgeLegView | undefined) =>
-    l === undefined ? tm("notAvailable") : names.market(l.market);
+    l === undefined ? tm("notAvailable") : two ? tv(l.venue) : names.market(l.market);
   const reads = legs.flatMap((l) => (l.real == null ? [] : [Date.parse(l.real.at)]));
   return (
     <div
@@ -395,5 +441,136 @@ function LegsMismatch({ legs }: { legs: readonly HedgeLegView[] }) {
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * Màn D: dải phần của vòng ("Round 7 · slices"): phần đã vào đủ hai leg, phần đang vào, phần chưa vào. Lúc giữ / ra thì mọi
+ * phần đã vào. Chưa có kế hoạch phần thì không hiện.
+ */
+function SliceStrip({ v }: { v: HedgeView }) {
+  const t = useTranslations("hedge.agent.legs");
+  if (v.slicesPlanned === 0 || v.round === 0) return null;
+  const entering = v.slice?.dir === "in";
+  const filled =
+    entering && v.slice !== null
+      ? v.slice.index - 1
+      : v.phase === "holding" || v.phase === "exiting" || v.phase === "unwinding"
+        ? v.slicesPlanned
+        : 0;
+  const current = entering && v.slice !== null ? v.slice.index : null;
+  return (
+    <ol
+      aria-label={t("strip", { filled, of: v.slicesPlanned })}
+      className="m-0 flex list-none flex-wrap gap-1.5 p-0"
+    >
+      {Array.from({ length: v.slicesPlanned }, (_, i) => i + 1).map((n) => (
+        <li
+          key={n}
+          data-slice={n <= filled ? "filled" : n === current ? "current" : "next"}
+          className={cx(
+            "flex h-6 min-w-[28px] flex-1 items-center justify-center rounded-[6px] text-[11px] font-bold tabular-nums",
+            n <= filled
+              ? "bg-pos-bg text-pos"
+              : n === current
+                ? "border-2 border-accent bg-surface text-ink"
+                : "bg-surface-2 text-ink-2",
+          )}
+        >
+          {n}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** Màn D: bảng hai leg theo sàn: chiều, đã khớp / size mỗi leg, giá vào, SL / TP trên sổ của sàn, khoảng thanh lý, uPnL. */
+function TwoLegsTable({ v, legs }: { v: HedgeView; legs: readonly HedgeLegView[] }) {
+  const t = useTranslations("hedge.agent");
+  const tm = useTranslations("common.missing");
+  const tv = useTranslations("common.venue");
+  const names = useMarketNames();
+  const int = (x: string) => formatAmount(dec(x).toDecimalPlaces(0).toString(), 0)?.text ?? x;
+  const price = (m: string, x: string | null) =>
+    x === null ? tm("notAvailable") : (formatAmount(x, names.priceDigits(m))?.text ?? x);
+  const money = (x: string | null) =>
+    x === null ? tm("notAvailable") : (formatMoney(x, true) ?? x);
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-sm">
+        <thead>
+          <tr>
+            {(["leg", "side", "filled", "entry", "sl", "tp", "liq", "upnl"] as const).map((k) => (
+              <th key={k} className={TH}>
+                {t(`legs.cols.${k}`)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {legs.map((l) => (
+            <tr key={l.venue} data-venue={l.venue}>
+              <td className={TD}>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className={cx(
+                      "size-1.5 rounded-full",
+                      l.venue === "ondo" ? "bg-ink" : "bg-accent",
+                    )}
+                  />
+                  <b>{tv(l.venue)}</b>
+                </span>
+              </td>
+              <td
+                className={cx(
+                  TD,
+                  "font-extrabold",
+                  l.side === "long" ? "text-pos" : l.side === "short" ? "text-neg" : "text-ink-2",
+                )}
+              >
+                {l.side === "long" ? t("long") : l.side === "short" ? t("short") : t("legs.flat")}
+              </td>
+              <td className={TD}>
+                {t("legs.filledOf", { filled: int(l.sizeUsdc), size: int(v.sizeUsdc) })}
+              </td>
+              <td className={TD}>{price(l.market, l.entry)}</td>
+              <td className={TD}>{price(l.market, l.stopLoss)}</td>
+              <td className={TD}>{price(l.market, l.takeProfit)}</td>
+              <td className={TD}>
+                {l.liquidationRoomPct === null
+                  ? tm("notAvailable")
+                  : t("legs.liqLeft", {
+                      pct: dec(l.liquidationRoomPct).toDecimalPlaces(0).toFixed(0),
+                    })}
+              </td>
+              <td className={cx(TD, tone(l.unrealizedPnl))}>{money(l.unrealizedPnl)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/**
+ * Dòng dưới bảng hai leg (màn D): "Both legs: 1,200 USDC." theo leg nhỏ hơn; khi đang vào một phần mà một leg khớp ít hơn
+ * thì nói phần đó đang chờ sàn nào ("Slice 7 is waiting for Ondo Perps to fill.").
+ */
+function TwoLegsNote({ v }: { v: HedgeView }) {
+  const t = useTranslations("hedge.agent.legs");
+  const tv = useTranslations("common.venue");
+  const [a, b] = v.legs;
+  if (a === undefined || b === undefined) return null;
+  const sa = dec(a.sizeUsdc);
+  const sb = dec(b.sizeUsdc);
+  const low = sa.lt(sb) ? a : b;
+  const both = formatAmount(Decimal.min(sa, sb).toDecimalPlaces(0).toString(), 0)?.text ?? "0";
+  const waiting = v.slice?.dir === "in" && !sa.eq(sb) ? v.slice.index : null;
+  return (
+    <p className="m-0 text-[12.5px] leading-normal font-medium text-ink-2">
+      {t("twoBoth", { size: both })}
+      {waiting === null ? null : ` ${t("twoWaiting", { index: waiting, venue: tv(low.venue) })}`}
+    </p>
   );
 }

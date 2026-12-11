@@ -273,6 +273,20 @@
           "balance": "Enough for both legs and fees",
           "fresh_price": "Both markets"
         }
+      },
+      "hedgeTwo": {
+        "api_key": "SoDEX and Ondo Perps keys",
+        "balance": "Balance on SoDEX Perps",
+        "fresh_price": "Prices updated recently",
+        "okDetail": {
+          "api_key": "Both active · Ondo Perps key linked to this SoDEX account",
+          "balance": "Enough for the SoDEX leg and fees",
+          "min_size": "Above both exchanges’ minimum order",
+          "fresh_price": "Both exchanges"
+        },
+        "failDetail": {
+          "api_key": "Check your DeskLabs key, and your Ondo Perps key linked to this SoDEX account"
+        }
       }
     },
     "backtest": {
@@ -3370,7 +3384,48 @@
     "hedge.agent.asOf",
     "hedge.agent.legs.liqLeft",
     "hedge.agent.legs.liqNote",
-    "hedge.agent.mismatch.readAt"
+    "hedge.agent.mismatch.readAt",
+    "hedge.form.two.market",
+    "hedge.form.two.pick",
+    "hedge.form.two.option",
+    "hedge.form.two.loading",
+    "hedge.form.two.failed",
+    "hedge.form.two.none",
+    "hedge.form.two.note",
+    "hedge.form.two.sideLater",
+    "hedge.form.two.last",
+    "hedge.form.two.lastMissing",
+    "hedge.form.two.higher",
+    "hedge.form.size.gap",
+    "hedge.form.size.retryNoteTwo",
+    "hedge.form.units.pct",
+    "hedge.form.labels.maxGapPct",
+    "hedge.form.labels.marketOndo",
+    "hedge.form.round.noteTwo",
+    "hedge.form.round.noteNoMarketsTwo",
+    "hedge.form.feeSodexLeg",
+    "hedge.form.ackTwo",
+    "createBot.beforeStart.hedgeTwo.api_key",
+    "createBot.beforeStart.hedgeTwo.balance",
+    "createBot.beforeStart.hedgeTwo.fresh_price",
+    "createBot.beforeStart.hedgeTwo.okDetail.api_key",
+    "createBot.beforeStart.hedgeTwo.okDetail.balance",
+    "createBot.beforeStart.hedgeTwo.okDetail.min_size",
+    "createBot.beforeStart.hedgeTwo.okDetail.fresh_price",
+    "createBot.beforeStart.hedgeTwo.failDetail.api_key",
+    "hedge.agent.sides.price",
+    "hedge.agent.kpi.usdcBoth",
+    "hedge.agent.legs.titleSlices",
+    "hedge.agent.legs.strip",
+    "hedge.agent.legs.flat",
+    "hedge.agent.legs.filledOf",
+    "hedge.agent.legs.cols.leg",
+    "hedge.agent.legs.cols.filled",
+    "hedge.agent.legs.twoBoth",
+    "hedge.agent.legs.twoWaiting",
+    "hedge.agent.venueDown",
+    "hedge.agent.gap.title",
+    "hedge.agent.gap.body"
   ],
   "beta": {
     "label": "Beta",
@@ -11783,7 +11838,9 @@
         "retries": "Fill retries per slice",
         "retriesUnit": "times",
         "wait": "Wait per try",
-        "retryNote": "If a slice is still not filled on both legs after {tries} tries, the bot cancels open orders on both legs and closes the part that filled, so both legs stay the same size."
+        "retryNote": "If a slice is still not filled on both legs after {tries} tries, the bot cancels open orders on both legs and closes the part that filled, so both legs stay the same size.",
+        "gap": "Max price gap",
+        "retryNoteTwo": "If a slice is still not filled on both legs after {tries} tries, the bot cancels open orders on both exchanges and closes the part that filled, so both legs stay the same size. If the two prices are more than {gap}% apart, the bot waits before the next slice."
       },
       "exits": {
         "title": "Exits",
@@ -11825,7 +11882,9 @@
         "note": "Fees from each market’s maker / taker rate: {rates} + builder fee {builder}. Slippage and funding are not included. Not a profit forecast.",
         "noteNoMarkets": "Fees from each market’s maker / taker rate + builder fee {builder}. Slippage and funding are not included. Not a profit forecast.",
         "noteOndo": "Fees from each market’s maker / taker rate: {rates}. DeskLabs builder fee: none. Slippage and funding are not included. Not a profit forecast.",
-        "noteNoMarketsOndo": "Fees from each market’s maker / taker rate. DeskLabs builder fee: none. Slippage and funding are not included. Not a profit forecast."
+        "noteNoMarketsOndo": "Fees from each market’s maker / taker rate. DeskLabs builder fee: none. Slippage and funding are not included. Not a profit forecast.",
+        "noteTwo": "Fees from each market’s maker / taker rate: {sodex} + builder fee {builder}, {ondo}. Price gaps, slippage and funding are not included. Not a profit forecast.",
+        "noteNoMarketsTwo": "Fees from each market’s maker / taker rate, plus builder fee {builder} on SoDEX only. Price gaps, slippage and funding are not included. Not a profit forecast."
       },
       "feeSides": "both legs",
       "ack": "I understand this bot opens real leveraged positions on my SoDEX mainnet account, a leg can lose more than the other gains when prices jump, and DeskLabs charges its builder fee on both legs.",
@@ -11847,7 +11906,9 @@
         "holdMaxMin": "Hold max",
         "maxLossUsdc": "Max loss",
         "targetVolumeUsdc": "Target volume",
-        "marginGuardPct": "Low margin guard"
+        "marginGuardPct": "Low margin guard",
+        "maxGapPct": "Max price gap",
+        "marketOndo": "Ondo Perps market"
       },
       "required": "Required.",
       "leverageMax": "Allowed up to {max}× on {market}.",
@@ -11856,8 +11917,24 @@
       "units": {
         "usdc": "USDC",
         "sec": "s",
-        "min": "min"
-      }
+        "min": "min",
+        "pct": "%"
+      },
+      "two": {
+        "market": "Market",
+        "pick": "Pick a market",
+        "option": "{market} · on both exchanges",
+        "loading": "Loading markets on both exchanges…",
+        "failed": "Markets not available right now. Try again in a moment.",
+        "none": "No market is listed on both SoDEX and Ondo Perps yet.",
+        "note": "Sides are picked again at the start of each round from live prices. DeskLabs never moves money between exchanges: fund each one yourself.",
+        "sideLater": "Picked at start",
+        "last": "Last {price}",
+        "lastMissing": "Last price: {missing}",
+        "higher": "higher by {bp} bp"
+      },
+      "feeSodexLeg": "SoDEX leg only",
+      "ackTwo": "I understand this bot opens real leveraged positions on two exchanges, a leg can lose more than the other gains when prices jump, and DeskLabs never moves money between them."
     },
     "agent": {
       "failed": "Couldn’t load this Hedge bot’s rounds. Try again in a moment.",
@@ -11877,7 +11954,8 @@
       "sides": {
         "funding": "sides follow funding",
         "random": "sides random each round",
-        "fixed": "sides fixed"
+        "fixed": "sides fixed",
+        "price": "sides follow price"
       },
       "long": "Long",
       "short": "Short",
@@ -11891,7 +11969,8 @@
         "netSub": "after fees and funding · max loss {maxLoss}",
         "cost": "Cost per 1M volume",
         "costSub": "USDC, measured",
-        "costGain": "USDC, measured (gain)"
+        "costGain": "USDC, measured (gain)",
+        "usdcBoth": "USDC, both exchanges"
       },
       "legs": {
         "title": "Round {round} · open legs",
@@ -11909,7 +11988,9 @@
           "tp": "Take profit",
           "funding": "Funding now",
           "liq": "To liquidation",
-          "upnl": "uPnL"
+          "upnl": "uPnL",
+          "leg": "Leg",
+          "filled": "Filled"
         },
         "note": "This round: long {long}, short {short}, because {why}. Combined uPnL {upnl}.",
         "because": {
@@ -11922,7 +12003,13 @@
           "price_tie": "both exchanges had the same price and the bot picked at random"
         },
         "liqLeft": "{pct}% left",
-        "liqNote": "To liquidation: how much of the distance to the liquidation price at entry is still left (100% = as at entry). The low margin guard closes both legs at {guard}%."
+        "liqNote": "To liquidation: how much of the distance to the liquidation price at entry is still left (100% = as at entry). The low margin guard closes both legs at {guard}%.",
+        "titleSlices": "Round {round} · slices",
+        "strip": "{filled} of {of} slices filled on both legs",
+        "flat": "—",
+        "filledOf": "{filled} / {size}",
+        "twoBoth": "Both legs: {size} USDC.",
+        "twoWaiting": "Slice {index} is waiting for {venue} to fill."
       },
       "why": {
         "funding_lower": "{market} funding lower",
@@ -11959,7 +12046,12 @@
       },
       "closesInRange": "closes in {low}–{high} min",
       "closesSoon": "closes any moment",
-      "asOf": "as of {time}"
+      "asOf": "as of {time}",
+      "venueDown": "One exchange didn’t answer for 30 s. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
+      "gap": {
+        "title": "Waiting: prices too far apart.",
+        "body": "SoDEX and Ondo Perps are {gap}% apart (limit {limit}%). Usually a stale price on one exchange. The next slice waits until they are closer."
+      }
     }
   }
 }

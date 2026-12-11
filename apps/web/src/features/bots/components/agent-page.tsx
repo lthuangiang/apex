@@ -342,8 +342,8 @@ export function AgentPage({ botId }: { botId?: string }) {
                 ) : (
                   <AskAboutThis context={{ kind: "bot", botId: b.id }} subtitle={b.name} />
                 )}
-                {/* Nhãn sàn chỉ cho bot Ondo (bản phác ondo-team 04); bot SoDEX giữ như cũ. */}
-                {b.venue === "ondo" ? <VenueChip venue={b.venue} /> : null}
+                {/* Nhãn sàn cho bot Ondo (bản phác ondo-team 04) và bot `multi` (hai nhãn, hedge màn D); bot SoDEX giữ như cũ. */}
+                {b.venue === "sodex" ? null : <VenueChip venue={b.venue} />}
               </h2>
               <span className="text-[13px] text-ink-2">
                 {botMarket(b, names, tf("multiMarket"))} · {tf(`strategies.${b.strategy}.name`)}

@@ -27,6 +27,7 @@ vi.mock("@/lib/api", () => ({
 }));
 
 const VIEW: HedgeView = {
+  mode: "one_exchange",
   phase: "holding",
   round: 12,
   sides: "funding",
@@ -34,6 +35,8 @@ const VIEW: HedgeView = {
   longMarket: "ETH-USD",
   slice: null,
   slicesPlanned: 10,
+  sizeUsdc: "2000",
+  gap: null,
   holdStartedAt: "2026-12-10T10:00:00.000Z",
   holdUntil: "2026-12-10T10:13:00.000Z",
   holdMinMin: 13,
@@ -43,6 +46,7 @@ const VIEW: HedgeView = {
   legs: [
     {
       market: "BTC-USD",
+      venue: "sodex",
       side: "short",
       sizeUsdc: "2000",
       entry: "91240",
@@ -55,6 +59,7 @@ const VIEW: HedgeView = {
     },
     {
       market: "ETH-USD",
+      venue: "sodex",
       side: "long",
       sizeUsdc: "2000",
       entry: "1467.65",
@@ -250,5 +255,130 @@ describe("pause states (screen E)", () => {
     wrap(<HedgeAgent bot={paused} serverTime="2026-12-10T10:04:00.000Z" />);
     await screen.findByRole("alert");
     expect(screen.getAllByText(/as of 17:03/).length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+// H6e (#730, bản phác màn D, E): bot `two_exchanges` (SoDEX × Ondo Perps), hai leg cùng tài sản gọi theo sàn.
+const ETH_LEG = (() => {
+  const l = VIEW.legs[1];
+  if (l === undefined) throw new Error("fixture");
+  return l;
+})();
+const TWO: HedgeView = {
+  ...VIEW,
+  mode: "two_exchanges",
+  phase: "entering",
+  round: 7,
+  sidesWhy: "price_higher",
+  longMarket: "ETH-USD.P",
+  slice: { dir: "in", index: 7, of: 10, tries: 2, maxTries: 3 },
+  holdStartedAt: null,
+  holdUntil: null,
+  gap: { pct: "0.12", limitPct: "0.30", waiting: false },
+  legs: [
+    {
+      ...ETH_LEG,
+      market: "ETH-USD",
+      venue: "sodex",
+      side: "short",
+      sizeUsdc: "1400",
+      entry: "1467.8",
+      fundingRate: null,
+    },
+    {
+      ...ETH_LEG,
+      market: "ETH-USD.P",
+      venue: "ondo",
+      side: "long",
+      sizeUsdc: "1200",
+      entry: "1467.65",
+      fundingRate: null,
+      liquidationRoomPct: null,
+    },
+  ],
+  rounds: [
+    { ...VIEW.rounds[0], round: 6, long: "ETH-USD.P", short: "ETH-USD", why: "price_higher" },
+  ] as HedgeView["rounds"],
+};
+
+describe("Hedge Trading Agent, Two exchanges (screen D)", () => {
+  it("names legs by exchange, shows slice progress, filled / size and which exchange a slice waits for", async () => {
+    page.view = TWO;
+    wrap(
+      <>
+        <HedgeSubline bot={bot()} serverTime="2026-12-10T10:04:00.000Z" />
+        <HedgeAgent bot={bot()} serverTime="2026-12-10T10:04:00.000Z" />
+      </>,
+    );
+    expect(await screen.findByTestId("hedge-subline")).toHaveTextContent(
+      "Round 7 · entering slices · sides follow price",
+    );
+    expect(screen.getByText("USDC, both exchanges")).toBeInTheDocument();
+    const legs = screen.getByRole("region", { name: "Round 7 · slices" });
+    expect(within(legs).getByText("Slice 7 of 10 · try 2 of 3")).toBeInTheDocument();
+    const strip = within(legs).getByRole("list", { name: "6 of 10 slices filled on both legs" });
+    expect(within(strip).getAllByRole("listitem")).toHaveLength(10);
+    const sodex = within(legs).getByRole("row", { name: /SoDEX/ });
+    expect(sodex).toHaveTextContent("Short");
+    expect(sodex).toHaveTextContent("1,400 / 2,000");
+    const ondo = within(legs).getByRole("row", { name: /Ondo Perps/ });
+    expect(ondo).toHaveTextContent("Long");
+    expect(ondo).toHaveTextContent("1,200 / 2,000");
+    expect(ondo).toHaveTextContent("Not available");
+    expect(
+      within(legs).getByText("Both legs: 1,200 USDC. Slice 7 is waiting for Ondo Perps to fill."),
+    ).toBeInTheDocument();
+    // Không có cột funding: Two exchanges chọn chiều theo giá.
+    expect(within(legs).queryByText("Funding now")).toBeNull();
+    const rounds = screen.getByRole("region", { name: "Rounds" });
+    expect(within(rounds).getByText("Short where price was higher")).toBeInTheDocument();
+    expect(within(rounds).getByText("Ondo Perps")).toBeInTheDocument();
+  });
+
+  it("waits while prices are too far apart, still running (screen E)", async () => {
+    page.view = { ...TWO, gap: { pct: "0.42", limitPct: "0.30", waiting: true } };
+    wrap(<HedgeAgent bot={bot()} serverTime="2026-12-10T10:04:00.000Z" />);
+    const status = await screen.findByText("Waiting: prices too far apart.");
+    expect(status.parentElement).toHaveTextContent(
+      "SoDEX and Ondo Perps are 0.42% apart (limit 0.30%). Usually a stale price on one exchange.",
+    );
+  });
+
+  it("one exchange not responding explains what stays on the books (screen E)", async () => {
+    page.view = TWO;
+    wrap(
+      <HedgeAgent
+        bot={bot({ state: "paused", reasonCode: "HEDGE_VENUE_DOWN" })}
+        serverTime="2026-12-10T10:04:00.000Z"
+      />,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "One exchange didn’t answer for 30 s. No new slices. Open legs keep their stop loss and take profit on each exchange. The bot resumes when you press Resume.",
+    );
+  });
+
+  it("legs don’t match names each exchange (screen E)", async () => {
+    page.view = {
+      ...TWO,
+      legs: [
+        {
+          ...TWO.legs[0],
+          real: { side: "short", sizeUsdc: "1400", at: "2026-12-10T10:03:10.000Z" },
+        },
+        {
+          ...TWO.legs[1],
+          real: { side: "long", sizeUsdc: "1200", at: "2026-12-10T10:03:12.000Z" },
+        },
+      ] as HedgeView["legs"],
+    };
+    wrap(
+      <HedgeAgent
+        bot={bot({ state: "paused", reasonCode: "HEDGE_LEGS_MISMATCH" })}
+        serverTime="2026-12-10T10:04:00.000Z"
+      />,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "SoDEX shows 1,400 short, Ondo Perps 1,200 long.",
+    );
   });
 });

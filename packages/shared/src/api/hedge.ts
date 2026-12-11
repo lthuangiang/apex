@@ -79,6 +79,8 @@ export const HEDGE_SIDE_WHY = [
 
 export const hedgeLegViewSchema = z.object({
   market: z.string(),
+  /** Sàn của leg: `one_exchange` cả hai leg cùng sàn; `two_exchanges` leg A SoDEX, leg B Ondo Perps (H6e #730). */
+  venue: z.enum(["sodex", "ondo"]),
   /** null khi leg đang phẳng. */
   side: z.enum(["long", "short"]).nullable(),
   /** Giá trị vị thế theo giá vào (USDC, |khối lượng| × giá vào trung bình). "0" khi phẳng. */
@@ -125,6 +127,8 @@ export const hedgeRoundViewSchema = z.object({
 export type HedgeRoundView = z.infer<typeof hedgeRoundViewSchema>;
 
 export const hedgeViewSchema = z.object({
+  /** Chế độ của config (`two_exchanges`: màn D, H6e #730). */
+  mode: z.enum(["one_exchange", "two_exchanges"]),
   phase: z.enum(HEDGE_PHASES),
   /** Vòng hiện tại (0 = chưa vòng nào). */
   round: z.number().int().nonnegative(),
@@ -144,6 +148,20 @@ export const hedgeViewSchema = z.object({
     })
     .nullable(),
   slicesPlanned: z.number().int().nonnegative(),
+  /** Size mỗi leg của config (USDC): cột "Filled x / size" của màn D. */
+  sizeUsdc: decimalStringSchema,
+  /**
+   * Chỉ `two_exchanges` (null ở `one_exchange`): giá hai sàn lệch nhau bao nhiêu % (|SoDEX − Ondo| / giá nhỏ hơn, giá engine
+   * đọc gần nhất), giới hạn `maxGapPct` của config, và engine có đang chờ vì lệch quá giới hạn không (màn E "Waiting: prices
+   * too far apart.", bot vẫn running).
+   */
+  gap: z
+    .object({
+      pct: decimalStringSchema.nullable(),
+      limitPct: decimalStringSchema,
+      waiting: z.boolean(),
+    })
+    .nullable(),
   /** Giữ vòng: lúc bắt đầu giữ và lúc sẽ đóng (ISO); null ngoài lúc giữ. */
   holdStartedAt: z.string().nullable(),
   holdUntil: z.string().nullable(),
@@ -178,3 +196,29 @@ export type HedgeView = z.infer<typeof hedgeViewSchema>;
 /** `view` null khi bot chưa có state engine (chưa chạy lần nào). */
 export const hedgeViewResponseSchema = z.object({ view: hedgeViewSchema.nullable() });
 export type HedgeViewResponse = z.infer<typeof hedgeViewResponseSchema>;
+
+// Market cho Hedge `two_exchanges` (màn B, H6e #730): `GET /api/v1/team/hedge/two-markets`. Chỉ tài sản niêm yết trên cả
+// SoDEX và Ondo Perps (`hedgePairMarkets`, DEC-439 Q1), kèm phí / đòn bẩy / funding của từng sàn và giá gần nhất của từng
+// sàn. Chỉ role team khi `HEDGE_ENABLED` và `ONDO_ENABLED` bật; ngoài ra 404. Thiếu giá thì null ("Not available").
+
+export const hedgeLastPriceSchema = z.object({
+  price: decimalStringSchema,
+  /** Lúc của giá (ISO). */
+  at: z.string(),
+});
+
+export const hedgeTwoMarketSchema = z.object({
+  /** `BASE-QUOTE` chung (ví dụ "ETH-USD"). */
+  asset: z.string(),
+  sodex: hedgeMarketSchema,
+  ondo: hedgeMarketSchema,
+  sodexLast: hedgeLastPriceSchema.nullable(),
+  ondoLast: hedgeLastPriceSchema.nullable(),
+});
+export type HedgeTwoMarket = z.infer<typeof hedgeTwoMarketSchema>;
+
+export const hedgeTwoMarketsSchema = z.object({
+  markets: z.array(hedgeTwoMarketSchema),
+  asOf: z.string(),
+});
+export type HedgeTwoMarkets = z.infer<typeof hedgeTwoMarketsSchema>;

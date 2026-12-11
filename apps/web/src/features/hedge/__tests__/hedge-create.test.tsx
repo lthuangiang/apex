@@ -31,7 +31,11 @@ const page = vi.hoisted(
 );
 
 vi.mock("@/lib/markets", () => ({
-  useMarketNames: () => ({ asset: (a: string) => a, market: (m: string) => m }),
+  useMarketNames: () => ({
+    asset: (a: string) => a,
+    market: (m: string) => m,
+    priceDigits: () => 2,
+  }),
 }));
 vi.mock("@/components/workspace-shell", () => ({
   WorkspaceShell: ({ children }: { children: ReactNode }) => <main>{children}</main>,
@@ -58,6 +62,7 @@ vi.mock("@/lib/api", () => ({
   api: (method: string, path: string, _schema: unknown, opts?: { body?: unknown }) => {
     page.calls.push({ method, path, body: opts?.body });
     if (path === "/api/v1/team/hedge/pairs?venue=ondo") return Promise.resolve(page.ondoPairs);
+    if (path === "/api/v1/team/hedge/two-markets") return Promise.resolve(TWO_MARKETS);
     if (path.startsWith("/api/v1/team/hedge/pairs")) return Promise.resolve(page.pairs);
     if (path === "/api/v1/team/venues/ondo/key")
       return Promise.resolve({
@@ -92,6 +97,32 @@ const PAIRS = {
   pairs: [
     { marketA: "BTC-USD", marketB: "ETH-USD", together: "0.91", correlation: "0.88", hours: 700 },
     { marketA: "XAG-USD", marketB: "XAU-USD", together: "0.84", correlation: "0.8", hours: 700 },
+  ],
+};
+
+// H6e (#730): market Two exchanges; giá SoDEX cao hơn Ondo 0.6 bp → Short SoDEX, Long Ondo Perps.
+const TWO_MARKETS = {
+  asOf: "2026-12-10T00:00:00.000Z",
+  markets: [
+    {
+      asset: "ETH-USD",
+      sodex: {
+        market: "ETH-USD",
+        fundingRate: null,
+        makerFee: "0.00012",
+        takerFee: "0.0004",
+        maxLeverage: 50,
+      },
+      ondo: {
+        market: "ETH-USD.P",
+        fundingRate: null,
+        makerFee: "0.00019",
+        takerFee: "0.000475",
+        maxLeverage: 10,
+      },
+      sodexLast: { price: "1467.35", at: "2026-12-10T00:00:00.000Z" },
+      ondoLast: { price: "1467.26", at: "2026-12-10T00:00:00.000Z" },
+    },
   ],
 };
 
@@ -269,5 +300,67 @@ describe("Hedge on Ondo Perps (#734)", () => {
     await screen.findByText("Moved together 91% of the time · last 30 days, 1h candles");
     expect(screen.getByRole("radio", { name: "Ondo Perps" })).toBeDisabled();
     expect(screen.getByText("Ondo Perps: coming soon")).toBeInTheDocument();
+  });
+
+  it("Two exchanges: one market on both exchanges, sides by price, builder fee on the SoDEX leg only", async () => {
+    page.ondoTeam = true;
+    page.pairs = PAIRS;
+    const user = userEvent.setup();
+    wrap(<HedgeCreate />);
+    await screen.findByText("Moved together 91% of the time · last 30 days, 1h candles");
+    await user.click(screen.getByRole("radio", { name: /Two exchanges/ }));
+    expect(screen.getByRole("radio", { name: /Two exchanges/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    // No pair suggestions, exchange choice or sides in this mode.
+    expect(screen.queryByText("Suggested pairs")).toBeNull();
+    expect(screen.queryByRole("radio", { name: "Follow funding" })).toBeNull();
+    const market = await screen.findByRole("combobox", { name: "Market" });
+    await user.selectOptions(market, "ETH-USD");
+    const sodex = screen.getByText("SoDEX", { selector: "span" }).closest("[data-venue]");
+    expect(sodex).toHaveAttribute("data-side", "short");
+    expect(sodex).toHaveTextContent("Last 1,467.35 · higher by 0.6 bp");
+    expect(
+      screen.getByText("Ondo Perps", { selector: "span" }).closest("[data-venue]"),
+    ).toHaveAttribute("data-side", "long");
+    expect(await screen.findByText("••ab12")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: /Max price gap/ })).toHaveValue("0.30");
+    await user.type(screen.getByRole("textbox", { name: /Size per leg/ }), "2000");
+    await user.type(screen.getByRole("textbox", { name: /Slice size/ }), "200");
+    await user.type(screen.getByRole("textbox", { name: /Max loss/ }), "50");
+    const round = screen.getByRole("region", { name: "One round" });
+    // 2,000 × 2 × (0.012% + 0.01%) + 2,000 × 2 × 0.019% = 0.88 + 0.76.
+    expect(within(round).getByText("1.64 USDC")).toBeInTheDocument();
+    expect(
+      within(round).getByText(
+        /SoDEX 0\.012% \/ 0\.04% \+ builder fee 0\.01%, Ondo Perps 0\.019% \/ 0\.0475%/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/never moves money between them/)).toBeInTheDocument();
+    await vi.waitFor(
+      () => {
+        const dry = page.calls.find((c) => c.path === "/api/v1/bots/checks");
+        expect(dry?.body).toEqual({
+          strategy: "hedge",
+          config: expect.objectContaining({
+            mode: "two_exchanges",
+            venue: "sodex",
+            marketA: "ETH-USD",
+            marketOndo: "ETH-USD.P",
+            maxGapPct: "0.30",
+          }) as unknown,
+        });
+        expect((dry?.body as { config: object }).config).not.toHaveProperty("marketB");
+      },
+      { timeout: 3000 },
+    );
+  });
+
+  it("keeps Two exchanges locked when Ondo is off for the team", async () => {
+    page.pairs = PAIRS;
+    wrap(<HedgeCreate />);
+    await screen.findByText("Moved together 91% of the time · last 30 days, 1h candles");
+    expect(screen.getByRole("radio", { name: /Two exchanges/ })).toBeDisabled();
   });
 });

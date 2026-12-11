@@ -4,8 +4,10 @@ import {
   dec,
   ErrorCode,
   type HedgeMarket,
+  hedgePairMarkets,
   type HedgePair,
   type HedgePairs,
+  type HedgeTwoMarkets,
   type MdInstrumentValue,
 } from "@drift/shared";
 import type { SodexRestClient } from "@drift/sodex";
@@ -31,11 +33,14 @@ export interface HedgePairsDeps {
   enabled: () => boolean;
   now: () => Date;
   rest: Pick<SodexRestClient, "getPerpsSymbols" | "getMarkPrices">;
+  /** Giá gần nhất của market SoDEX (Redis `md:last:<market>`), cho `two-markets` (H6e #730). */
+  lastPrice?: (market: string) => Promise<{ price: string; at: number } | null>;
   /** #734: market Ondo do marketdata ghi Redis. Thiếu hoặc `enabled()` sai = `venue=ondo` 404. */
   ondo?: {
     enabled: () => boolean;
     markets: () => Promise<string[]>;
     instrument: (market: string) => Promise<MdInstrumentValue | null>;
+    lastPrice?: (market: string) => Promise<{ price: string; at: number } | null>;
   };
 }
 
@@ -341,6 +346,62 @@ export async function hedgeOndoMarkets(
   };
 }
 
+/**
+ * Market cho Hedge `two_exchanges` (màn B, H6e #730): Perps SoDEX đang TRADING ghép với market Ondo đang mở theo base asset
+ * (`hedgePairMarkets`, DEC-439 Q1), kèm phí / đòn bẩy / funding của từng sàn (như `venue=sodex` và `venue=ondo`) và giá
+ * gần nhất của từng sàn. Giá lỗi / thiếu thì null; không làm hỏng request.
+ */
+export async function hedgeTwoMarkets(deps: HedgePairsDeps): Promise<HedgeTwoMarkets> {
+  const ondo = deps.ondo;
+  if (ondo === undefined) return { markets: [], asOf: deps.now().toISOString() };
+  const now = deps.now().getTime();
+  const [symbols, funding, onMarkets] = await Promise.all([
+    deps.rest.getPerpsSymbols(),
+    currentFunding(deps, now),
+    hedgeOndoMarkets(ondo, deps.now()),
+  ]);
+  const sodex = new Map(
+    symbols
+      .filter((s) => s.status === "TRADING")
+      .map((s) => [
+        s.name,
+        {
+          market: s.name,
+          fundingRate: funding.get(s.name) ?? null,
+          makerFee: s.makerFee ?? null,
+          takerFee: s.takerFee ?? null,
+          maxLeverage: s.maxLeverage,
+        } satisfies HedgeMarket,
+      ]),
+  );
+  const ondoBy = new Map(onMarkets.markets.map((m) => [m.market, m]));
+  const last = async (
+    read: ((m: string) => Promise<{ price: string; at: number } | null>) | undefined,
+    market: string,
+  ) => {
+    const v = read === undefined ? null : await read(market).catch(() => null);
+    return v === null ? null : { price: v.price, at: new Date(v.at).toISOString() };
+  };
+  const pairs = hedgePairMarkets([...sodex.keys()], [...ondoBy.keys()]);
+  const markets = await Promise.all(
+    pairs.flatMap((p) => {
+      const s = sodex.get(p.sodex);
+      const o = ondoBy.get(p.ondo);
+      if (s === undefined || o === undefined) return [];
+      return [
+        (async () => ({
+          asset: p.asset,
+          sodex: s,
+          ondo: o,
+          sodexLast: await last(deps.lastPrice, p.sodex),
+          ondoLast: await last(ondo.lastPrice, p.ondo),
+        }))(),
+      ];
+    }),
+  );
+  return { markets, asOf: new Date(now).toISOString() };
+}
+
 export function registerHedgePairRoutes(app: FastifyInstance, deps: HedgePairsDeps): void {
   app.get("/api/v1/team/hedge/pairs", async (request) => {
     if (!deps.enabled()) throw new AppError(ErrorCode.notFound, "Not found.");
@@ -353,5 +414,14 @@ export function registerHedgePairRoutes(app: FastifyInstance, deps: HedgePairsDe
       return hedgeOndoMarkets(deps.ondo, deps.now());
     }
     return hedgePairs(deps);
+  });
+  // H6e (#730): market Two exchanges. Cần cả Hedge và Ondo bật (bot `multi`, DEC-439 mục 5).
+  app.get("/api/v1/team/hedge/two-markets", async (request) => {
+    if (!deps.enabled() || deps.ondo?.enabled() !== true)
+      throw new AppError(ErrorCode.notFound, "Not found.");
+    const auth = requireAuth(request);
+    if (!(await isTeamUser(deps.db, auth.userId)))
+      throw new AppError(ErrorCode.notFound, "Not found.");
+    return hedgeTwoMarkets(deps);
   });
 }

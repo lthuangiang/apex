@@ -26,7 +26,7 @@ import { feeLabels } from "@/lib/format";
 import { useMarketNames } from "@/lib/markets";
 import { ME_KEY, useBuilderFeeRate, useFeatures, useMe, useTwoFactorNeeded } from "@/lib/queries";
 
-import { useHedgePairs } from "../api";
+import { useHedgePairs, useHedgeTwoMarkets } from "../api";
 import {
   emptyHedgeValues,
   firstErrors,
@@ -38,6 +38,7 @@ import {
 
 import { HedgeFields, shortName, useHedgeParseText } from "./hedge-fields";
 import { HedgeLegs, HedgeOneRound } from "./hedge-side";
+import { twoMarketOf } from "./hedge-two";
 
 // Tạo bot Hedge (S14, DEC-433; bản phác docs/mockups/hedge màn C và phần chung của màn B), chỉ role team. Cột trái: Mode,
 // Size and slices, Exits. Cột phải: Legs, One round, Before it starts. Checks chạy trên form chưa lưu (dry run như Create
@@ -81,11 +82,15 @@ export function HedgeCreate({
   );
   // Ondo Perps (#734, DEC-438): chỉ khi team bật `ondoTeam` (ONDO_ENABLED); draft Ondo đã lưu thì luôn hiện. Bot Ondo dùng key
   // Ondo của team, không builder fee (DEC-421 mục 5).
-  const ondo = values.venue === "ondo";
-  const ondoAvailable = features.data?.ondoTeam === true || ondo;
-  const ondoKey = useOndoMainnetKey(ondo);
+  // Two exchanges (H6e #730, DEC-439): bot `multi` (SoDEX × Ondo), cũng cần `ondoTeam` và key Ondo đã ghim vào account SoDEX.
+  const two = values.mode === "two_exchanges";
+  const ondo = !two && values.venue === "ondo";
+  const ondoAvailable = features.data?.ondoTeam === true || ondo || two;
+  const ondoKey = useOndoMainnetKey(ondo || two);
   const builderRate = ondo ? 0 : sodexRate;
   const engine = ondo ? tv("ondo") : t("engine");
+  const twoMarkets = useHedgeTwoMarkets(two);
+  const twoPicked = two ? twoMarketOf(twoMarkets.data, values.marketA) : null;
   const [botId, setBotId] = useState<string | null>(draft?.id ?? null);
   const [dirty, setDirty] = useState(draft === undefined);
   const [touched, setTouched] = useState(false);
@@ -95,9 +100,13 @@ export function HedgeCreate({
   const [started, setStarted] = useState(false);
   const [savedNow, setSavedNow] = useState(false);
   const saveKey = useRef(crypto.randomUUID());
-  const pairs = useHedgePairs(values.venue);
+  const pairs = useHedgePairs(values.venue, !two);
   const parseText = useHedgeParseText();
-  const markets = pairs.data?.markets;
+  const markets = two
+    ? twoPicked === null
+      ? undefined
+      : [twoPicked.sodex, twoPicked.ondo]
+    : pairs.data?.markets;
 
   const update = (patch: Partial<HedgeFormValues>) => {
     setValues((v) => ({ ...v, ...patch }));
@@ -107,11 +116,14 @@ export function HedgeCreate({
     setLevAck(false);
   };
 
-  const parsed = parseHedge(values, parseText, pairs.data?.markets);
+  const parsed = parseHedge(values, parseText, markets);
   const config = hedgeToConfig(values);
   const defaultName = t("defaultName", {
-    pair:
-      values.marketA === "" || values.marketB === ""
+    pair: two
+      ? values.marketA === ""
+        ? t("dash")
+        : names.market(values.marketA)
+      : values.marketA === "" || values.marketB === ""
         ? t("dash")
         : `${shortName(names.market(values.marketA))} / ${shortName(names.market(values.marketB))}`,
   });
@@ -204,9 +216,11 @@ export function HedgeCreate({
   const invalid = parsed.ok ? [] : HEDGE_INPUT_KEYS.filter((k) => parsed.errors[k] !== undefined);
   // Nhãn check như trong danh sách (bản riêng của Hedge nếu có, `createBot.beforeStart.hedge.*`).
   const checkLabel = (k: string) =>
-    tb.has(`beforeStart.hedge.${k}`)
-      ? tb(`beforeStart.hedge.${k}`, { engine })
-      : tb(`beforeStart.${k}`, { engine });
+    two && tb.has(`beforeStart.hedgeTwo.${k}`)
+      ? tb(`beforeStart.hedgeTwo.${k}`, { engine })
+      : tb.has(`beforeStart.hedge.${k}`)
+        ? tb(`beforeStart.hedge.${k}`, { engine })
+        : tb(`beforeStart.${k}`, { engine });
   const missing: { label: string; target: string }[] = [
     ...invalid.map((k) => ({
       label: tb("beforeStart.missing.field", { field: label(k) }),
@@ -286,8 +300,9 @@ export function HedgeCreate({
               disabled={started}
               setupLocked={botId !== null}
               ondoAvailable={ondoAvailable}
+              two={{ data: twoMarkets.data, state: twoMarkets.status }}
               ondoKey={
-                ondo
+                ondo || two
                   ? {
                       last4: ondoKey.key?.last4 ?? null,
                       missing: ondoKey.query.isSuccess && ondoKey.key === null,
@@ -297,12 +312,14 @@ export function HedgeCreate({
             />
           </div>
           <div className="flex min-w-0 flex-[1_1_340px] flex-col gap-[18px]">
-            <HedgeLegs values={values} markets={markets} />
+            {/* Two exchanges: hai leg nằm ngay dưới ô Market (màn B), không có thẻ Legs riêng. */}
+            {two ? null : <HedgeLegs values={values} markets={markets} />}
             <HedgeOneRound
               values={values}
               markets={markets}
               builderRate={builderRate}
               venue={values.venue}
+              two={twoPicked}
             />
             <section
               aria-labelledby="hedge-before"
@@ -343,8 +360,8 @@ export function HedgeCreate({
                     <CheckList
                       checks={checks.data}
                       engine={engine}
-                      venue={values.venue}
-                      variant="hedge"
+                      venue={ondo ? "ondo" : "sodex"}
+                      variant={two ? "hedgeTwo" : "hedge"}
                     />
                   )}
                   <p className="m-0 rounded-[14px] bg-surface-2 px-3.5 py-3 text-[13px] leading-normal text-ink-2 tabular-nums">
@@ -352,7 +369,8 @@ export function HedgeCreate({
                     {ondo
                       ? tb("beforeStart.ondo.fee")
                       : tb("beforeStart.fee", {
-                          fee: t("feeSides"),
+                          // Two exchanges: builder fee chỉ ở leg SoDEX (DEC-439 mục 5).
+                          fee: two ? t("feeSodexLeg") : t("feeSides"),
                           rate: feeLabels(builderRate).pct,
                         })}
                   </p>
@@ -397,7 +415,7 @@ export function HedgeCreate({
                         setAck(!ack);
                       }}
                     />
-                    <span>{ondo ? t("ackOndo") : t("ack")}</span>
+                    <span>{two ? t("ackTwo") : ondo ? t("ackOndo") : t("ack")}</span>
                   </label>
                   {twoFactorNeeded ? (
                     <div id="hedge-2fa">

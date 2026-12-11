@@ -20,6 +20,8 @@ export interface HedgeFormValues {
   venue: "sodex" | "ondo";
   marketA: string;
   marketB: string;
+  /** Chỉ `two_exchanges`: market Ondo của cùng tài sản với `marketA` (DEC-439). */
+  marketOndo: string;
   sides: HedgeSides;
   sizeUsdc: string;
   sliceUsdc: string;
@@ -33,6 +35,8 @@ export interface HedgeFormValues {
   maxLossUsdc: string;
   targetVolumeUsdc: string;
   marginGuardPct: string;
+  /** Chỉ `two_exchanges`: lệch giá tối đa giữa hai sàn (%) trước phần sau. */
+  maxGapPct: string;
 }
 
 /** Ô người dùng gõ (thứ tự để kể tên ô còn thiếu). */
@@ -44,6 +48,7 @@ export const HEDGE_INPUT_KEYS = [
   "leverage",
   "fillRetries",
   "retryWaitSec",
+  "maxGapPct",
   "slPct",
   "tpPct",
   "holdMinMin",
@@ -61,6 +66,7 @@ export function emptyHedgeValues(): HedgeFormValues {
     venue: "sodex",
     marketA: "",
     marketB: "",
+    marketOndo: "",
     sides: "funding",
     sizeUsdc: "",
     sliceUsdc: "",
@@ -74,6 +80,7 @@ export function emptyHedgeValues(): HedgeFormValues {
     maxLossUsdc: "",
     targetVolumeUsdc: "",
     marginGuardPct: HEDGE_LIMITS.marginGuardPct.default,
+    maxGapPct: HEDGE_LIMITS.maxGapPct.default,
   };
 }
 
@@ -89,11 +96,13 @@ const int = (v: string) => {
 /** Config gửi api. Ô tuỳ chọn để trống thì bỏ khỏi config (Target volume trống = chạy tới khi dừng). */
 export function hedgeToConfig(v: HedgeFormValues): Record<string, unknown> {
   const target = clean(v.targetVolumeUsdc);
+  const two = v.mode === "two_exchanges";
   return {
     mode: v.mode,
-    venue: v.venue,
+    // `two_exchanges` luôn SoDEX × Ondo: `venue` của config là sàn của leg A (SoDEX), không có market B; chiều theo giá.
+    venue: two ? "sodex" : v.venue,
     marketA: v.marketA,
-    marketB: v.marketB,
+    ...(two ? { marketOndo: v.marketOndo, maxGapPct: clean(v.maxGapPct) } : { marketB: v.marketB }),
     sides: v.sides,
     sizeUsdc: clean(v.sizeUsdc),
     sliceUsdc: clean(v.sliceUsdc),
@@ -122,6 +131,7 @@ export function hedgeFromConfig(config: Record<string, unknown>): HedgeFormValue
     venue: config.venue === "ondo" ? "ondo" : "sodex",
     marketA: str("marketA"),
     marketB: str("marketB"),
+    marketOndo: str("marketOndo"),
     sides:
       config.sides === "random" || config.sides === "fixed" || config.sides === "funding"
         ? config.sides
@@ -138,6 +148,7 @@ export function hedgeFromConfig(config: Record<string, unknown>): HedgeFormValue
     maxLossUsdc: str("maxLossUsdc"),
     targetVolumeUsdc: typeof config.targetVolumeUsdc === "string" ? config.targetVolumeUsdc : "",
     marginGuardPct: str("marginGuardPct"),
+    maxGapPct: str("maxGapPct"),
   };
 }
 
@@ -165,7 +176,7 @@ export function parseHedge(
   // Đòn bẩy ≤ min(maxLeverage) của hai leg (market không trả mức tối đa thì bỏ qua market đó).
   const lev = int(v.leverage);
   if (Number.isFinite(lev)) {
-    const caps = [v.marketA, v.marketB]
+    const caps = (v.mode === "two_exchanges" ? [v.marketA, v.marketOndo] : [v.marketA, v.marketB])
       .map((m) => markets?.find((x) => x.market === m))
       .filter((m): m is HedgeMarket => m?.maxLeverage != null)
       .sort((x, y) => (x.maxLeverage ?? 0) - (y.maxLeverage ?? 0));
@@ -179,9 +190,15 @@ export function parseHedge(
     const k = String(i.path[0] ?? "");
     if (k !== "" && errors[k] === undefined) errors[k] = i.message;
   }
-  // `superRefine` của schema chỉ chạy khi các field khác hợp lệ: báo ngay Market B còn trống.
+  // `superRefine` của schema chỉ chạy khi các field khác hợp lệ: báo ngay market còn trống.
   if (v.mode === "one_exchange" && v.marketB === "" && errors.marketB === undefined)
     errors.marketB = text.required;
+  // Two exchanges: một ô Market (tài sản chung); lỗi `marketOndo` của schema hiện ở ô đó.
+  if (v.mode === "two_exchanges") {
+    if (v.marketA === "") errors.marketA ??= text.required;
+    else if (errors.marketOndo !== undefined) errors.marketA ??= errors.marketOndo;
+    delete errors.marketOndo;
+  }
   return { ok: false, errors };
 }
 
@@ -214,17 +231,19 @@ export function oneRound(
     Pick<HedgeMarket, "makerFee" | "takerFee"> | null,
     Pick<HedgeMarket, "makerFee" | "takerFee"> | null,
   ],
-  builderRate: number,
+  /** Builder fee: một mức cho cả hai leg, hoặc theo leg (Two exchanges: chỉ leg SoDEX có builder fee, DEC-439 mục 5). */
+  builderRate: number | readonly [number, number],
 ): OneRound | null {
   const size = clean(v.sizeUsdc);
   if (!DECIMAL_STRING_PATTERN.test(size) || dec(size).lte(0)) return null;
   const perLeg = dec(size).mul(2);
-  const builder = feeRateToPercent(builderRate).div(100);
+  const rates = typeof builderRate === "number" ? [builderRate, builderRate] : builderRate;
   const fees = (k: "makerFee" | "takerFee"): string | null => {
     let sum = dec("0");
-    for (const leg of legs) {
+    for (const [i, leg] of legs.entries()) {
       const rate = leg?.[k] ?? null;
       if (rate === null) return null;
+      const builder = feeRateToPercent(rates[i] ?? 0).div(100);
       sum = sum.add(perLeg.mul(dec(rate).add(builder)));
     }
     return sum.toDecimalPlaces(2).toString();
@@ -284,4 +303,21 @@ export function firstErrors(fe: Record<string, string[]>): Partial<Record<string
   return Object.fromEntries(
     Object.entries(fe).flatMap(([k, v]) => (v[0] === undefined ? [] : [[k, v[0]]])),
   );
+}
+
+/**
+ * Chiều của vòng tới ở Two exchanges (DEC-439): Short ở sàn có giá cao hơn, Long ở sàn kia; giá bằng nhau hoặc thiếu giá thì
+ * chưa biết (engine bốc ngẫu nhiên lúc vào vòng). `bp` = chênh lệch theo giá thấp hơn, basis point, 1 chữ số lẻ.
+ */
+export function twoSides(
+  sodex: string | null,
+  ondo: string | null,
+): { short: "sodex" | "ondo"; bp: string } | null {
+  if (sodex === null || ondo === null) return null;
+  const a = dec(sodex);
+  const b = dec(ondo);
+  if (!a.gt(0) || !b.gt(0) || a.eq(b)) return null;
+  const low = a.lt(b) ? a : b;
+  const bp = a.sub(b).abs().div(low).mul(10_000).toDecimalPlaces(1).toFixed(1);
+  return { short: a.gt(b) ? "sodex" : "ondo", bp };
 }
