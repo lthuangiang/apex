@@ -4409,14 +4409,22 @@ export class Engine {
   async #stopGaveUp(r: Runner, detail: string): Promise<void> {
     if (r.stopGaveUp === true) return;
     r.stopGaveUp = true;
-    const ex = exchangeName(r.account);
+    // Bot `multi` (H6f #731): nêu cả hai sàn và market của từng leg, vì một trong hai sàn có thể là nơi chưa xác nhận được.
+    const legs =
+      r.legAccounts === undefined
+        ? [{ market: r.market, account: r.account }]
+        : Object.entries(r.legAccounts).map(([market, account]) => ({ market, account }));
+    const ex = [...new Set(legs.map((l) => exchangeName(l.account)))].join(" and ");
+    const where = legs
+      .map((l) => `${l.market} position on ${exchangeName(l.account)}`)
+      .join(" and ");
     await this.#fenced(r, async (tx) => {
       await tx.update(bots).set({ needsAttention: true }).where(eq(bots.id, r.botId));
       await tx.insert(botEvents).values({
         botId: r.botId,
         type: "error",
         decision: "Couldn't confirm the stop",
-        why: `DeskLabs couldn't confirm that this bot's orders and position on ${ex} are settled (${detail}). Check your open orders and ${r.market} position on ${ex}.`,
+        why: `DeskLabs couldn't confirm that this bot's orders and position on ${ex} are settled (${detail}). Check your open orders and ${where}.`,
         occurredAt: new Date(this.#d.now()),
       });
       await tx.insert(outbox).values(

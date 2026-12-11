@@ -1089,10 +1089,10 @@ function Row({
           <PaperChip short />
         </span>
       ) : null}
-      {/* Nhãn sàn chỉ cho bot Ondo (#678); bot SoDEX giữ như cũ. */}
-      {full?.venue === "ondo" ? (
+      {/* Nhãn sàn cho bot Ondo (#678) và bot Hedge hai sàn (H6f #731); bot SoDEX giữ như cũ. */}
+      {full != null && full.venue !== "sodex" ? (
         <span className="flex-none self-center">
-          <VenueChip venue="ondo" />
+          <VenueChip venue={full.venue} />
         </span>
       ) : null}
     </span>

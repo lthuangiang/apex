@@ -10,7 +10,7 @@ import {
 } from "@drift/db";
 import { applyReason, BotState, evaluateRisk, ReasonCode, valuePortfolio } from "@drift/shared";
 import type { SodexRestClient } from "@drift/sodex";
-import { and, eq, gte, inArray, isNull } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, ne } from "drizzle-orm";
 import { getAddress } from "viem";
 
 // Risk engine (DEC-41): mỗi phút ghi equity của từng account đang kết nối, rồi so với giới hạn. Vượt daily loss
@@ -82,10 +82,12 @@ export async function snapshotAndCheck(
         const list = await tx
           .select()
           .from(bots)
-          // Giới hạn rủi ro của tiền thật không áp cho bot paper (DEC-105).
+          // Giới hạn rủi ro của tiền thật không áp cho bot paper (DEC-105). Bot Hedge hai sàn (`multi`) bỏ qua giới hạn
+          // theo account, cả leg SoDEX (S14.1 mục 7, H6f #731): giới hạn mức bot đã bao cả hai leg.
           .where(
             and(
               eq(bots.sodexAccountId, a.id),
+              ne(bots.venue, "multi"),
               eq(bots.mode, "live"),
               inArray(bots.state, [...ACTIVE]),
             ),

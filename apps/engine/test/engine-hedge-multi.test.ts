@@ -20,7 +20,7 @@ import { Redis } from "ioredis";
 import { GenericContainer, type StartedTestContainer } from "testcontainers";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { Engine, type OndoMarketReader } from "../src/engine";
+import { Engine, STOP_GIVE_UP_MS, type OndoMarketReader } from "../src/engine";
 import type {
   AccountRef,
   CancelMarketResult,
@@ -723,6 +723,33 @@ describe("Hedge two_exchanges scenarios (#731)", () => {
       }
       await e.stop();
     }
+  });
+
+  it("Stop that can't read Ondo gives up after STOP_GIVE_UP_MS without closing either leg and names both exchanges", async () => {
+    const { sodex, ondo, e, botId, sliceA } = await entered();
+    sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
+    ondo.positionsError = new Error("ETIMEDOUT");
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    for (let i = 0; i < 4; i += 1) {
+      clock += 6_000;
+      await e.tick();
+    }
+    expect((await botOf(botId))?.state).toBe("stopping");
+    clock += STOP_GIVE_UP_MS;
+    for (let i = 0; i < 4 && (await botOf(botId))?.state === "stopping"; i += 1) {
+      clock += 6_000;
+      await e.tick();
+    }
+    const b = await botOf(botId);
+    expect(b?.state).toBe("stopped");
+    expect(b?.needsAttention).toBe(true);
+    // Không đóng mù một leg khi leg kia không đọc được (S14.1 mục 3.3).
+    expect(mine(sodex, botId).filter((o) => o.tag === "close")).toEqual([]);
+    expect(mine(ondo, botId).filter((o) => o.tag === "close")).toEqual([]);
+    expect(await decisions(botId)).toContainEqual(
+      `Couldn't confirm the stop | DeskLabs couldn't confirm that this bot's orders and position on SoDEX and Ondo Perps are settled (could not read the position). Check your open orders and ${SODEX_M} position on SoDEX and ${ONDO_M} position on Ondo Perps.`,
+    );
+    await e.stop();
   });
 
   it("revoking the SoDEX builder fee pauses the whole multi bot and keeps orders on both venues", async () => {

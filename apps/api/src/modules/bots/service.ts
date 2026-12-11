@@ -1325,10 +1325,16 @@ export async function botDetail(deps: BotDeps, userId: string, botId: string): P
           // (account, clOrdID) đi qua index orders_account_cl_ord_key; trang này poll mỗi 5 s.
           .where(
             and(
-              // Bot Ondo: lệnh nằm theo `ondo_account_id` (#675, DEC-422).
-              b.sodexAccountId === null
-                ? eq(orders.ondoAccountId, b.ondoAccountId ?? "")
-                : eq(orders.sodexAccountId, b.sodexAccountId),
+              // Bot Ondo: lệnh nằm theo `ondo_account_id` (#675, DEC-422). Bot `multi` (H6f #731): lệnh leg SoDEX theo
+              // `sodex_account_id`, lệnh leg Ondo theo `ondo_account_id`.
+              b.venue === BotVenue.multi
+                ? or(
+                    eq(orders.sodexAccountId, b.sodexAccountId ?? ""),
+                    eq(orders.ondoAccountId, b.ondoAccountId ?? ""),
+                  )
+                : b.sodexAccountId === null
+                  ? eq(orders.ondoAccountId, b.ondoAccountId ?? "")
+                  : eq(orders.sodexAccountId, b.sodexAccountId),
               inArray(orders.clOrdId, placedIds),
               eq(orders.botId, botId),
             ),
@@ -2215,6 +2221,14 @@ export async function archiveBot(
           "This bot still has open trades. Close them first, then archive.",
           { reason: "open_trades" },
         );
+      // Bot `multi` (S14.1 mục 7, H6f #731): còn lệnh mở / chưa rõ ở bất kỳ sàn nào (dòng `orders` của cả hai account)
+      // thì không archive, để lệnh còn nằm sổ không bị ẩn khỏi My bots.
+      if (locked.venue === BotVenue.multi && (await botHasOpenOrders(tx, botId)))
+        throw new AppError(
+          ErrorCode.stateConflict,
+          "This bot still has open orders on SoDEX or Ondo Perps. Cancel them first, then archive.",
+          { reason: "open_orders" },
+        );
     },
   );
   return summary(b, null, null);
@@ -2233,6 +2247,11 @@ async function newsBotHasOpen(tx: DbTx, botId: string): Promise<boolean> {
     )
     .limit(1);
   if (trade !== undefined) return true;
+  return botHasOpenOrders(tx, botId);
+}
+
+/** Bot còn dòng `orders` `open` / `partially_filled` / `unknown`, ở mọi account của bot. */
+async function botHasOpenOrders(tx: DbTx, botId: string): Promise<boolean> {
   const [order] = await tx
     .select({ id: orders.id })
     .from(orders)

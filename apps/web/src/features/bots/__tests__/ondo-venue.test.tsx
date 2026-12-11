@@ -45,6 +45,12 @@ describe("who sees the exchange picker and badge", () => {
     intl(<VenueChip venue="ondo" />);
     expect(screen.getByText("Ondo Perps")).toHaveAttribute("data-venue", "ondo");
   });
+
+  it("names both exchanges on a two-exchange Hedge bot (H6f #731)", () => {
+    intl(<VenueChip venue="multi" />);
+    expect(screen.getByText("SoDEX")).toHaveAttribute("data-venue", "sodex");
+    expect(screen.getByText("Ondo Perps")).toHaveAttribute("data-venue", "ondo");
+  });
 });
 
 describe("venue form value (#678)", () => {
