@@ -558,6 +558,10 @@ function ExitsCard({ values, onChange, errors, disabled = false }: HedgeFieldsPr
         />
       </div>
       <p className={NOTE}>{t("exits.note2", { pct: values.marginGuardPct || "—" })}</p>
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+        <NumField k="earlyCloseUsdc" label={t("exits.early")} unit={t("units.usdc")} {...common} />
+      </div>
+      <p className={NOTE}>{t("exits.earlyNote")}</p>
     </section>
   );
 }

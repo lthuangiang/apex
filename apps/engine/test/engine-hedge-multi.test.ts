@@ -825,6 +825,91 @@ describe("Hedge two_exchanges on SoDEX and Ondo (#728)", () => {
  * khi account Ondo có vị thế tay trên cùng market, revoke builder fee SoDEX.
  */
 describe("Hedge two_exchanges scenarios (#731)", () => {
+  it("closes the round early once both legs together are up the target after fees, then starts the next round (DEC-441)", async () => {
+    const { sodex, ondo, md, e, botId, sodexId, ondoId, sliceA, sliceB } = await entered(true, {
+      earlyCloseUsdc: "1",
+    });
+    sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
+    ondo.positions.set(ONDO_M, { size: `-${sliceB.quantity}`, entryPrice: "100" });
+    const heldFrom = clock;
+    // SoDEX lên khoảng 1%: leg long SoDEX lãi khoảng 2 USDC, leg short Ondo gần như đứng yên; phí đóng taker ước tính dưới 0.2.
+    sodexTop = { bid: "100.98", ask: "101.02" };
+    const closes = () =>
+      [...mine(sodex, botId), ...mine(ondo, botId)].filter((o) => o.tag.includes(":close:"));
+    for (let i = 0; i < 90 && closes().length === 0; i += 1) {
+      clock += 1_000;
+      md.top = { bid: "100.03", ask: "100.07", at: clock };
+      md.lastPrice = { price: "100.05", at: clock };
+      await e.onPrice(SODEX_M, "101.00", clock);
+      await e.pollOndoMarkets();
+      await e.tick();
+    }
+    // Không bao giờ trước một phút giữ.
+    expect(clock - heldFrom).toBeGreaterThanOrEqual(60_000);
+    const [closeA, closeB] = [
+      must(mine(sodex, botId).find((o) => o.tag.includes(":close:"))),
+      must(mine(ondo, botId).find((o) => o.tag.includes(":close:"))),
+    ];
+    expect([
+      closeA.market,
+      closeA.side,
+      closeA.type,
+      closeA.timeInForce,
+      closeA.reduceOnly,
+    ]).toEqual([SODEX_M, "sell", "market", "IOC", true]);
+    expect(closeA.quantity).toBe(sliceA.quantity);
+    expect([
+      closeB.market,
+      closeB.side,
+      closeB.type,
+      closeB.timeInForce,
+      closeB.reduceOnly,
+    ]).toEqual([ONDO_M, "buy", "market", "IOC", true]);
+    expect(closeB.quantity).toBe(sliceB.quantity);
+    const why = await decisions(botId);
+    expect(why).toContainEqual(
+      expect.stringMatching(
+        /^Round 1: closing early \| Both legs together are up [\d.]+ USDC after fees \(target 1\)\.$/,
+      ),
+    );
+
+    // Hai lệnh đóng khớp: vòng 1 kết thúc "closed early", vòng 2 bắt đầu theo luật thường.
+    clock += 1;
+    await e.onFill(sodexId, closeA.clOrdID, closeA.quantity, "100.98", "0", clock);
+    clock += 1;
+    await e.onFill(ondoId, closeB.clOrdID, closeB.quantity, "100.07", "0", clock);
+    // Sàn báo kết thúc qua stream: hai lệnh đóng đã khớp, SL / TP của vòng đã huỷ.
+    await e.onOrderClosed(sodexId, closeA.clOrdID, "filled", clock);
+    await e.onOrderClosed(ondoId, closeB.clOrdID, "filled", clock);
+    for (const id of sodex.cancelled) await e.onOrderClosed(sodexId, id, "cancelled", clock);
+    for (const id of ondo.cancelled) await e.onOrderClosed(ondoId, id, "cancelled", clock);
+    sodex.positions.set(SODEX_M, { size: "0", entryPrice: "0" });
+    ondo.positions.set(ONDO_M, { size: "0", entryPrice: "0" });
+    sodexTop = { bid: "99.98", ask: "100.02" };
+    for (
+      let i = 0;
+      i < 40 && !(await decisions(botId)).some((x) => x.startsWith("Round 2 started"));
+      i += 1
+    )
+      await seconds(e, md, 1);
+    const after = await decisions(botId);
+    expect(after).toContainEqual(expect.stringMatching(/^Round 1 closed after 1 min hold \| /));
+    expect(after).toContainEqual(expect.stringMatching(/^Round 2 started \| /));
+    expect((await botOf(botId))?.state).toBe("running");
+    const [rt] = await db
+      .select({ state: botRuntime.state })
+      .from(botRuntime)
+      .where(eq(botRuntime.botId, botId));
+    expect(
+      (rt?.state as { rounds: { round: number; ended: string | null }[] }).rounds[0],
+    ).toMatchObject({
+      round: 1,
+      ended: "closed early",
+    });
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+
   it("Ondo stops answering mid-position: pauses, keeps SL / TP on both venues, never closes the SoDEX leg, stays paused when Ondo is back", async () => {
     const { sodex, ondo, md, e, botId, sliceA, sliceB } = await entered();
     sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });

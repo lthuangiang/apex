@@ -291,6 +291,19 @@ describe("Hedge create (screen C)", () => {
     // No target volume: Rounds to target hidden.
     expect(within(round).queryByText("Rounds to target")).toBeNull();
   });
+
+  it("Exits has an optional Close early at in USDC with a one-line explanation (DEC-441)", async () => {
+    page.pairs = PAIRS;
+    wrap(<HedgeCreate />);
+    const exits = await screen.findByRole("region", { name: "Exits" });
+    const early = within(exits).getByRole("textbox", { name: /Close early at/ });
+    expect(early).toHaveValue("");
+    expect(
+      within(exits).getByText(
+        "When both legs together are up this much after all fees, the bot closes the round and starts the next one. Empty = hold for the full time.",
+      ),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("Hedge on Ondo Perps (#734)", () => {

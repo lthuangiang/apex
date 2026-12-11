@@ -266,6 +266,8 @@ const VIEW = {
 // Màn D (dữ liệu mẫu như bản phác): vòng 7, phần 7 / 10 lần thử 2 / 3, SoDEX Short 1,400, Ondo Perps Long 1,200.
 const TWO_VIEW = {
   ...VIEW,
+  // Đóng sớm (DEC-441): màn D hiện mục tiêu cạnh trạng thái vòng.
+  earlyCloseUsdc: "5",
   mode: "two_exchanges",
   phase: "entering",
   round: 7,
@@ -534,6 +536,10 @@ for (const narrow of [false, true]) {
     await page.getByRole("textbox", { name: /Size per leg/ }).fill("2000");
     await page.getByRole("textbox", { name: /Slice size/ }).fill("200");
     await page.getByRole("textbox", { name: /Max loss/ }).fill("50");
+    await page.getByRole("textbox", { name: /Close early at/ }).fill("5");
+    await expect(
+      page.getByText(/When both legs together are up this much after all fees/),
+    ).toBeVisible();
     await expect(page.getByText("8,000.00 USDC")).toBeVisible();
     await expect(page.getByText("Slice size", { exact: true }).last()).toBeVisible();
     expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
@@ -636,6 +642,7 @@ for (const narrow of [false, true]) {
     await page.goto(`/agent/${TWO_ID}`);
     await expect(page.getByRole("region", { name: "Round 7 · slices" })).toBeVisible();
     await expect(page.getByText(/Slice 7 is waiting for Ondo Perps to fill/)).toBeVisible();
+    await expect(page.getByText(/Close early at \+5\.00 USDC/)).toBeVisible();
     expect.soft(await sideScroll(page), "page does not scroll sideways").toBeLessThanOrEqual(0);
     await shot(page, "hedge-d-two", narrow, info.project.name);
   });

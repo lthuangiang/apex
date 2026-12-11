@@ -496,6 +496,7 @@ Mở một Long và một Short cùng giá trị USDC, vào và ra theo từng p
 | Exits | `holdMinMin`, `holdMaxMin` | 5, 30 | 1–1440, min ≤ max; giữ ngẫu nhiên trong khoảng |
 | Exits | `maxLossUsdc` | — | > 0; chạm thì đóng cả 2 leg và dừng |
 | Exits | `targetVolumeUsdc` | trống | Tuỳ chọn; đạt thì dừng sau vòng hiện tại |
+| Exits | `earlyCloseUsdc` | trống | Tuỳ chọn, > 0 (DEC-441): đang giữ ≥ 1 phút, giá 2 leg mới ≤ 5 s, mà hai leg cộng lại lãi ≥ mức này sau phí đã trả, funding và phí đóng taker ước tính thì đóng vòng sớm (market IOC reduce-only, chặn theo vị thế thật) rồi vòng mới |
 | Exits | `marginGuardPct` | 40 | 5–90; một leg cách giá thanh lý dưới ngưỡng (theo % khoảng cách lúc vào) thì đóng cả 2 leg |
 
 **Một vòng:** chọn chiều → vào từng phần (cả 2 leg khớp đủ mới sang phần sau; hết `fillRetries` thì huỷ lệnh chờ 2 leg và đóng phần đã khớp) → đặt / cập nhật SL + TP trên sàn → giữ ngẫu nhiên → đóng từng phần → vòng mới. SL / TP một leg khớp → đóng ngay leg kia, ghi Decisions. Lệnh `unknown` → đối soát trước khi gửi gì thêm. Hai leg lệch khối lượng ngoài một phần đang vào → pause, reason code `HEDGE_LEGS_MISMATCH` (outcome paused, label "Paused: legs don’t match.", DEC-437).

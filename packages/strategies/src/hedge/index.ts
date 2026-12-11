@@ -2,6 +2,8 @@ import {
   dec,
   Decimal,
   HedgeMode,
+  ONDO_FEE_PCT,
+  oneWayTakerFeeFraction,
   ReasonCode,
   RoundMode,
   type DecimalInput,
@@ -29,6 +31,7 @@ import type {
   StrategyModule,
 } from "../core/types";
 
+import { hedgeEarlyClose } from "./early-close";
 import {
   HEDGE_MISMATCH_STRIKES,
   HEDGE_SYNC_SKEW_MS,
@@ -53,6 +56,7 @@ import {
   type HedgeVenueLeg,
 } from "./two-exchanges";
 
+export * from "./early-close";
 export * from "./guards";
 export * from "./sides";
 
@@ -187,6 +191,11 @@ export interface HedgeState {
    * sau khi Resume; UI chỉ đọc khi bot đang pause vì lý do này.
    */
   venueDown?: { venue: HedgeVenueLeg; cause: HedgeVenueDownCause } | null;
+  /**
+   * Đang đóng sớm (DEC-441): lệnh đóng mỗi leg chặn trên theo vị thế thật đọc gần nhất (như Stop, DEC-436). Xoá khi vòng
+   * kết thúc.
+   */
+  closeClamp?: boolean;
 }
 
 /** Số vòng gần nhất giữ trong state cho bảng Rounds (lịch sử đầy đủ nằm ở Decisions). */
@@ -908,6 +917,7 @@ function endRound(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): 
     roundBase: null,
     endedWhy: null,
     rounds: [row, ...s.rounds].slice(0, HEDGE_ROUNDS_KEPT),
+    ...(s.closeClamp === true ? { closeClamp: false } : {}),
   };
   const actions = [...cancelled.actions, log];
   if (c.targetVolumeUsdc !== undefined && dec(state.volume).gte(c.targetVolumeUsdc)) {
@@ -1131,10 +1141,17 @@ function placeCloses(c: HedgeConfig, s: HedgeState, ctx: StepContext, skip: Hedg
     if (leg === skip) continue;
     const market = hedgeMarketOf(c, leg);
     const rules = ctx.rules[market];
-    const qty = legQty(state, leg, rules);
+    let qty = legQty(state, leg, rules);
     if (qty.isZero()) continue;
     const pos = dec(state.ledgers[leg].position);
     const side: Side = pos.isPositive() ? "sell" : "buy";
+    // Đóng sớm (DEC-441): như Stop (DEC-436), vị thế thật chỉ chặn trên: ngược chiều hoặc 0 thì không đóng leg đó.
+    const real = state.closeClamp === true ? state.real[market] : undefined;
+    if (real !== undefined) {
+      const r = dec(real.size);
+      if (r.isZero() || r.isPositive() !== pos.isPositive()) continue;
+      if (r.abs().lt(qty)) qty = r.abs();
+    }
     const named = uniqueTag(
       state,
       `hg:${String(state.round)}:close:${leg}:${String(state.closeAttempt)}`,
@@ -1593,6 +1610,60 @@ function orderEnded(c: HedgeConfig, s: HedgeState, ctx: StepContext, id: string,
   return none(state);
 }
 
+/** Phí taker một chiều của sàn leg: leg Ondo của `two_exchanges` theo phí market Ondo (không builder fee), còn lại của bot. */
+function legTakerRate(c: HedgeConfig, ctx: StepContext, leg: HedgeLeg): DecimalInput {
+  if (isTwo(c) && leg === "B")
+    return (
+      ctx.rules[hedgeMarketOf(c, leg)]?.takerFee ??
+      oneWayTakerFeeFraction({ engine: "perps", takerPct: ONDO_FEE_PCT.taker, builderRate: 0 })
+    );
+  return ctx.takerFeeRate ?? ctx.feeRate;
+}
+
+/**
+ * Đóng sớm khi lãi gộp đủ trả phí (DEC-441): chỉ khi đang holding; đủ điều kiện thì đóng cả hai leg bằng lệnh taker như
+ * khi một leg chạm SL (`unwind`), rồi vòng mới theo luật thường.
+ */
+function earlyClose(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R | null {
+  const target = c.earlyCloseUsdc;
+  if (target === undefined || target === null || s.phase !== "holding") return null;
+  let pnl = new Decimal(0);
+  const legs = LEGS.map((leg) => {
+    const m = hedgeMarketOf(c, leg);
+    const price = markPrice(s, m);
+    const l = s.ledgers[leg];
+    pnl = pnl.add(netPnl(l, price ?? l.avgCost));
+    return {
+      position: legQty(s, leg, ctx.rules[m]).isZero() ? "0" : l.position,
+      price,
+      priceAt: s.priceAt?.[m],
+      takerRate: legTakerRate(c, ctx, leg),
+    };
+  });
+  const check = hedgeEarlyClose({
+    targetUsdc: target,
+    holdStartedAt: s.holdStartedAt,
+    now: at,
+    busy: Object.values(s.orders).some((o) => !o.ended && o.role !== "sl" && o.role !== "tp"),
+    roundNet: pnl.sub(s.roundBase?.net ?? "0"),
+    legs,
+  });
+  if (!check.close) return null;
+  return unwind(
+    c,
+    { ...s, closeClamp: true },
+    ctx,
+    at,
+    {
+      type: "log",
+      decision: `Round ${String(s.round)}: closing early`,
+      why: `Both legs together are up ${hedgeAmount(check.net)} USDC after fees (target ${hedgeAmount(target)}).`,
+    },
+    null,
+    "closed early",
+  );
+}
+
 function onTimer(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R {
   let state = s;
   const actions: StrategyAction[] = [];
@@ -1626,7 +1697,7 @@ function onTimer(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
     case "holding": {
       if (state.holdUntil !== null && at >= state.holdUntil)
         return withActions(startExit(c, state, ctx, at));
-      return withActions(reprotect(c, state, ctx, at));
+      return withActions(earlyClose(c, state, ctx, at) ?? reprotect(c, state, ctx, at));
     }
     case "entering":
     case "exiting": {
@@ -1652,9 +1723,9 @@ function onTimer(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
   }
 }
 
-/** `two_exchanges`: ghi lúc nhận giá của market (cổng giá mới trước mỗi phần vào). */
+/** `two_exchanges` hoặc bật đóng sớm (DEC-441): ghi lúc nhận giá của market (cổng giá mới). */
 function stampPrice(c: HedgeConfig, s: HedgeState, market: string, at: number): HedgeState {
-  if (!isTwo(c)) return s;
+  if (!isTwo(c) && (c.earlyCloseUsdc === undefined || c.earlyCloseUsdc === null)) return s;
   return { ...s, priceAt: { ...s.priceAt, [market]: at } };
 }
 
@@ -1672,7 +1743,7 @@ export function stepHedge(c: HedgeConfig, prev: HedgeState, e: StrategyEvent, ct
       // Giá giữa lấy từ sổ khi có sổ (`markPrice`): tick chỉ làm mới mốc giá khi market chưa có sổ.
       const state =
         s.books[e.market] === undefined ? stampPrice(c, ticked, e.market, e.at) : ticked;
-      return guards(c, state, ctx, e.at) ?? none(state);
+      return guards(c, state, ctx, e.at) ?? earlyClose(c, state, ctx, e.at) ?? none(state);
     }
     case "book": {
       if (legOfMarket(c, e.market) === null) return none(s);

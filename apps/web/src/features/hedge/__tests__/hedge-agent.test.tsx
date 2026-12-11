@@ -160,8 +160,9 @@ describe("Hedge Trading Agent (screen F)", () => {
     expect(
       within(legs).getByText(/The low margin guard closes both legs at 40%\./),
     ).toBeInTheDocument();
-    // Bot đang chạy: không ghi "as of".
+    // Bot đang chạy: không ghi "as of". Không có Close early at: không hiện mục tiêu.
     expect(screen.queryByText(/as of/)).toBeNull();
+    expect(screen.queryByText(/Close early at/)).toBeNull();
     expect(
       within(legs).getByText(
         "This round: long ETH, short BTC, because ETH funding was lower. Combined uPnL +0.35.",
@@ -175,6 +176,15 @@ describe("Hedge Trading Agent (screen F)", () => {
       within(rounds).getByText(
         "Round 9: stop loss filled on BTC-USD short; closed the other leg right away",
       ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the close-early target next to the hold status when set (DEC-441)", async () => {
+    page.view = { ...VIEW, earlyCloseUsdc: "5" };
+    wrap(<HedgeAgent bot={bot()} serverTime="2026-12-10T10:04:00.000Z" />);
+    const legs = await screen.findByRole("region", { name: "Round 12 · open legs" });
+    expect(
+      within(legs).getByText("All 10 slices filled · held 4 min · Close early at +5.00 USDC"),
     ).toBeInTheDocument();
   });
 
