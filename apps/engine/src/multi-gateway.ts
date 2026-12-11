@@ -44,9 +44,21 @@ function isRateLimited(error: unknown): boolean {
   return error instanceof AppError && error.code === ErrorCode.rateLimited;
 }
 
-/** Lỗi ném ra: chưa rời DeskLabs / hạn mức → trung tính; còn lại → sàn không trả lời. */
-function thrownOutcome(error: unknown): "fail" | null {
-  return error instanceof NotSentError || isRateLimited(error) ? null : "fail";
+/**
+ * Câu trả lời của sàn không khớp schema của DeskLabs (`schemaMismatch` của client SoDEX / Ondo): sàn đã trả lời, lỗi là
+ * của DeskLabs (DEC-440, #746). Không bao giờ tính là sàn chết.
+ */
+export function isSchemaMismatch(error: unknown): boolean {
+  return error instanceof AppError && error.details.schemaMismatch === true;
+}
+
+/**
+ * Lỗi ném ra: chưa rời DeskLabs / hạn mức → trung tính; sàn trả lời nhưng DeskLabs đọc sai schema → sàn có trả lời
+ * (`ok`); còn lại (timeout, 5xx, mất kết nối) → sàn không trả lời.
+ */
+function thrownOutcome(error: unknown): "ok" | "fail" | null {
+  if (error instanceof NotSentError || isRateLimited(error)) return null;
+  return isSchemaMismatch(error) ? "ok" : "fail";
 }
 
 /** Kết quả ghi theo từng lệnh: có ít nhất một câu trả lời thật của sàn → `ok`; không thì trung tính. */

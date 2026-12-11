@@ -8394,9 +8394,11 @@ export class Engine {
         for (const x of list) await work(x);
       } catch (error) {
         if (error instanceof FencedError) throw error;
+        // Account Ondo (bot `ondo`, leg Ondo của bot `multi`) ghi đúng sàn (#746): trước đây mọi lỗi ghi "SoDEX".
+        const venue = this.#ondoAccountIds.has(accountId) ? Venue.ondo : Venue.sodex;
         this.#d.log.warn(
-          { err: error, accountId, phase },
-          "SoDEX step failed for one account; retrying next tick",
+          { err: error, accountId, venue, phase },
+          `${venue === Venue.ondo ? "Ondo" : "SoDEX"} step failed for one account; retrying next tick`,
         );
       }
     });

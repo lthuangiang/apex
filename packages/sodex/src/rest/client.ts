@@ -63,6 +63,8 @@ function schemaMismatch(path: string, error: z.ZodError): AppError {
   return new AppError(ErrorCode.sodexUnavailable, "SoDEX response did not match schema", {
     path,
     issues: error.issues.map((issue) => issue.path.join(".")),
+    // Sàn đã trả lời, DeskLabs đọc sai: không bao giờ tính là sàn chết (DEC-440, #746).
+    schemaMismatch: true,
   });
 }
 

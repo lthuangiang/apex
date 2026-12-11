@@ -136,7 +136,13 @@ function rejectCode(o: Extract<OndoWriteOutcome<unknown>, { outcome: "rejected" 
   return o.errorCode === "" ? `HTTP_${String(o.status)}` : o.errorCode;
 }
 
-function lookupOf(o: OndoOrder): Extract<LookupResult, { filledQty: string }> {
+/**
+ * Trạng thái tra lệnh. Không đọc `size`: lệnh stop (TP / SL) đóng cả vị thế không có `size` (#746), vẫn là lệnh hợp lệ
+ * (`untriggered` = còn sống trên sàn, chưa khớp).
+ */
+function lookupOf(
+  o: Pick<OndoOrder, "status" | "filledSize" | "filledCost" | "orderId">,
+): Extract<LookupResult, { filledQty: string }> {
   const filled = dec(o.filledSize);
   const status =
     o.status === "fullyfilled"
@@ -489,7 +495,7 @@ export class OndoGateway implements OndoGatewayApi {
     if (res.errorCode !== AMEND_VERSION_MISMATCH)
       return { clOrdID: o.clOrdID, outcome: "rejected", code: rejectCode(res), message: null };
     // Lệnh đã đổi từ lần đọc trước (sửa / khớp ở nơi khác): đọc lại để caller quyết định.
-    let fresh: OndoOrder | null;
+    let fresh: Awaited<ReturnType<typeof client.getOrder>>;
     try {
       fresh = await client.getOrder({ clientOrderId: o.clOrdID });
     } catch {

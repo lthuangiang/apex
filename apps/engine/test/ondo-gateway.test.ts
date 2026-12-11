@@ -446,6 +446,30 @@ describe("OndoGateway cancel / lookup / amend", () => {
     expect(await gw.lookup(ACCOUNT, ref)).toMatchObject({ status: "filled", avgPrice: "130.5" });
   });
 
+  it("looks up a TP / SL stop with no size as a live order, not an error (#746)", async () => {
+    // Bot 01a26363: SL / TP trên vị thế không có `size`; trước đây mỗi lần tra ném ONDO_UNAVAILABLE (schema, issues ['size']).
+    const stop: Record<string, unknown> = order({
+      status: "untriggered",
+      type: "stopMarket",
+      filledSize: "0",
+      filledCost: "0",
+      fee: "0",
+    });
+    delete stop.size;
+    const { gw } = setup(() => ok({ ...stop, reduceOnly: true, triggerPrice: "3200" }));
+    const ref = {
+      clOrdID: "dkdy766-1-8q7tqcq2zww4-0",
+      market: "ETH-USD.P",
+      engine: "perps" as const,
+    };
+    expect(await gw.lookup(ACCOUNT, ref)).toEqual({
+      status: "open",
+      filledQty: "0",
+      avgPrice: null,
+      orderId: ID,
+    });
+  });
+
   it("amends with version and postOnly, and rereads on amend_version_mismatch without resending", async () => {
     const replies: Reply[] = [
       ok(order({ version: 1, price: "131" })),

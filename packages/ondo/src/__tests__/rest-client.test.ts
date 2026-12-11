@@ -243,6 +243,33 @@ describe("OndoRestClient: private reads (spec examples)", () => {
     const err = await rejection(client.getApiKeys());
     expect(err.code).toBe(ErrorCode.ondoUnavailable);
     expect(err.message).toBe("Ondo response did not match schema");
+    // Đánh dấu để engine không bao giờ tính lỗi đọc schema là sàn chết (DEC-440, #746).
+    expect(err.details.schemaMismatch).toBe(true);
+  });
+
+  it("reads a TP / SL stop order that has no size (closes the whole position, #746)", async () => {
+    const order = (fixture("order.spec.json") as { result: Record<string, unknown> }).result;
+    const noSize: Record<string, unknown> = { ...order };
+    delete noSize.size;
+    const { client } = makeClient(() => ({
+      json: {
+        success: true,
+        result: {
+          ...noSize,
+          type: "stopMarket",
+          status: "untriggered",
+          filledSize: "0",
+          lastFillSize: "0",
+          filledCost: "0",
+          fee: "0",
+          reduceOnly: true,
+          triggerPrice: "3200",
+        },
+      },
+    }));
+    const got = await client.getOrder({ clientOrderId: "dkdy766-1-8q7tqcq2zww4-0" });
+    expect(got).toMatchObject({ type: "stopMarket", status: "untriggered", filledSize: "0" });
+    expect(got?.size).toBeUndefined();
   });
 
   it("returns null for order_not_found so unknown orders can be reconciled", async () => {

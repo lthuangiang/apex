@@ -317,4 +317,30 @@ describe("MultiVenueGateway (Hedge two_exchanges, #728)", () => {
       ["ondo", "ok"],
     ]);
   });
+
+  it("a response that doesn't match our schema means the venue answered: never fail, never the other venue (#746)", async () => {
+    // Tái hiện bot 01a26363: lệnh stop Ondo không có `size` → client Ondo ném lỗi schema mỗi lần tra.
+    const mismatch = (venue: "Ondo" | "SoDEX") => () => {
+      throw new AppError(
+        venue === "Ondo" ? ErrorCode.ondoUnavailable : ErrorCode.sodexUnavailable,
+        `${venue} response did not match schema`,
+        { path: "/v1/perps/orders/client:x", issues: ["size"], schemaMismatch: true },
+      );
+    };
+    const { gw, health } = setup({ lookup: mismatch("SoDEX") }, { lookup: mismatch("Ondo") });
+    for (let i = 0; i < 3; i++)
+      await expect(
+        gw.lookup(sodexAccount, { clOrdID: "stop", market: "ETH-USD.P", engine: "perps" }),
+      ).rejects.toThrow("did not match schema");
+    await expect(
+      gw.lookup(sodexAccount, { clOrdID: "s", market: "ETH-USD", engine: "perps" }),
+    ).rejects.toThrow("did not match schema");
+    expect(health).toEqual([
+      ["ondo", "ok"],
+      ["ondo", "ok"],
+      ["ondo", "ok"],
+      ["sodex", "ok"],
+    ]);
+    expect(health.some(([, o]) => o === "fail")).toBe(false);
+  });
 });
