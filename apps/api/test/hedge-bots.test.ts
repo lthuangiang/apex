@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { signIn, startTestEnv, TestClient, type TestEnv } from "./helpers";
 
 // #712: bot Hedge one_exchange chỉ cho team và chỉ khi `HEDGE_ENABLED` bật (mặc định tắt). Tắt cờ hoặc không phải team →
-// 404 "Strategy not available." (không lộ chiến lược); two_exchanges / Ondo chưa có → VALIDATION_FAILED; sửa không đổi được market.
+// 404 "Strategy not available." (không lộ chiến lược); two_exchanges không có Ondo → 404; sửa không đổi được market.
 
 const flag = { enabled: false };
 let env: TestEnv;
@@ -99,13 +99,10 @@ describe("hedge bots API (#712)", () => {
     flag.enabled = true;
     const team = await user("hedge-phase@example.com", true);
     const two = await team.request("POST", "/api/v1/bots", {
-      // Schema nhận two_exchanges từ H6c (#728); API vẫn chặn ở `assertHedgePhase` tới H6d (#729).
+      // two_exchanges (H6d #729) cần Ondo Perps (`ONDO_ENABLED` + key Ondo); env này không có Ondo.
       body: body({ mode: "two_exchanges", marketB: undefined, marketOndo: "BTC-USD.P" }),
     });
-    expect(errOf(two)).toMatchObject({
-      code: "VALIDATION_FAILED",
-      details: { fieldErrors: { mode: ["Two exchanges is not available yet."] } },
-    });
+    expect(errOf(two)).toMatchObject({ code: "NOT_FOUND" });
     const ondo = await team.request("POST", "/api/v1/bots", { body: body({ venue: "ondo" }) });
     expect(errOf(ondo)).toMatchObject({
       code: "VALIDATION_FAILED",

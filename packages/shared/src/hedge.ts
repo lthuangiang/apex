@@ -101,8 +101,7 @@ export const hedgeConfigSchema = z
     ).default(HEDGE_LIMITS.marginGuardPct.default),
   })
   .superRefine((c, ctx) => {
-    // `two_exchanges` (DEC-439): schema nhận từ H6c (#728) để engine nạp được bot `multi`; API vẫn chặn tạo ở
-    // `assertHedgePhase` tới H6d (#729).
+    // `two_exchanges` (DEC-439): bot `multi`, leg SoDEX `marketA` + leg Ondo `marketOndo` cùng tài sản (H6d #729).
     if (c.mode === HedgeMode.oneExchange) {
       if (c.marketB === undefined || c.marketB.length === 0)
         ctx.addIssue({ code: "custom", path: ["marketB"], message: "Required." });

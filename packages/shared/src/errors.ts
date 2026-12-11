@@ -59,6 +59,11 @@ export const ErrorCode = {
    * tài khoản team). `details.market`, `details.botId`.
    */
   ondoMarketTaken: "ONDO_MARKET_TAKEN",
+  /**
+   * H6d (#729, DEC-439 S2): bot Hedge `two_exchanges` cần key Ondo đã ghim vào đúng account SoDEX của bot
+   * (`ondo_accounts.shard_sodex_account_id`). Key chưa ghim (user có nhiều account SoDEX lúc dán key) hoặc ghim account khác.
+   */
+  ondoNotLinked: "ONDO_NOT_LINKED",
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
@@ -101,6 +106,7 @@ export const ERROR_HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
   ONDO_KEY_SCOPE_INVALID: 422,
   ONDO_NOT_CONNECTED: 409,
   ONDO_MARKET_TAKEN: 409,
+  ONDO_NOT_LINKED: 409,
 };
 
 export type ErrorDetails = Record<string, unknown>;

@@ -1363,7 +1363,8 @@
       "rebalancingBuyPlanLocked": "The buy plan can't be turned on or off after the bot has run. To change it, create a new index.",
       "rebalancingAssetRemoved": "Stocks the bot already holds can't be removed from the basket. To change the basket, create a new index.",
       "ondoNotConnected": "Connect your Ondo Perps key first.",
-      "ondoMarketTaken": "Another team bot is already running on {market}. Pick another market."
+      "ondoMarketTaken": "Another team bot is already running on {market}. Pick another market.",
+      "ondoNotLinked": "Your Ondo Perps key isn't linked to this SoDEX account. Paste it again in Settings › Ondo Perps while only this account is connected."
     },
     "ai": {
       "filled": "✦ Filled by AI",
@@ -3151,6 +3152,7 @@
     "createBot.beforeStart.ondo",
     "createBot.errors.ondoNotConnected",
     "createBot.errors.ondoMarketTaken",
+    "createBot.errors.ondoNotLinked",
     "bots.venue",
     "agent.rewards",
     "settings.ondo.bots",

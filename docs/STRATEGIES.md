@@ -604,7 +604,7 @@ Nguyên tắc như DEC-424: mỗi đường hoặc hiểu `multi`, hoặc lọc 
 | MCP (team + người dùng), AI Analyst, Telegram `/status` | Bot của chính chủ; trả `venue: "multi"` + hai account; MCP người dùng không thấy (team-only) |
 | `jobs.notify`, realtime | Gửi theo `sodex_account_id` (chủ tìm qua `sodex_accounts`); realtime đã subscribe cả hai subject của user |
 | Builder revenue, fee tier, invariants, leaderboard, Platform Stats, số công khai | Lọc như bot Ondo (DEC-424 mục 2–3): không cộng bot `multi` vào số liệu SoDEX-only; phần leg SoDEX vẫn nằm trong `fills` nên builder revenue đúng tự nhiên |
-| Rủi ro theo account (`risk_limits`, DEC-422 mục 3) | Bỏ qua bot `multi` như bot Ondo; chỉ giới hạn mức bot |
+| Rủi ro theo account (`risk_limits`, DEC-422 mục 3) | Bỏ qua bot `multi` như bot Ondo, **cả leg SoDEX** (engine `#perTradeBlocked`, API Start checks): giới hạn mức bot (`maxLossUsdc`, margin guard, SL / TP) đã bao cả hai leg, còn giới hạn theo account SoDEX chỉ thấy một nửa cặp nên chặn nhầm một leg và để lệch vị thế. Bot SoDEX khác trên cùng account vẫn theo `risk_limits` |
 | Analytics team, export ZIP của bot | Theo `venue_fills`, cột `venue` cho từng dòng |
 
 #### 8. Migration và rollback

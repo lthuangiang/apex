@@ -1,9 +1,9 @@
-import { bots, type Db } from "@drift/db";
+import { bots, botVersions, type Db } from "@drift/db";
 import {
   AppError,
   BotState,
+  BotVenue,
   ErrorCode,
-  Venue,
   dec,
   isMarketDataStale,
   type MdDepthValue,
@@ -17,6 +17,7 @@ import type { FastifyInstance } from "fastify";
 
 import { requireAuth } from "../../plugins/session";
 import { requireTeam } from "../account/team";
+import { ondoMarketsOf } from "../bots/ondo";
 
 // Danh sách market Ondo Perps cho ô chọn market khi tạo bot (#678, bản phác docs/mockups/ondo-team 03). Chỉ đọc: market
 // marketdata đang ghi (`md:instr:ondo:*`), sổ lệnh (`md:depth:ondo:<SYM>`) và bot team đang giữ market (DEC-421 mục 4).
@@ -81,19 +82,32 @@ export async function listOndoMarkets(
 ): Promise<OndoMarketList> {
   const symbols = [...new Set(await deps.markets())].sort();
   const now = deps.now().getTime();
+  // Market Ondo mỗi bot giữ: bot `ondo` (Hedge: cả hai leg) và leg Ondo của bot `multi` (`marketOndo`, DEC-439 mục 6).
+  // `bots.market` của bot `multi` là market SoDEX, nên đọc market từ config như `assertOndoMarketFree`.
   const holders =
     symbols.length === 0
       ? []
-      : await deps.db
-          .select({ id: bots.id, market: bots.market, userId: bots.userId, name: bots.name })
-          .from(bots)
-          .where(
-            and(
-              eq(bots.venue, Venue.ondo),
-              inArray(bots.market, symbols),
-              inArray(bots.state, HOLDING_STATES),
-            ),
-          );
+      : (
+          await deps.db
+            .select({
+              id: bots.id,
+              market: bots.market,
+              strategy: bots.strategy,
+              userId: bots.userId,
+              name: bots.name,
+              config: botVersions.config,
+            })
+            .from(bots)
+            .leftJoin(botVersions, eq(botVersions.id, bots.activeVersionId))
+            .where(
+              and(
+                inArray(bots.venue, [BotVenue.ondo, BotVenue.multi]),
+                inArray(bots.state, HOLDING_STATES),
+              ),
+            )
+        ).flatMap((b) =>
+          ondoMarketsOf(b.strategy, b.market, b.config).map((market) => ({ ...b, market })),
+        );
   const rows = await Promise.all(
     symbols.map(async (market): Promise<OndoMarket | null> => {
       const [instr, depth, last] = await Promise.all([
