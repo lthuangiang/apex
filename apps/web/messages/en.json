@@ -3335,6 +3335,10 @@
     "hedge.agent.why.funding_missing",
     "hedge.agent.why.random",
     "hedge.agent.why.fixed",
+    "hedge.agent.legs.because.price_higher",
+    "hedge.agent.legs.because.price_tie",
+    "hedge.agent.why.price_higher",
+    "hedge.agent.why.price_tie",
     "hedge.agent.rounds.title",
     "hedge.agent.rounds.none",
     "hedge.agent.rounds.mins",
@@ -11911,7 +11915,9 @@
           "funding_tie": "funding was within 0.001% and the bot picked at random",
           "funding_missing": "funding wasn’t available and the bot picked at random",
           "random": "sides are picked at random",
-          "fixed": "sides are fixed"
+          "fixed": "sides are fixed",
+          "price_higher": "the short side’s exchange had the higher price",
+          "price_tie": "both exchanges had the same price and the bot picked at random"
         },
         "liqLeft": "{pct}% left",
         "liqNote": "To liquidation: how much of the distance to the liquidation price at entry is still left (100% = as at entry). The low margin guard closes both legs at {guard}%."
@@ -11921,7 +11927,9 @@
         "funding_tie": "Funding within 0.001%, random",
         "funding_missing": "Funding not available, random",
         "random": "Random",
-        "fixed": "Fixed"
+        "fixed": "Fixed",
+        "price_higher": "Short where price was higher",
+        "price_tie": "Prices equal, random"
       },
       "rounds": {
         "title": "Rounds",

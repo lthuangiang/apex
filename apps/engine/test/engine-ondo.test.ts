@@ -22,7 +22,7 @@ import { Redis } from "ioredis";
 import { GenericContainer, type StartedTestContainer } from "testcontainers";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { Engine, type OndoMarketReader } from "../src/engine";
+import { Engine, ondoShardKey, shardOf, type OndoMarketReader } from "../src/engine";
 import type {
   AccountRef,
   AmendResult,
@@ -1140,6 +1140,50 @@ describe("Hedge one_exchange on Ondo (#715)", () => {
     expect(prot.size).toBe(4);
     expect(ondo.cancelled.filter((id) => prot.has(id))).toEqual([]);
     expect(ondo.marketsCancelled).toEqual([]);
+    await e.stop();
+  });
+});
+
+describe("Ondo shard pin (S2, DEC-439, #728)", () => {
+  it("uses the pinned SoDEX account as the shard key, else the Ondo account id", () => {
+    expect(ondoShardKey({ id: "ondo-1", shardSodexAccountId: "sodex-1" })).toBe("sodex-1");
+    expect(ondoShardKey({ id: "ondo-1", shardSodexAccountId: null })).toBe("ondo-1");
+  });
+
+  it("fences a pinned Ondo account and its bot's orders on the SoDEX account's shard", async () => {
+    const sodex = new FakeSodex();
+    const ondo = new FakeOndo();
+    const s = await seedSodexBot("stopped");
+    const [acc] = await db
+      .insert(ondoAccounts)
+      .values({
+        userId: s.userId,
+        environment: "sandbox",
+        keyId: `ondoKeyId_TESTONLY${String(Math.random()).slice(2, 8)}`,
+        secretCiphertext: "vault:v1:test",
+        kmsKeyRef: "vault-transit:drift-ondo",
+        last4: "ONLY",
+        scopes: ["trade"],
+        status: "active",
+        shardSodexAccountId: s.accountId,
+      })
+      .returning();
+    const pinned = acc?.id ?? "";
+    const botId = await insertBot(
+      s.userId,
+      { venue: "ondo", ondoAccountId: pinned },
+      MARKET,
+      "starting",
+    );
+    const free = await seedOndoBot();
+    const e = makeEngine(sodex, ondo, true);
+    await e.tick();
+    expect(e.fenceOfAccount(pinned)?.shard).toBe(shardOf(s.accountId, SHARDS));
+    expect(e.fenceOfAccount(free.accountId)?.shard).toBe(shardOf(free.accountId, SHARDS));
+    await e.onPrice(MARKET, "100", clock);
+    expect(ondo.accounts).toContain(`ondo:${pinned}`);
+    expect((await ordersOf(botId)).length).toBeGreaterThan(0);
+    expect((await botOf(botId))?.state).toBe("running");
     await e.stop();
   });
 });

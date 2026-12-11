@@ -12,7 +12,9 @@ export type HedgeSideWhy =
   | "funding_tie" // Funding chênh dưới 0.001%: ngẫu nhiên
   | "funding_missing" // Thiếu funding của một market: ngẫu nhiên
   | "random"
-  | "fixed";
+  | "fixed"
+  | "price_higher" // two_exchanges: Short ở sàn giá cao hơn (DEC-439)
+  | "price_tie"; // two_exchanges: hai giá bằng nhau, ngẫu nhiên
 
 export interface HedgeSideChoice {
   long: HedgeLeg;
@@ -77,5 +79,9 @@ export function sideWhyText(why: HedgeSideWhy, longMarket: string): string {
       return "random";
     case "fixed":
       return "fixed sides";
+    case "price_higher":
+      return "the short exchange's price was higher";
+    case "price_tie":
+      return "prices equal, random";
   }
 }

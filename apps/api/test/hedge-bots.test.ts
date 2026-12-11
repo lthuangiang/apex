@@ -99,7 +99,8 @@ describe("hedge bots API (#712)", () => {
     flag.enabled = true;
     const team = await user("hedge-phase@example.com", true);
     const two = await team.request("POST", "/api/v1/bots", {
-      body: body({ mode: "two_exchanges", marketB: undefined }),
+      // Schema nhận two_exchanges từ H6c (#728); API vẫn chặn ở `assertHedgePhase` tới H6d (#729).
+      body: body({ mode: "two_exchanges", marketB: undefined, marketOndo: "BTC-USD.P" }),
     });
     expect(errOf(two)).toMatchObject({
       code: "VALIDATION_FAILED",

@@ -7,6 +7,7 @@ import {
   hedgePairMarkets,
   hedgeSliceCount,
 } from "../hedge";
+import { leverageSpecsOf } from "../leverage";
 
 const base = {
   marketA: "BTC-USD",
@@ -48,25 +49,21 @@ describe("hedge config schema (S14)", () => {
     ]);
   });
 
-  it("refuses two_exchanges until phase 3, and takes one market there", () => {
+  it("takes two_exchanges with one SoDEX market and its Ondo market (DEC-439)", () => {
     const two = { ...base, mode: "two_exchanges", marketB: undefined, marketOndo: "BTC-USD.P" };
-    expect(issues(two)).toEqual(["mode: Two exchanges is not available yet."]);
+    expect(issues(two)).toEqual([]);
     expect(issues({ ...two, marketB: "ETH-USD" })).toEqual([
-      "mode: Two exchanges is not available yet.",
       "marketB: Leave empty: both exchanges use the same market.",
     ]);
   });
 
   it("needs the Ondo market of the same asset for two_exchanges only (DEC-439)", () => {
     const two = { ...base, mode: "two_exchanges", marketB: undefined };
-    const gate = "mode: Two exchanges is not available yet.";
-    expect(issues(two)).toEqual([gate, "marketOndo: Required."]);
+    expect(issues(two)).toEqual(["marketOndo: Required."]);
     expect(issues({ ...two, marketOndo: "ETH-USD.P" })).toEqual([
-      gate,
       "marketOndo: Pick the same asset on both exchanges.",
     ]);
     expect(issues({ ...two, marketOndo: "btc" })).toEqual([
-      gate,
       "marketOndo: Pick the same asset on both exchanges.",
     ]);
     expect(issues({ ...base, marketOndo: "BTC-USD.P" })).toEqual([
@@ -130,5 +127,38 @@ describe("hedge market pairing across exchanges (DEC-439, Q1)", () => {
   it("skips an asset that matches more than one market on a side", () => {
     expect(hedgePairMarkets(["ETH-USD"], ["ETH-USD.P", "ETH-USD"])).toEqual([]);
     expect(hedgePairMarkets([], ["ETH-USD.P"])).toEqual([]);
+  });
+});
+
+describe("leverageSpecsOf for hedge", () => {
+  it("sets both legs isolated on SoDEX and cross on Ondo", () => {
+    expect(leverageSpecsOf("hedge", "BTC-USD", { ...base, leverage: 3 })).toEqual([
+      { market: "BTC-USD", leverage: 3, marginMode: "isolated" },
+      { market: "ETH-USD", leverage: 3, marginMode: "isolated" },
+    ]);
+    expect(
+      leverageSpecsOf("hedge", "BTC-USD.P", {
+        ...base,
+        marketA: "BTC-USD.P",
+        marketB: "ETH-USD.P",
+        venue: "ondo",
+        leverage: 3,
+      }).map((s) => s.marginMode),
+    ).toEqual(["cross", "cross"]);
+  });
+
+  it("sets the SoDEX leg isolated and the Ondo leg cross for two_exchanges (DEC-439)", () => {
+    expect(
+      leverageSpecsOf("hedge", "BTC-USD", {
+        ...base,
+        mode: "two_exchanges",
+        marketB: undefined,
+        marketOndo: "BTC-USD.P",
+        leverage: 4,
+      }),
+    ).toEqual([
+      { market: "BTC-USD", leverage: 4, marginMode: "isolated" },
+      { market: "BTC-USD.P", leverage: 4, marginMode: "cross" },
+    ]);
   });
 });

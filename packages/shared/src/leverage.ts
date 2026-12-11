@@ -37,20 +37,30 @@ export function leverageSpecOf(
 export function leverageSpecsOf(strategy: string, market: string, config: unknown): LeverageSpec[] {
   const one = leverageSpecOf(strategy, market, config);
   if (one === null) return [];
-  // Hedge (DEC-433): cùng đòn bẩy cho cả 2 leg, isolated (mỗi leg có giá thanh lý riêng cho `marginGuardPct`).
-  // `two_exchanges` chỉ một market SoDEX (leg kia ở Ondo). Ondo chỉ có cross (OndoGateway từ chối isolated): Hedge trên
-  // Ondo (#715) đặt cross; `marginGuardPct` vẫn ước tính theo isolated, khoảng thanh lý nhỏ hơn thật nên chốt sớm hơn.
+  // Hedge (DEC-433): cùng đòn bẩy cho cả 2 leg, isolated (mỗi leg có giá thanh lý riêng cho `marginGuardPct`). Ondo chỉ có
+  // cross (OndoGateway từ chối isolated): Hedge trên Ondo (#715) đặt cross; `marginGuardPct` vẫn ước tính theo isolated,
+  // khoảng thanh lý nhỏ hơn thật nên chốt sớm hơn. `two_exchanges` (DEC-439): leg SoDEX `marketA` isolated, leg Ondo
+  // `marketOndo` cross (đặt theo từng leg, mỗi leg trên sàn của nó).
   if (strategy === Strategy.hedge) {
     const h = (config ?? {}) as {
       marketA?: unknown;
       marketB?: unknown;
+      marketOndo?: unknown;
       mode?: unknown;
       venue?: unknown;
     };
-    const markets = [h.marketA, h.mode === "two_exchanges" ? undefined : h.marketB].filter(
-      (m): m is string => typeof m === "string" && m.length > 0,
-    );
-    const marginMode = h.venue === "ondo" && h.mode !== "two_exchanges" ? "cross" : "isolated";
+    const str = (m: unknown): m is string => typeof m === "string" && m.length > 0;
+    if (h.mode === "two_exchanges")
+      return [
+        ...(str(h.marketA)
+          ? [{ market: h.marketA, leverage: one.leverage, marginMode: "isolated" as const }]
+          : []),
+        ...(str(h.marketOndo)
+          ? [{ market: h.marketOndo, leverage: one.leverage, marginMode: "cross" as const }]
+          : []),
+      ];
+    const markets = [h.marketA, h.marketB].filter(str);
+    const marginMode = h.venue === "ondo" ? "cross" : "isolated";
     return markets.map((m) => ({ market: m, leverage: one.leverage, marginMode }));
   }
   const c = (config ?? {}) as { markets?: unknown; leverageByMarket?: unknown };

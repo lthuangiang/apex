@@ -790,11 +790,17 @@ describe("hedge rejects, resume, versions", () => {
   });
 
   it("resumes flat into idle", () => {
-    // Schema chặn two_exchanges tới giai đoạn 3; chiến lược vẫn tự pause nếu config như vậy lọt vào.
-    const run = new Run({ ...cfg(), mode: "two_exchanges", marketB: undefined });
+    const big = { ...rules, minNotional: "1000" };
+    const run = new Run(cfg(), initialHedgeState(), {
+      ...ctx,
+      rules: { "BTC-USD": big, "ETH-USD": big },
+    });
     run.prices(0, "100", "50");
     const r = run.timer(1);
-    expect(logs(r)).toEqual(["Paused | Two exchanges mode is not available yet."]);
+    expect(logs(r).at(-1)).toBe(
+      "Paused | Slice size is below the SoDEX minimum order for BTC-USD.",
+    );
+    expect(run.state.phase).toBe("halted");
     run.step({ type: "resumed", at: 2, prices: {} });
     expect(run.state.phase).toBe("idle");
   });

@@ -1,0 +1,618 @@
+import {
+  apiKeys,
+  botEvents,
+  botRuntime,
+  botVersions,
+  bots,
+  createDb,
+  ondoAccounts,
+  orders,
+  runMigrations,
+  sodexAccounts,
+  users,
+  type Db,
+} from "@drift/db";
+import { AppError, ErrorCode, ReasonCode } from "@drift/shared";
+import { clOrdPrefix, type OrderIntent } from "@drift/strategies";
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import { eq, sql } from "drizzle-orm";
+import { Redis } from "ioredis";
+import { GenericContainer, type StartedTestContainer } from "testcontainers";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { Engine, type OndoMarketReader } from "../src/engine";
+import type {
+  AccountRef,
+  CancelMarketResult,
+  CancelResult,
+  Gateway,
+  LeverageResult,
+  LeverageSetting,
+  LookupResult,
+  ModifyStopResult,
+  OndoAccountRef,
+  OndoGatewayApi,
+  OrderTrade,
+  SubmitResult,
+} from "../src/gateway";
+
+// Hedge `two_exchanges` (DEC-439, H6c #728): một bot `multi`, leg A trên SoDEX (`ETH-USD`, account SoDEX), leg B trên Ondo
+// Perps (`ETH-USD.P`, account Ondo đã ghim). Postgres + Redis thật, hai sàn là gateway giả (không mạng, không key thật).
+// Kiểm định tuyến lệnh theo leg, cột account của dòng lệnh, fill từ stream từng sàn, nhánh không nạp (account Ondo không
+// ghim / không active / công tắc tắt), Stop từng leg trên sàn của leg, và sàn không phản hồi (HEDGE_VENUE_DOWN).
+
+const SHARDS = 4;
+const SODEX_M = "ETH-USD";
+const ONDO_M = "ETH-USD.P";
+const rules = { tickSize: "0.01", stepSize: "0.01", minQuantity: "0.01", minNotional: "1" };
+const log = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+interface Pos {
+  size: string;
+  entryPrice: string;
+}
+
+/** Gateway giả chung: nhớ lệnh, account của mỗi lời gọi; lệnh huỷ thành `cancelled` khi tra lại; lệnh đóng đặt vị thế. */
+class Recorder<A extends { id: string; venue: string }> {
+  readonly received: OrderIntent[] = [];
+  readonly accounts: string[] = [];
+  readonly book = new Map<string, LookupResult>();
+  readonly cancelled: string[] = [];
+  readonly settings = new Map<string, LeverageSetting>();
+  positions = new Map<string, Pos>();
+  /** Lỗi khi đọc vị thế (null = đọc được). */
+  positionsError: Error | null = null;
+  /** Lỗi khi huỷ (null = huỷ được). */
+  cancelError: Error | null = null;
+  readonly closeLeaves = new Map<string, string>();
+  #n = 0;
+  constructor(readonly idOf: (n: number) => bigint | string) {}
+
+  protected touch(a: A) {
+    this.accounts.push(`${a.venue}:${a.id}`);
+  }
+  #end(clOrdID: string) {
+    const cur = this.book.get(clOrdID);
+    if (cur?.status === "open") this.book.set(clOrdID, { ...cur, status: "cancelled" });
+  }
+  submit(a: A, list: readonly OrderIntent[]): Promise<SubmitResult[]> {
+    this.touch(a);
+    return Promise.resolve(
+      list.map((o): SubmitResult => {
+        this.received.push(o);
+        if (o.tag === "close")
+          this.positions.set(o.market, {
+            size: this.closeLeaves.get(o.market) ?? "0",
+            entryPrice: "100",
+          });
+        this.#n += 1;
+        const orderId = this.idOf(this.#n);
+        this.book.set(o.clOrdID, { status: "open", filledQty: "0", avgPrice: null, orderId });
+        return { clOrdID: o.clOrdID, outcome: "ok", orderId };
+      }),
+    );
+  }
+  cancel(a: A, list: readonly { clOrdID: string }[]): Promise<CancelResult[]> {
+    this.touch(a);
+    if (this.cancelError !== null) return Promise.reject(this.cancelError);
+    for (const o of list) this.#end(o.clOrdID);
+    this.cancelled.push(...list.map((o) => o.clOrdID));
+    return Promise.resolve(list.map((o): CancelResult => ({ clOrdID: o.clOrdID, outcome: "ok" })));
+  }
+  modifyStop(a: A): Promise<ModifyStopResult> {
+    this.touch(a);
+    return Promise.resolve({ outcome: "ok" });
+  }
+  lookup(a: A, o: { clOrdID: string }): Promise<LookupResult> {
+    this.touch(a);
+    return Promise.resolve(this.book.get(o.clOrdID) ?? { status: "not_found" });
+  }
+  tradesOf(a: A): Promise<OrderTrade[]> {
+    this.touch(a);
+    return Promise.resolve([]);
+  }
+  recentTrades(a: A): Promise<(OrderTrade & { clOrdID: string })[]> {
+    this.touch(a);
+    return Promise.resolve([]);
+  }
+  readPositions(a: A): Promise<Map<string, Pos>> {
+    this.touch(a);
+    if (this.positionsError !== null) return Promise.reject(this.positionsError);
+    return Promise.resolve(new Map(this.positions));
+  }
+  setLeverage(
+    a: A,
+    input: { market: string; leverage: number; marginMode: "cross" | "isolated" },
+  ): Promise<LeverageResult> {
+    this.touch(a);
+    this.settings.set(input.market, { leverage: input.leverage, marginMode: input.marginMode });
+    return Promise.resolve({ outcome: "ok" });
+  }
+  readLeverage(
+    a: A,
+    market: string,
+  ): Promise<{ setting: LeverageSetting | null; position: LeverageSetting | null }> {
+    this.touch(a);
+    return Promise.resolve({ setting: this.settings.get(market) ?? null, position: null });
+  }
+  builderApproved(a: A): Promise<boolean> {
+    this.touch(a);
+    return Promise.resolve(true);
+  }
+}
+
+class FakeSodex extends Recorder<AccountRef> implements Gateway {
+  constructor() {
+    super((n) => BigInt(n));
+  }
+}
+
+class FakeOndo extends Recorder<OndoAccountRef> implements OndoGatewayApi {
+  readonly marketsCancelled: string[][] = [];
+  readonly openReads: string[] = [];
+  constructor() {
+    super((n) => n.toString(16).padStart(32, "0"));
+  }
+  openOrders(
+    a: OndoAccountRef,
+    market: string,
+  ): Promise<{ clOrdID: string | null; market: string }[]> {
+    this.touch(a);
+    this.openReads.push(market);
+    return Promise.resolve([]);
+  }
+  cancelMarkets(a: OndoAccountRef, markets: readonly string[]): Promise<CancelMarketResult[]> {
+    this.touch(a);
+    this.marketsCancelled.push([...markets]);
+    for (const o of this.received)
+      if (markets.includes(o.market)) {
+        const cur = this.book.get(o.clOrdID);
+        if (cur?.status === "open") this.book.set(o.clOrdID, { ...cur, status: "cancelled" });
+      }
+    return Promise.resolve(markets.map((market) => ({ market, outcome: "ok" as const })));
+  }
+}
+
+/** Dữ liệu thị trường Ondo giả (Redis của marketdata, DEC-423): chỉ market Ondo của bot. */
+class FakeOndoMarket implements OndoMarketReader {
+  lastPrice: { price: string; at: number } | null = null;
+  top: { bid: string; ask: string; at: number } | null = null;
+  rules(market: string) {
+    return Promise.resolve(market === ONDO_M ? rules : undefined);
+  }
+  last() {
+    return Promise.resolve(this.lastPrice);
+  }
+  book() {
+    return Promise.resolve(this.top);
+  }
+  depthTop() {
+    const t = this.top;
+    return Promise.resolve(
+      t === null
+        ? null
+        : { bid: t.bid, ask: t.ask, bidNotional: "50000", askNotional: "50000", at: t.at },
+    );
+  }
+  candles() {
+    return Promise.resolve([]);
+  }
+  feed() {
+    return Promise.resolve("open" as const);
+  }
+}
+
+let pg: StartedPostgreSqlContainer;
+let redisC: StartedTestContainer;
+let db: Db;
+let pool: ReturnType<typeof createDb>["pool"];
+const redises: Redis[] = [];
+const engines: Engine[] = [];
+let clock = 1_790_000_000_000;
+
+beforeAll(async () => {
+  pg = await new PostgreSqlContainer("timescale/timescaledb:2.16.1-pg16").start();
+  redisC = await new GenericContainer("redis:7.4-alpine").withExposedPorts(6379).start();
+  await runMigrations(pg.getConnectionUri());
+  ({ db, pool } = createDb(pg.getConnectionUri()));
+});
+afterAll(async () => {
+  for (const r of redises) r.disconnect();
+  await pool.end();
+  await Promise.all([pg.stop(), redisC.stop()]);
+});
+beforeEach(async () => {
+  const r = newRedis();
+  await r.flushall();
+  await db.execute(
+    sql`update bots set state = 'stopped' where state not in ('stopped', 'archived')`,
+  );
+  await db.execute(
+    sql`update orders set status = 'cancelled' where status in ('open', 'unknown', 'partially_filled')`,
+  );
+});
+afterEach(() => {
+  for (const e of engines.splice(0)) e.kill();
+});
+
+function newRedis() {
+  const r = new Redis(`redis://${redisC.getHost()}:${String(redisC.getMappedPort(6379))}`);
+  redises.push(r);
+  return r;
+}
+
+/** Đỉnh sổ SoDEX giả (REST orderbook) cho nhịp `books` của Hedge. */
+let sodexTop = { bid: "99.98", ask: "100.02" };
+
+function makeEngine(sodex: FakeSodex, ondo: FakeOndo, md: FakeOndoMarket, ondoEnabled = true) {
+  const e = new Engine({
+    db,
+    redis: newRedis(),
+    gateway: sodex,
+    workerId: "w1",
+    log,
+    now: () => clock,
+    leaseTtlMs: 30_000,
+    shards: SHARDS,
+    // SoDEX không có market Ondo: rules của leg Ondo chỉ đến từ `md:instr:ondo` (DEC-423).
+    rules: (m) => Promise.resolve(m === ONDO_M ? undefined : rules),
+    orderbook: (m) =>
+      Promise.resolve(
+        m === SODEX_M ? { ...sodexTop, bidNotional: "50000", askNotional: "50000" } : null,
+      ),
+    depthCapMarkets: { all: false, markets: [] },
+    feeCheckMs: 0,
+    ondoEnabled,
+    ondo: { gateway: ondo, market: md },
+  });
+  engines.push(e);
+  return e;
+}
+
+const hedgeConfig = () => ({
+  mode: "two_exchanges",
+  marketA: SODEX_M,
+  marketOndo: ONDO_M,
+  sizeUsdc: "200",
+  sliceUsdc: "200",
+  leverage: 3,
+  fillRetries: 3,
+  retryWaitSec: 10,
+  maxGapPct: "0.30",
+  slPct: "3",
+  tpPct: "3",
+  holdMinMin: 60,
+  holdMaxMin: 60,
+  maxLossUsdc: "50",
+  marginGuardPct: "40",
+});
+
+async function newUser() {
+  const [u] = await db
+    .insert(users)
+    .values({ email: `${String(Math.random())}@x.test` })
+    .returning();
+  return u?.id ?? "";
+}
+
+/**
+ * Bot `multi`: account SoDEX (key active) + account Ondo, mặc định `active` và ghim vào account SoDEX đó (S2). `pin: false`
+ * = account Ondo không ghim (Q3).
+ */
+async function seedMulti(
+  opts: { ondoStatus?: "active" | "deleted"; pin?: boolean; state?: string } = {},
+) {
+  const userId = await newUser();
+  const [s] = await db
+    .insert(sodexAccounts)
+    .values({
+      userId,
+      address: "0x4E1e4796c10C637EDAB56461450BD8D02EFb29Db",
+      sodexAccountId: BigInt(Math.floor(Math.random() * 1e9)),
+      network: "mainnet",
+      status: "connected",
+    })
+    .returning();
+  const sodexId = s?.id ?? "";
+  await db.insert(apiKeys).values({
+    sodexAccountId: sodexId,
+    name: "DRIFT",
+    publicKey: "0x1563915e194D8CfBA1943570603F7606A3115508",
+    ciphertext: "vault:v1:test",
+    kmsKeyRef: "test",
+    last4: "5508",
+    permissionsMask: 14,
+    expiresAt: new Date(clock + 1e10),
+    status: "active",
+  });
+  const status = opts.ondoStatus ?? "active";
+  const [o] = await db
+    .insert(ondoAccounts)
+    .values({
+      userId,
+      environment: "sandbox",
+      keyId: `ondoKeyId_TESTONLY${String(Math.random()).slice(2, 8)}`,
+      secretCiphertext: status === "active" ? "vault:v1:test" : null,
+      kmsKeyRef: "vault-transit:drift-ondo",
+      last4: "ONLY",
+      scopes: ["trade"],
+      status,
+      shardSodexAccountId: opts.pin === false ? null : sodexId,
+    })
+    .returning();
+  const ondoId = o?.id ?? "";
+  const [bot] = await db
+    .insert(bots)
+    .values({
+      userId,
+      venue: "multi",
+      sodexAccountId: sodexId,
+      ondoAccountId: ondoId,
+      strategy: "hedge",
+      market: SODEX_M,
+      engine: "perps",
+      name: "Hedge",
+      state: (opts.state ?? "starting") as "starting",
+    })
+    .returning();
+  const botId = bot?.id ?? "";
+  const [version] = await db
+    .insert(botVersions)
+    .values({ botId, version: 1, paramSource: "manual", status: "active", config: hedgeConfig() })
+    .returning();
+  await db
+    .update(bots)
+    .set({ activeVersionId: version?.id ?? "" })
+    .where(eq(bots.id, botId));
+  return { botId, sodexId, ondoId, userId };
+}
+
+const botOf = async (botId: string) => (await db.select().from(bots).where(eq(bots.id, botId)))[0];
+const ordersOf = (botId: string) => db.select().from(orders).where(eq(orders.botId, botId));
+const mine = (g: { received: OrderIntent[] }, botId: string) =>
+  g.received.filter((o) => o.clOrdID.startsWith(clOrdPrefix(botId)));
+const must = <T>(v: T | undefined): T => {
+  if (v === undefined) throw new Error("missing");
+  return v;
+};
+
+/** Một giây: giá SoDEX (NATS) và giá / sổ Ondo (Redis) mới, rồi một vòng engine. */
+async function seconds(e: Engine, md: FakeOndoMarket, n: number) {
+  for (let i = 0; i < n; i += 1) {
+    clock += 1_000;
+    md.top = { bid: "100.03", ask: "100.07", at: clock };
+    md.lastPrice = { price: "100.05", at: clock };
+    await e.onPrice(SODEX_M, "100.00", clock);
+    await e.pollOndoMarkets();
+    await e.tick();
+  }
+}
+
+/** Bot `multi` đang chạy, đã gửi phần đầu ở cả hai leg; `fill` = khớp hết qua stream của từng sàn. */
+async function entered(fill = true) {
+  const sodex = new FakeSodex();
+  const ondo = new FakeOndo();
+  const md = new FakeOndoMarket();
+  sodexTop = { bid: "99.98", ask: "100.02" };
+  const seeded = await seedMulti();
+  const e = makeEngine(sodex, ondo, md);
+  for (
+    let i = 0;
+    i < 10 && mine(sodex, seeded.botId).length + mine(ondo, seeded.botId).length < 2;
+    i += 1
+  )
+    await seconds(e, md, 1);
+  const sliceA = must(mine(sodex, seeded.botId).find((o) => o.tag.includes(":in1:")));
+  const sliceB = must(mine(ondo, seeded.botId).find((o) => o.tag.includes(":in1:")));
+  if (fill) {
+    clock += 1;
+    await e.onFill(
+      seeded.sodexId,
+      sliceA.clOrdID,
+      sliceA.quantity,
+      sliceA.price ?? "100",
+      "0",
+      clock,
+    );
+    clock += 1;
+    await e.onFill(
+      seeded.ondoId,
+      sliceB.clOrdID,
+      sliceB.quantity,
+      sliceB.price ?? "100",
+      "0",
+      clock,
+    );
+  }
+  return { sodex, ondo, md, e, sliceA, sliceB, ...seeded };
+}
+
+async function ledgers(botId: string) {
+  const [rt] = await db
+    .select({ state: botRuntime.state })
+    .from(botRuntime)
+    .where(eq(botRuntime.botId, botId));
+  return (rt?.state as { ledgers: Record<"A" | "B", { position: string }> }).ledgers;
+}
+
+describe("Hedge two_exchanges on SoDEX and Ondo (#728)", () => {
+  it("routes leg A only to SoDEX and leg B only to Ondo, each with its own account and leverage", async () => {
+    const { sodex, ondo, e, botId, sodexId, ondoId, sliceA, sliceB } = await entered(false);
+    // Short ở sàn giá cao hơn (Ondo 100.05 > SoDEX 100.00), lệnh passive theo sổ của từng sàn.
+    expect([sliceA.market, sliceA.side, sliceA.price, sliceA.reduceOnly]).toEqual([
+      SODEX_M,
+      "buy",
+      "99.98",
+      false,
+    ]);
+    expect([sliceB.market, sliceB.side, sliceB.price, sliceB.reduceOnly]).toEqual([
+      ONDO_M,
+      "sell",
+      "100.07",
+      false,
+    ]);
+    expect(mine(sodex, botId).every((o) => o.market === SODEX_M)).toBe(true);
+    expect(mine(ondo, botId).every((o) => o.market === ONDO_M)).toBe(true);
+    expect(new Set(sodex.accounts)).toEqual(new Set([`sodex:${sodexId}`]));
+    expect(new Set(ondo.accounts)).toEqual(new Set([`ondo:${ondoId}`]));
+    // Leg SoDEX isolated, leg Ondo cross (Ondo chỉ có cross), mỗi leg trên sàn của nó.
+    expect(sodex.settings.get(SODEX_M)).toEqual({ leverage: 3, marginMode: "isolated" });
+    expect(sodex.settings.has(ONDO_M)).toBe(false);
+    expect(ondo.settings.get(ONDO_M)).toEqual({ leverage: 3, marginMode: "cross" });
+    expect(ondo.settings.has(SODEX_M)).toBe(false);
+    // Dòng lệnh mang account của leg (CHECK `orders_venue_account_ck`).
+    for (const o of await ordersOf(botId))
+      expect([o.market, o.sodexAccountId, o.ondoAccountId]).toEqual(
+        o.market === SODEX_M ? [SODEX_M, sodexId, null] : [ONDO_M, null, ondoId],
+      );
+    expect((await botOf(botId))?.state).toBe("running");
+    await e.stop();
+  });
+
+  it("books fills from each venue's stream and protects each leg on its own venue", async () => {
+    const { sodex, ondo, e, botId, sliceA, sliceB } = await entered();
+    const l = await ledgers(botId);
+    expect(l.A.position).toBe(sliceA.quantity);
+    expect(l.B.position).toBe(`-${sliceB.quantity}`);
+    const protA = mine(sodex, botId).filter((o) => o.reduceOnly);
+    const protB = mine(ondo, botId).filter((o) => o.reduceOnly);
+    expect(protA.length).toBeGreaterThan(0);
+    expect(protB.length).toBeGreaterThan(0);
+    expect(protA.every((o) => o.market === SODEX_M)).toBe(true);
+    // Leg Ondo: TP là lệnh stop `takeProfit` của Ondo (nativeTakeProfit chỉ cho leg Ondo).
+    expect(protB.map((o) => o.stop?.kind ?? "sl").sort()).toEqual(["sl", "tp"]);
+    expect(protB.every((o) => o.market === ONDO_M)).toBe(true);
+    expect(protA.some((o) => o.stop?.kind === "tp")).toBe(false);
+    await e.stop();
+  });
+
+  it("does not load a multi bot whose Ondo account is not pinned, not active, or when Ondo is off", async () => {
+    const cases = [
+      { seed: { pin: false }, enabled: true, linked: true },
+      { seed: { ondoStatus: "deleted" as const }, enabled: true, linked: false },
+      { seed: {}, enabled: false, linked: false },
+    ];
+    for (const c of cases) {
+      const sodex = new FakeSodex();
+      const ondo = new FakeOndo();
+      const md = new FakeOndoMarket();
+      const { botId } = await seedMulti(c.seed);
+      const e = makeEngine(sodex, ondo, md, c.enabled);
+      await seconds(e, md, 3);
+      const b = await botOf(botId);
+      expect(b?.state).toBe("paused");
+      expect(b?.reasonCode).toBe(ReasonCode.apiKeyDeleted);
+      expect(mine(sodex, botId)).toEqual([]);
+      expect(mine(ondo, botId)).toEqual([]);
+      const events = await db
+        .select({ decision: botEvents.decision })
+        .from(botEvents)
+        .where(eq(botEvents.botId, botId));
+      expect(
+        events.some((x) => x.decision === "Ondo Perps key not linked to this SoDEX account"),
+      ).toBe(c.linked);
+      await e.stop();
+      await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+    }
+  });
+
+  it("Stop closes each leg on its own venue clamped by that venue's position; a failed read on one venue keeps stopping", async () => {
+    const { sodex, ondo, e, botId, sliceA, sliceB } = await entered();
+    // Leg SoDEX: sàn chỉ còn một nửa (sổ cái lệch) → đóng phần thật, Needs attention. Leg Ondo khớp sổ cái.
+    const half = (Number(sliceA.quantity) / 2).toString();
+    sodex.positions.set(SODEX_M, { size: half, entryPrice: "100" });
+    ondo.positions.set(ONDO_M, { size: `-${sliceB.quantity}`, entryPrice: "100" });
+    // Vị thế tay của account Ondo trên market khác: không thuộc bot, không đóng.
+    ondo.positions.set("BTC-USD.P", { size: "1", entryPrice: "100" });
+    ondo.positionsError = new Error("ondo positions read failed");
+    await db.update(bots).set({ state: "stopping", closeOnStop: true }).where(eq(bots.id, botId));
+    for (let i = 0; i < 4; i += 1) {
+      clock += 6_000;
+      await e.tick();
+    }
+    expect((await botOf(botId))?.state).toBe("stopping");
+    expect(mine(sodex, botId).filter((o) => o.tag === "close")).toEqual([]);
+    expect(mine(ondo, botId).filter((o) => o.tag === "close")).toEqual([]);
+    // Quét Ondo chỉ trên market của leg Ondo, với account Ondo.
+    expect(ondo.marketsCancelled).toEqual([[ONDO_M]]);
+    ondo.positionsError = null;
+    for (let i = 0; i < 12 && (await botOf(botId))?.state !== "stopped"; i += 1) {
+      clock += 6_000;
+      await e.tick();
+    }
+    const closeA = mine(sodex, botId).filter((o) => o.tag === "close");
+    const closeB = mine(ondo, botId).filter((o) => o.tag === "close");
+    expect(closeA.map((o) => [o.market, o.side, o.quantity, o.reduceOnly, o.type])).toEqual([
+      [SODEX_M, "sell", half, true, "market"],
+    ]);
+    expect(closeB.map((o) => [o.market, o.side, o.quantity, o.reduceOnly, o.type])).toEqual([
+      [ONDO_M, "buy", sliceB.quantity, true, "market"],
+    ]);
+    const rows = await ordersOf(botId);
+    const rowOf = (id: string) => must(rows.find((o) => o.clOrdId === id));
+    expect(rowOf(must(closeA[0]).clOrdID).sodexAccountId).not.toBeNull();
+    expect(rowOf(must(closeB[0]).clOrdID).ondoAccountId).not.toBeNull();
+    const b = await botOf(botId);
+    expect(b?.state).toBe("stopped");
+    expect(b?.needsAttention).toBe(true);
+    await e.stop();
+  });
+
+  it("pauses with HEDGE_VENUE_DOWN after Ondo REST fails for 30 s; RATE_LIMITED never counts", async () => {
+    for (const rateLimited of [true, false]) {
+      const { sodex, ondo, md, e, botId, sliceA, sliceB } = await entered();
+      sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
+      ondo.positions.set(ONDO_M, { size: `-${sliceB.quantity}`, entryPrice: "100" });
+      await seconds(e, md, 35);
+      expect((await botOf(botId))?.state).toBe("running");
+      ondo.positionsError = rateLimited
+        ? new AppError(ErrorCode.rateLimited, "Ondo rate limit reached")
+        : new Error("ETIMEDOUT");
+      for (let i = 0; i < 80 && (await botOf(botId))?.state === "running"; i += 1)
+        await seconds(e, md, 1);
+      const b = await botOf(botId);
+      if (rateLimited) {
+        expect(b?.state).toBe("running");
+      } else {
+        expect(b?.state).toBe("paused");
+        expect(b?.reasonCode).toBe(ReasonCode.hedgeVenueDown);
+        expect(b?.needsAttention).toBe(true);
+      }
+      await e.stop();
+      await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+    }
+  });
+  it("keeps the Ondo dead man's switch off for a multi bot's Ondo account (DEC-440)", async () => {
+    const { e, ondoId, botId } = await entered();
+    const acc = e.activeOndoAccounts().find((x) => x.account.id === ondoId);
+    expect(acc?.deadMan).toBe(false);
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+
+  it("still cancels the SoDEX slice when the Ondo cancel fails (review #738 S2)", async () => {
+    const { sodex, ondo, md, e, botId, sliceA } = await entered(false);
+    ondo.cancelError = new Error("ETIMEDOUT");
+    for (let i = 0; i < 90 && !sodex.cancelled.includes(sliceA.clOrdID); i += 1)
+      await seconds(e, md, 1);
+    expect(sodex.cancelled).toContain(sliceA.clOrdID);
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+
+  it("pauses with HEDGE_VENUE_DOWN when SoDEX REST fails for 30 s", async () => {
+    const { sodex, ondo, md, e, botId, sliceA, sliceB } = await entered();
+    sodex.positions.set(SODEX_M, { size: sliceA.quantity, entryPrice: "100" });
+    ondo.positions.set(ONDO_M, { size: `-${sliceB.quantity}`, entryPrice: "100" });
+    await seconds(e, md, 35);
+    expect((await botOf(botId))?.state).toBe("running");
+    sodex.positionsError = new Error("ETIMEDOUT");
+    for (let i = 0; i < 120 && (await botOf(botId))?.state === "running"; i += 1)
+      await seconds(e, md, 1);
+    const b = await botOf(botId);
+    expect(b?.state).toBe("paused");
+    expect(b?.reasonCode).toBe(ReasonCode.hedgeVenueDown);
+    await e.stop();
+    await db.update(bots).set({ state: "stopped" }).where(eq(bots.id, botId));
+  });
+});

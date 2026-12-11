@@ -42,6 +42,14 @@ import {
   type HedgeLeg,
   type HedgeSideWhy,
 } from "./sides";
+import {
+  chooseVenueSides,
+  gapWaitLog,
+  hedgeEntryGate,
+  hedgeVenueDown,
+  venueDownActions,
+  venueSideWhyText,
+} from "./two-exchanges";
 
 export * from "./guards";
 export * from "./sides";
@@ -165,6 +173,12 @@ export interface HedgeState {
    * Stop đóng theo leg, fill khi không có runner).
    */
   legMarkets: Record<HedgeLeg, string>;
+  /** Chỉ `two_exchanges`: lúc nhận giá gần nhất theo market (ms), cho cổng giá mới / lệch giá trước mỗi phần vào. */
+  priceAt?: Record<string, number>;
+  /** Chỉ `two_exchanges`: đang chờ vì lệch giá quá `maxGapPct` (dòng Decisions chỉ ghi một lần mỗi đợt chờ, review #732). */
+  gapWaiting?: boolean;
+  /** Chỉ `two_exchanges`: số thứ tự phần vào đang chờ cổng giá (timer thử lại); null / thiếu = không chờ. */
+  pendingSlice?: number | null;
 }
 
 /** Số vòng gần nhất giữ trong state cho bảng Rounds (lịch sử đầy đủ nằm ở Decisions). */
@@ -196,7 +210,9 @@ const noProt = (): HedgeProtection => ({
   tpRefused: false,
 });
 
-export function initialHedgeState(c?: Pick<HedgeConfig, "marketA" | "marketB">): HedgeState {
+export function initialHedgeState(
+  c?: Pick<HedgeConfig, "marketA" | "marketB"> & Partial<Pick<HedgeConfig, "mode" | "marketOndo">>,
+): HedgeState {
   return {
     phase: "idle",
     round: 0,
@@ -225,7 +241,13 @@ export function initialHedgeState(c?: Pick<HedgeConfig, "marketA" | "marketB">):
     real: {},
     mismatchStrikes: 0,
     syncCheckedAt: 0,
-    legMarkets: { A: c?.marketA ?? "", B: c?.marketB ?? c?.marketA ?? "" },
+    legMarkets: {
+      A: c?.marketA ?? "",
+      B:
+        c?.mode === HedgeMode.twoExchanges
+          ? (c.marketOndo ?? c.marketA)
+          : (c?.marketB ?? c?.marketA ?? ""),
+    },
   };
 }
 
@@ -252,15 +274,23 @@ function protLive(s: HedgeState, leg: HedgeLeg, role: "sl" | "tp"): boolean {
 
 /* ------------------------------------------------------ Tiện ích ------------------------------------------------------ */
 
+/**
+ * Market của leg. `two_exchanges` (DEC-439): leg A là SoDEX (`marketA`), leg B là Ondo Perps (`marketOndo`); hai market
+ * luôn khác nhau (Ondo có hậu tố `.P`), nên engine định tuyến lệnh theo market.
+ */
 export function hedgeMarketOf(c: HedgeConfig, leg: HedgeLeg): string {
-  return leg === "A" ? c.marketA : (c.marketB ?? c.marketA);
+  if (leg === "A") return c.marketA;
+  if (c.mode === HedgeMode.twoExchanges) return c.marketOndo ?? c.marketA;
+  return c.marketB ?? c.marketA;
 }
 
 function legOfMarket(c: HedgeConfig, market: string): HedgeLeg | null {
   if (market === c.marketA) return "A";
-  if (market === c.marketB) return "B";
+  if (market === hedgeMarketOf(c, "B")) return "B";
   return null;
 }
+
+const isTwo = (c: HedgeConfig) => c.mode === HedgeMode.twoExchanges;
 
 const isLong = (s: HedgeState, leg: HedgeLeg) => s.longLeg === leg;
 const sideWord = (s: HedgeState, leg: HedgeLeg) => (isLong(s, leg) ? "long" : "short");
@@ -355,9 +385,37 @@ function markPrice(s: HedgeState, market: string): string | undefined {
 
 /* ------------------------------------------------------ Một vòng ------------------------------------------------------ */
 
-function startRound(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R {
-  if (c.mode === HedgeMode.twoExchanges)
-    return halt(s, ReasonCode.orderRejected, "Two exchanges mode is not available yet.", "Paused");
+/**
+ * `two_exchanges`: cổng giá trước một phần vào (S14.1 mục 2). Chờ khi thiếu giá, giá cũ hơn 5 s hoặc lệch quá `maxGapPct`;
+ * chờ bao lâu cũng không pause (Q6). Dòng "Waiting: prices too far apart." chỉ ghi lần đầu của mỗi đợt chờ.
+ */
+function entryGate(
+  c: HedgeConfig,
+  s: HedgeState,
+  at: number,
+): { ok: true; state: HedgeState } | { ok: false; r: R } {
+  const mA = hedgeMarketOf(c, "A");
+  const mB = hedgeMarketOf(c, "B");
+  const quote = (m: string) => {
+    const mid = markPrice(s, m);
+    return mid === undefined ? undefined : { mid, at: s.priceAt?.[m] ?? 0 };
+  };
+  const g = hedgeEntryGate({
+    maxGapPct: c.maxGapPct,
+    quotes: { sodex: quote(mA), ondo: quote(mB) },
+    now: at,
+  });
+  if (g.ok) return { ok: true, state: s.gapWaiting === true ? { ...s, gapWaiting: false } : s };
+  if (g.wait === "gap" && s.gapWaiting !== true)
+    return {
+      ok: false,
+      r: { actions: [gapWaitLog(g.gapPct, c.maxGapPct)], state: { ...s, gapWaiting: true } },
+    };
+  return { ok: false, r: none(s) };
+}
+
+function startRound(c: HedgeConfig, prev: HedgeState, ctx: StepContext, at: number): R {
+  let s = prev;
   if (ctx.versionPending !== undefined) return none(s);
   if (liveIds(s).length > 0) return none(s);
   if (!dec(s.ledgers.A.position).isZero() || !dec(s.ledgers.B.position).isZero()) return none(s);
@@ -371,13 +429,32 @@ function startRound(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number)
   if (markPrice(s, mA) === undefined || markPrice(s, mB) === undefined) return none(s);
   if (ctx.rules[mA] === undefined || ctx.rules[mB] === undefined) return none(s);
   const round = s.round + 1;
-  const choice = chooseHedgeSides({
-    sides: c.sides,
-    botId: ctx.botId,
-    round,
-    fundingA: s.funding[mA],
-    fundingB: s.funding[mB],
-  });
+  let choice: { long: HedgeLeg; why: HedgeSideWhy };
+  let because: string;
+  if (isTwo(c)) {
+    const gate = entryGate(c, s, at);
+    if (!gate.ok) return gate.r;
+    s = gate.state;
+    // Short ở sàn giá cao hơn (DEC-433 / DEC-439); leg A = SoDEX, leg B = Ondo Perps.
+    const sides = chooseVenueSides({
+      sodexMid: markPrice(s, mA) ?? "0",
+      ondoMid: markPrice(s, mB) ?? "0",
+      botId: ctx.botId,
+      round,
+    });
+    if (sides === null) return none(s);
+    choice = { long: sides.long === "sodex" ? "A" : "B", why: sides.why };
+    because = venueSideWhyText(sides);
+  } else {
+    choice = chooseHedgeSides({
+      sides: c.sides,
+      botId: ctx.botId,
+      round,
+      fundingA: s.funding[mA],
+      fundingB: s.funding[mB],
+    });
+    because = sideWhyText(choice.why, hedgeMarketOf(c, choice.long));
+  }
   const longM = hedgeMarketOf(c, choice.long);
   const shortM = hedgeMarketOf(c, other(choice.long));
   const state: HedgeState = {
@@ -401,11 +478,12 @@ function startRound(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number)
       net: (net ?? new Decimal(0)).toString(),
     },
     mismatchStrikes: 0,
+    ...(isTwo(c) ? { pendingSlice: null } : {}),
   };
   const log: StrategyAction = {
     type: "log",
     decision: `Round ${String(round)} started`,
-    why: `Long ${longM}, short ${shortM}, because ${sideWhyText(choice.why, longM)}.`,
+    why: `Long ${longM}, short ${shortM}, because ${because}.`,
   };
   const next = startSlice(c, state, ctx, "in", 1, at);
   return { actions: [log, ...next.actions], state: next.state };
@@ -426,12 +504,23 @@ function entryUsdc(c: HedgeConfig, s: HedgeState, ctx: StepContext): string {
 
 function startSlice(
   c: HedgeConfig,
-  s: HedgeState,
+  prev: HedgeState,
   ctx: StepContext,
   dir: "in" | "out",
   index: number,
   at: number,
 ): R {
+  let s = prev;
+  if (dir === "in" && isTwo(c)) {
+    const gate = entryGate(c, s, at);
+    // Chờ: timer thử lại phần này (`pendingSlice`); SL / TP của phần đã vào vẫn nằm trên sàn.
+    if (!gate.ok)
+      return {
+        actions: gate.r.actions,
+        state: { ...gate.r.state, slice: null, pendingSlice: index },
+      };
+    s = gate.state;
+  }
   const target: Record<HedgeLeg, string> = { A: "0", B: "0" };
   const usdc = dir === "in" ? entryUsdc(c, s, ctx) : c.sliceUsdc;
   for (const leg of LEGS) {
@@ -447,7 +536,7 @@ function startSlice(
         return halt(
           cancelled.state,
           ReasonCode.orderRejected,
-          `Slice size is below the ${venueName(ctx)} minimum order for ${market}.`,
+          `Slice size is below the ${venueName(ctx, market)} minimum order for ${market}.`,
           "Paused",
           cancelled.actions,
         );
@@ -475,7 +564,7 @@ function startSlice(
     cancelling: false,
     trimming: false,
   };
-  return placeTry(c, { ...s, slice }, ctx, at);
+  return placeTry(c, { ...s, slice, ...(isTwo(c) ? { pendingSlice: null } : {}) }, ctx, at);
 }
 
 /** Khối lượng còn phải khớp của leg trong phần; dưới mức đặt được thì coi như đủ. */
@@ -938,7 +1027,7 @@ function protect(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
         ...state,
         orders: { ...state.orders, [next.slId]: { ...slRec, qty: qty.toString() } },
       };
-    const nativeTp = ctx.venueOpts?.nativeTakeProfit === true;
+    const nativeTp = nativeTakeProfitOn(ctx, market);
     if (nativeTp) {
       const n = nativeTakeProfit(state, ctx, leg, market, qty.toString(), tp, next);
       actions.push(...n.actions);
@@ -1099,7 +1188,12 @@ function halt(
 ): R {
   return {
     actions: [...extra, { type: "log", decision, why }, { type: "pause", reason }],
-    state: { ...s, phase: "halted", slice: null },
+    state: {
+      ...s,
+      phase: "halted",
+      slice: null,
+      ...(s.pendingSlice != null ? { pendingSlice: null } : {}),
+    },
   };
 }
 
@@ -1133,7 +1227,41 @@ function targetStop(c: HedgeConfig, s: HedgeState): R {
   };
 }
 
-const venueName = (ctx: StepContext) => ctx.venueOpts?.venueName ?? "SoDEX";
+/** Tên sàn của market trong câu chữ (bot `two_exchanges` mỗi leg một sàn: `venueOpts.legs`). */
+const venueName = (ctx: StepContext, market?: string) =>
+  (market === undefined ? undefined : ctx.venueOpts?.legs?.[market]?.venueName) ??
+  ctx.venueOpts?.venueName ??
+  "SoDEX";
+
+const nativeTakeProfitOn = (ctx: StepContext, market: string) =>
+  ctx.venueOpts?.legs?.[market]?.nativeTakeProfit ?? ctx.venueOpts?.nativeTakeProfit === true;
+
+/**
+ * `two_exchanges` (DEC-439 mục 5, Q4 / Q5): một sàn không phản hồi thì huỷ lệnh chờ của phần dở trên cả hai sàn (sàn còn
+ * sống huỷ được ngay, review #732; sàn chết thử lại như mọi lệnh huỷ), giữ SL / TP, bật Needs attention, pause
+ * `HEDGE_VENUE_DOWN`. Không bao giờ tự đóng leg ở sàn còn sống. Đang đóng (unwinding) thì không xen vào.
+ */
+function venueDown(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R | null {
+  if (!isTwo(c) || ctx.venueHealth === undefined) return null;
+  if (s.phase === "unwinding" || s.phase === "halted" || s.phase === "stopped") return null;
+  const down = hedgeVenueDown({
+    health: ctx.venueHealth.health,
+    watchSince: ctx.venueHealth.watchSince,
+    now: at,
+  });
+  if (down === null) return null;
+  const cancelled = cancelAllLive(s, at, protIds(s));
+  return {
+    actions: [...cancelled.actions, ...venueDownActions(down)],
+    state: {
+      ...cancelled.state,
+      phase: "halted",
+      slice: null,
+      pendingSlice: null,
+      gapWaiting: false,
+    },
+  };
+}
 
 /* -------------------------------------------------------- Chốt -------------------------------------------------------- */
 
@@ -1169,7 +1297,7 @@ function guards(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R 
       {
         type: "log",
         decision: "Closed both legs: low margin.",
-        why: `The ${market} ${word} got within ${c.marginGuardPct}% of its liquidation price. The bot closed both legs. Add funds on ${venueName(ctx)} yourself if you want to run again.`,
+        why: `The ${market} ${word} got within ${c.marginGuardPct}% of its liquidation price. The bot closed both legs. Add funds on ${venueName(ctx, market)} yourself if you want to run again.`,
       },
       { type: "pause", reason: ReasonCode.insufficientBalance },
       "low margin",
@@ -1253,10 +1381,16 @@ function checkMismatch(c: HedgeConfig, prev: HedgeState, ctx: StepContext, at: n
     dec(size).isNegative() ? "short" : dec(size).isZero() ? "flat" : "long";
   const val = (r: { size: string; entryPrice: string }) =>
     hedgeAmount(dec(r.size).abs().mul(r.entryPrice));
+  const vA = venueName(ctx, mA);
+  const vB = venueName(ctx, mB);
+  const shows =
+    vA === vB
+      ? `${vA} shows ${mA} ${val(a)} ${word(a.size)}, ${mB} ${val(b)} ${word(b.size)}.`
+      : `${vA} shows ${mA} ${val(a)} ${word(a.size)}, ${vB} shows ${mB} ${val(b)} ${word(b.size)}.`;
   return halt(
     { ...cancelled.state, mismatchStrikes: 0 },
     ReasonCode.hedgeLegsMismatch,
-    `${venueName(ctx)} shows ${mA} ${val(a)} ${word(a.size)}, ${mB} ${val(b)} ${word(b.size)}. The bot stopped new slices and needs you to check. Withdraw or transfer: never.`,
+    `${shows} The bot stopped new slices and needs you to check. Withdraw or transfer: never.`,
     "Paused: legs don’t match.",
     cancelled.actions,
   );
@@ -1364,7 +1498,7 @@ function onTimer(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
       if (o.cancels === HEDGE_CANCEL_TRIES) {
         actions.push({
           type: "log",
-          decision: `Waiting for ${venueName(ctx)} to confirm a cancel`,
+          decision: `Waiting for ${venueName(ctx, hedgeMarketOf(c, o.leg))} to confirm a cancel`,
           why: `No answer after ${String(HEDGE_CANCEL_TRIES)} cancel requests on ${hedgeMarketOf(c, o.leg)}.`,
           teamAlert: "cancel_unconfirmed",
         });
@@ -1379,6 +1513,8 @@ function onTimer(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
     };
   }
   const withActions = (r: R): R => ({ actions: [...actions, ...r.actions], state: r.state });
+  const down = venueDown(c, state, ctx, at);
+  if (down !== null) return withActions(down);
   switch (state.phase) {
     case "idle":
       return withActions(startRound(c, state, ctx, at));
@@ -1390,6 +1526,9 @@ function onTimer(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
     case "entering":
     case "exiting": {
       const sl = state.slice;
+      // `two_exchanges`: phần vào đang chờ cổng giá thì thử lại.
+      if (sl === null && state.phase === "entering" && isTwo(c) && state.pendingSlice != null)
+        return withActions(startSlice(c, state, ctx, "in", state.pendingSlice, at));
       if (sl === null || sl.cancelling || sl.trimming) return withActions(none(state));
       if (at - sl.placedAt < c.retryWaitSec * 1000) return withActions(none(state));
       const live = sl.orders.filter((id) => state.orders[id]?.ended === false);
@@ -1408,6 +1547,12 @@ function onTimer(c: HedgeConfig, s: HedgeState, ctx: StepContext, at: number): R
   }
 }
 
+/** `two_exchanges`: ghi lúc nhận giá của market (cổng giá mới trước mỗi phần vào). */
+function stampPrice(c: HedgeConfig, s: HedgeState, market: string, at: number): HedgeState {
+  if (!isTwo(c)) return s;
+  return { ...s, priceAt: { ...s.priceAt, [market]: at } };
+}
+
 export function stepHedge(c: HedgeConfig, prev: HedgeState, e: StrategyEvent, ctx: StepContext): R {
   const s =
     prev.legMarkets.A === c.marketA && prev.legMarkets.B === hedgeMarketOf(c, "B")
@@ -1417,20 +1562,36 @@ export function stepHedge(c: HedgeConfig, prev: HedgeState, e: StrategyEvent, ct
   if (s.phase === "stopped") return none(s);
   switch (e.type) {
     case "tick": {
-      const state = { ...s, prices: { ...s.prices, [e.market]: e.price } };
       if (legOfMarket(c, e.market) === null) return none(s);
+      const ticked = { ...s, prices: { ...s.prices, [e.market]: e.price } };
+      // Giá giữa lấy từ sổ khi có sổ (`markPrice`): tick chỉ làm mới mốc giá khi market chưa có sổ.
+      const state =
+        s.books[e.market] === undefined ? stampPrice(c, ticked, e.market, e.at) : ticked;
       return guards(c, state, ctx, e.at) ?? none(state);
     }
     case "book": {
       if (legOfMarket(c, e.market) === null) return none(s);
-      return none({ ...s, books: { ...s.books, [e.market]: { bid: e.bid, ask: e.ask } } });
+      return none(
+        stampPrice(
+          c,
+          { ...s, books: { ...s.books, [e.market]: { bid: e.bid, ask: e.ask } } },
+          e.market,
+          e.at,
+        ),
+      );
     }
     case "timer": {
       let state = s;
       if (e.books !== undefined)
         for (const [m, b] of Object.entries(e.books))
           if (b !== null && legOfMarket(c, m) !== null)
-            state = { ...state, books: { ...state.books, [m]: { bid: b.bid, ask: b.ask } } };
+            state = stampPrice(
+              c,
+              { ...state, books: { ...state.books, [m]: { bid: b.bid, ask: b.ask } } },
+              m,
+              // Mốc thật của sổ (Ondo: `md:depth.at`, SoDEX: lúc đọc REST), không phải giờ timer (review #738 B1).
+              b.at ?? e.at,
+            );
       return onTimer(c, state, ctx, e.at);
     }
     case "fundingRate":
@@ -1487,7 +1648,7 @@ function onReject(
   if (rec === undefined || rec.ended) return none(s);
   const ended: HedgeState = { ...s, orders: { ...s.orders, [e.clOrdID]: { ...rec, ended: true } } };
   const m = hedgeMarketOf(c, rec.leg);
-  const why = `${venueName(ctx)} refused the ${rec.role === "sl" ? "stop loss" : rec.role === "tp" ? "take profit" : "order"} on ${m} (${e.code})${e.message === undefined ? "" : `: ${e.message}`}.`;
+  const why = `${venueName(ctx, m)} refused the ${rec.role === "sl" ? "stop loss" : rec.role === "tp" ? "take profit" : "order"} on ${m} (${e.code})${e.message === undefined ? "" : `: ${e.message}`}.`;
   if (s.phase === "unwinding" || s.phase === "halted" || s.phase === "stopped")
     return orderEnded(c, ended, ctx, e.clOrdID, e.at);
   // Thiếu ký quỹ: đóng phần đã vào rồi pause, người dùng tự nạp.
@@ -1558,6 +1719,7 @@ function onResumed(
     mismatchStrikes: 0,
     real: {},
     prot: { A: noProt(), B: noProt() },
+    ...(isTwo(c) ? { pendingSlice: null, gapWaiting: false } : {}),
   };
   const open = LEGS.some((leg) => !dec(state.ledgers[leg].position).isZero());
   if (!open) return { actions: cancelled.actions, state: { ...state, phase: "idle" } };

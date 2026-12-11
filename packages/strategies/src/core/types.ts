@@ -3,6 +3,7 @@ import type { MmOrderContext, MmQuoteSnapshot } from "@drift/shared/mm-quote";
 import type { VbSignalSnapshot } from "@drift/shared/vb-signal";
 
 import type { WaitingInfo } from "../common/entry";
+import type { HedgeVenueHealth, HedgeVenueLeg } from "../hedge/two-exchanges";
 
 // Hợp đồng chung của mọi chiến lược (STRATEGIES.md "Quy ước chung"): hàm thuần
 // `step(config, state, event, ctx) → { actions, state }`. Không I/O; tiền và giá là chuỗi thập phân.
@@ -270,6 +271,11 @@ export interface BookTop {
   ask: string;
   bidNotional: string;
   askNotional: string;
+  /**
+   * Lúc sàn / marketdata có sổ này (ms): Ondo lấy `at` của `md:depth`, SoDEX lấy lúc đọc REST. Hedge `two_exchanges` dùng
+   * cho cổng giá mới (không bao giờ đóng dấu bằng giờ timer, review #738 B1). Thiếu = không biết.
+   */
+  at?: number;
 }
 
 /** Phía mua của sổ lệnh (giá mua tốt nhất + notional 10 mức), đủ cho lệnh bán (DEC-416). */
@@ -391,6 +397,19 @@ export interface StepContext {
      * hoạt, dời giá bằng `modifyStop`) thay cho lệnh limit reduce-only.
      */
     nativeTakeProfit?: boolean;
+    /**
+     * Bot nhiều sàn (Hedge `two_exchanges`, DEC-439): khả năng riêng theo MARKET của từng leg, đè lên các field ở trên cho
+     * lệnh / câu chữ của market đó (ví dụ `{ "ETH-USD.P": { venueName: "Ondo Perps", nativeTakeProfit: true } }`).
+     */
+    legs?: Record<string, { venueName?: string; nativeTakeProfit?: boolean }>;
+  };
+  /**
+   * Chỉ bot Hedge `two_exchanges` tiền thật (H6c, #728): sức khoẻ từng sàn engine theo dõi, và lúc bắt đầu theo dõi (Start
+   * / Resume / nạp lại runner). Thiếu = không kiểm sàn chết (backtest, dry run, bot một sàn).
+   */
+  venueHealth?: {
+    health: Readonly<Record<HedgeVenueLeg, HedgeVenueHealth>>;
+    watchSince: number;
   };
 }
 

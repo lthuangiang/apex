@@ -101,14 +101,8 @@ export const hedgeConfigSchema = z
     ).default(HEDGE_LIMITS.marginGuardPct.default),
   })
   .superRefine((c, ctx) => {
-    // Giai đoạn 3 (DEC-433) mới mở `two_exchanges`: tới lúc đó schema chặn luôn, không để bot được tạo rồi mới pause. Gỡ ở
-    // H6d (#729) cùng lúc API mở; các kiểm tra `marketOndo` bên dưới đã chạy từ H6a (#726).
-    if (c.mode === HedgeMode.twoExchanges)
-      ctx.addIssue({
-        code: "custom",
-        path: ["mode"],
-        message: "Two exchanges is not available yet.",
-      });
+    // `two_exchanges` (DEC-439): schema nhận từ H6c (#728) để engine nạp được bot `multi`; API vẫn chặn tạo ở
+    // `assertHedgePhase` tới H6d (#729).
     if (c.mode === HedgeMode.oneExchange) {
       if (c.marketB === undefined || c.marketB.length === 0)
         ctx.addIssue({ code: "custom", path: ["marketB"], message: "Required." });

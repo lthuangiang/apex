@@ -69,6 +69,7 @@ export function redisOndoMarket(kv: KvReader): OndoMarketReader {
         ask: ask[0],
         bidNotional: notional(v.bids),
         askNotional: notional(v.asks),
+        at: v.at,
       };
     },
     async candles(market) {

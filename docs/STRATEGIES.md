@@ -564,7 +564,7 @@ Giữ nguyên DEC-436 / DEC-435, chạy riêng cho từng leg:
 
 #### 4. Một sàn không phản hồi khi đang có vị thế
 
-- **Phát hiện:** một sàn "không phản hồi" khi trong 30 s liên tục (màn E: "didn't answer for 30 s") không có lần gọi REST nào thành công tới sàn đó cho account của bot, **hoặc** giá của sàn đó cũ hơn 30 s, **hoặc** (Ondo) WS private mất login. Lỗi do giới hạn tốc độ của chính DeskLabs (`RATE_LIMITED`, Redis bucket) không tính là sàn không phản hồi (Q4, PM chốt).
+- **Phát hiện** (ngữ nghĩa chính xác: DEC-440)**:** một sàn "không phản hồi" khi trong 30 s liên tục (màn E: "didn't answer for 30 s") không có lần gọi REST nào thành công tới sàn đó cho account của bot, **hoặc** giá của sàn đó cũ hơn 30 s, **hoặc** (Ondo) WS private mất login. Lỗi do giới hạn tốc độ của chính DeskLabs (`RATE_LIMITED`, Redis bucket) không tính là sàn không phản hồi (Q4, PM chốt).
 - **Hành vi:** pause `HEDGE_VENUE_DOWN` (mục 6) + bật Needs attention: không vào phần mới, không mở vòng mới; SL / TP đã nằm trên sổ của cả hai sàn giữ nguyên (màn E). Lệnh đang chờ khớp của phần dở ở sàn còn sống thì huỷ (để không khớp thêm một phía). Lệnh có kết quả không rõ ở sàn chết → `unknown`, đối soát khi sàn sống lại (quy tắc 7), không gửi lại gì.
 - **Không bao giờ tự đóng leg ở sàn còn sống (Q5, người dùng chốt)** để "cân" leg kia: đóng một phía khi không thấy phía kia là đánh cược mù. Ngoại lệ: SL / TP của leg sống khớp → chiến lược muốn đóng leg kia nhưng sàn chết → giữ yêu cầu đóng, thử lại khi sàn sống, bật Needs attention ngay.
 - **Resume:** chỉ bằng tay (màn E: "The bot resumes when you press Resume"); API chặn Resume khi engine vẫn thấy sàn không phản hồi. Resume chạy kiểm `HEDGE_LEGS_MISMATCH` trước khi vào phần mới.

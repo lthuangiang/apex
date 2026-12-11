@@ -43,7 +43,7 @@ export interface HedgeVenueQuote {
   at: number;
 }
 
-export type HedgeVenueQuotes = Partial<Record<HedgeVenueLeg, HedgeVenueQuote>>;
+export type HedgeVenueQuotes = Partial<Record<HedgeVenueLeg, HedgeVenueQuote | undefined>>;
 
 /** Lệch giá hai sàn theo % giá nhỏ hơn: |a − b| / min(a, b) × 100. null khi một giá ≤ 0. */
 export function hedgePriceGapPct(a: string, b: string): Decimal | null {
@@ -144,12 +144,33 @@ export function gapWaitLog(gapPct: Decimal, maxGapPct: string): StrategyAction {
  * Tín hiệu sức khoẻ của một sàn, engine giữ. `restFailingSince`: lần đầu một lần gọi REST tới sàn cho account của bot thất
  * bại (lỗi sàn, timeout, lỗi mạng) kể từ lần thành công gần nhất; null khi lần gần nhất thành công hoặc chưa gọi. Lỗi
  * `RATE_LIMITED` do bucket Redis của chính DeskLabs không bao giờ đặt mốc này (DEC-439, Q4). `priceAt`: lúc đọc giá gần
- * nhất (null = chưa có). `wsLoggedIn`: chỉ Ondo, WS private đã login (undefined = không áp).
+ * nhất (null = chưa có). `wsDownSince`: chỉ Ondo, lúc WS private mất login (null = đang login, undefined = không áp).
+ * WS rớt rồi login lại trong `HEDGE_VENUE_DOWN_MS` (reconnect thường gặp) không tính là sàn chết (review #732).
  */
 export interface HedgeVenueHealth {
   restFailingSince: number | null;
   priceAt: number | null;
-  wsLoggedIn?: boolean;
+  wsDownSince?: number | null;
+}
+
+/** Lịch sử REST gần nhất của một leg (engine giữ): lần thành công cuối, lần lỗi đầu và cuối kể từ lần thành công đó. */
+export interface HedgeRestTrack {
+  okAt: number | null;
+  firstFailAt: number | null;
+  lastFailAt: number | null;
+}
+
+/**
+ * `restFailingSince` cho `HedgeVenueHealth` (DEC-440, review #738 S4). Chỉ lỗi của sàn / mạng (timeout, 5xx, mất kết nối)
+ * được ghi vào `track`; signer / Vault (`NotSentError`) và `RATE_LIMITED` của DeskLabs không bao giờ được ghi. Mốc là lần
+ * thành công cuối (chưa từng thành công: lần lỗi đầu). Chỉ coi là "REST hỏng 30 s" khi vẫn còn lần thử lỗi từ 30 s sau mốc
+ * trở đi: một lần lỗi rồi im lặng (không gọi thêm) không làm sàn bị coi là chết. Trả mốc, hoặc null khi chưa đủ.
+ */
+export function hedgeRestFailingSince(track: HedgeRestTrack): number | null {
+  if (track.lastFailAt === null) return null;
+  if (track.okAt !== null && track.okAt >= track.lastFailAt) return null;
+  const since = track.okAt ?? track.firstFailAt ?? track.lastFailAt;
+  return track.lastFailAt - since >= HEDGE_VENUE_DOWN_MS ? since : null;
 }
 
 export type HedgeVenueDownCause = "rest" | "price" | "ws";
@@ -157,12 +178,13 @@ export type HedgeVenueDownCause = "rest" | "price" | "ws";
 export interface HedgeVenueDown {
   venue: HedgeVenueLeg;
   cause: HedgeVenueDownCause;
-  /** Thời gian không phản hồi (ms) tới `now`; 0 với `ws` (mất login thấy ngay). */
+  /** Thời gian không phản hồi (ms) tới `now`. */
   forMs: number;
 }
 
 /**
- * Sàn không phản hồi (DEC-439, Q4): REST lỗi liên tục ≥ 30 s, HOẶC giá cũ hơn 30 s, HOẶC (Ondo) WS private mất login.
+ * Sàn không phản hồi (DEC-439, Q4): REST lỗi liên tục ≥ 30 s, HOẶC giá cũ hơn 30 s, HOẶC (Ondo) WS private mất login
+ * liên tục ≥ 30 s (cùng ngưỡng, để một lần reconnect không pause bot).
  * `watchSince`: lúc bot bắt đầu theo dõi (Start / Resume / nạp lại runner), để không coi "chưa có giá" lúc khởi động là sàn
  * chết trước khi đủ 30 s. Trả sàn đầu tiên không phản hồi (SoDEX trước), null khi cả hai ổn.
  */
@@ -178,7 +200,12 @@ export function hedgeVenueDown(input: {
     const priceFrom = h.priceAt ?? input.watchSince;
     if (input.now - priceFrom >= HEDGE_VENUE_DOWN_MS)
       return { venue, cause: "price", forMs: input.now - priceFrom };
-    if (h.wsLoggedIn === false) return { venue, cause: "ws", forMs: 0 };
+    if (
+      h.wsDownSince !== undefined &&
+      h.wsDownSince !== null &&
+      input.now - h.wsDownSince >= HEDGE_VENUE_DOWN_MS
+    )
+      return { venue, cause: "ws", forMs: input.now - h.wsDownSince };
   }
   return null;
 }
