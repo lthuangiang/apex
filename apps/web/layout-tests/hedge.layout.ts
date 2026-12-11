@@ -377,8 +377,7 @@ async function routes(page: Page, baseURL: string | undefined) {
             spreadBps: null,
             bidDepth: null,
             askDepth: null,
-            takenBy:
-              market === "XAU-USD.P" ? { botId: "t1", mine: false, name: null } : null,
+            takenBy: market === "XAU-USD.P" ? { botId: "t1", mine: false, name: null } : null,
           }),
         ),
       });
@@ -618,9 +617,7 @@ for (const narrow of [false, true]) {
     await expect(list.getByRole("option", { name: /^ETH-USD/ })).toContainText(
       "SoDEX 1,467.35 · Ondo 1,467.26",
     );
-    await expect(list.getByRole("option", { name: /^SOL-USD/ })).toContainText(
-      "on both exchanges",
-    );
+    await expect(list.getByRole("option", { name: /^SOL-USD/ })).toContainText("on both exchanges");
     const xau = list.getByRole("option", { name: /^XAU-USD/ });
     await expect(xau).toHaveAttribute("aria-disabled", "true");
     await expect(xau).toContainText("Taken by a teammate");
