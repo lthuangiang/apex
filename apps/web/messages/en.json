@@ -888,9 +888,7 @@
         "hint": "Skips an entry while the spread is wider",
         "how": {
           "intro": "Skips entries while the order book spread is wider than this (in bp, 1 bp = 0.01%).",
-          "steps": [
-            "A wide spread means the market is thin or jumpy, so fills are worse."
-          ],
+          "steps": ["A wide spread means the market is thin or jumpy, so fills are worse."],
           "note": "Raise it for less liquid markets where the spread is normally wider, otherwise the bot may rarely trade."
         }
       },
