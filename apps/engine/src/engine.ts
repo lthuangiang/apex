@@ -15,6 +15,7 @@ import {
   sodexAccounts,
   ondoAccounts,
   ondoFills,
+  poolBandHours,
   builderFeeOverridesOf,
   users,
   signalBotVersions,
@@ -42,7 +43,7 @@ import {
   oneWayFeeFraction,
   oneWayTakerFeeFraction,
   dec,
-  type Decimal,
+  Decimal,
   ENGINE_ACTIVE_STATES,
   EngineEvent,
   EXPERIMENTAL_STRATEGIES,
@@ -79,6 +80,7 @@ import {
   ONDO_FEE_PCT,
   Venue,
   BotVenue,
+  type PoolMakerConfig,
 } from "@drift/shared";
 import {
   mmOrderContextSchema,
@@ -124,6 +126,11 @@ import {
   hedgeRestFailingSince,
   noteHedgeRest,
   type HedgeRestTrack,
+  POOL_BOOK_MAX_AGE_MS,
+  POOL_MARGIN_SHORT,
+  poolBandSample,
+  poolMarginPlan,
+  type PoolMakerState,
 } from "@drift/strategies";
 import {
   and,
@@ -391,7 +398,12 @@ function positionOf(state: unknown, market: string, engine: "spot" | "perps"): s
  */
 // Hedge (#712): slice limit bị huỷ khi retry vẫn có thể khớp muộn; chiến lược giữ các lệnh đã kết thúc gần đây để cộng
 // fill đó vào đúng leg (lệch leg còn lại do kiểm tra vị thế thật bắt).
-const LATE_FILL_STRATEGIES: ReadonlySet<string> = new Set([Strategy.volumeFarm, Strategy.hedge]);
+// Pool Bot (P2 #758): giữ lệnh đã xong 10 phút và cộng fill tới muộn vào sổ cái (lệnh huỷ vẫn có thể đã khớp).
+const LATE_FILL_STRATEGIES: ReadonlySet<string> = new Set([
+  Strategy.volumeFarm,
+  Strategy.hedge,
+  Strategy.poolMaker,
+]);
 
 /**
  * Kết quả của một lệnh suy từ các trade SoDEX của nó (lệnh không còn trong lệnh mở / lịch sử). `done`: được kết luận lệnh
@@ -462,6 +474,10 @@ const MAKER_BACKFILL_WINDOW_MS = 600_000;
  * `positionSync`).
  */
 export const POSITION_CHECK_MS = 30_000;
+/** Pool Bot (P2 #758, DEC-447): một mẫu "trong band" mỗi bậc × phía mỗi chừng này (bảng `pool_band_hours`). */
+export const POOL_SAMPLE_MS = 60_000;
+/** Dòng `pool_band_hours` cũ hơn chừng này thì xoá (api chỉ đọc 24 giờ). */
+export const POOL_SAMPLE_KEEP_MS = 48 * 3_600_000;
 /** Bậc 1: cùng một độ lệch (vị thế thật và sổ cái không đổi) qua các lần kiểm tra liên tiếp kéo dài chừng này ms. */
 export const POSITION_CONFIRM_MS = 60_000;
 /** Bỏ cảnh báo lệch vị thế sau chừng này lần kiểm tra khớp liên tiếp. */
@@ -958,7 +974,8 @@ function engineOfBot(strategy: string, config: unknown): "spot" | "perps" {
     strategy === Strategy.adaptiveDca ||
     strategy === Strategy.copyTrade ||
     strategy === Strategy.newsSignal ||
-    strategy === Strategy.hedge
+    strategy === Strategy.hedge ||
+    strategy === Strategy.poolMaker
   )
     return "perps";
   if (strategy === Strategy.twap)
@@ -1249,6 +1266,8 @@ const CLOCKED: ReadonlySet<string> = new Set([
   Strategy.newsSignal,
   // Hedge (#712): retry slice chưa khớp, thời gian giữ, huỷ lại lệnh chưa xác nhận.
   Strategy.hedge,
+  // Pool Bot (DEC-446, P2 #758): báo giá lại theo `refreshSeconds`, bậc hết nghỉ, dọn lệnh. Sổ Ondo tới qua `onPoolBook`.
+  Strategy.poolMaker,
 ]);
 
 /**
@@ -1707,7 +1726,7 @@ export class Engine {
     } catch (error) {
       this.#d.log.warn(
         { err: error, botId: r.botId },
-        "Ondo position read failed; Hedge exit order not sent",
+        "Ondo position read failed; resting exit order not sent",
       );
     }
     const out: OrderIntent[] = [];
@@ -1731,9 +1750,52 @@ export class Engine {
     if (refused.size > 0)
       this.#d.log.info(
         { botId: r.botId, refused: Object.fromEntries(refused) },
-        "Hedge exit order on Ondo not sent: no open position to reduce",
+        "resting exit order on Ondo not sent: no open position to reduce",
       );
     return { places: out, refused };
+  }
+
+  /**
+   * Pool Bot (P2 #758, DEC-447): kiểm margin trước khi gửi lệnh mở. Đọc margin khả dụng của account Ondo một lần, rồi
+   * `poolMarginPlan` trên state sau bước (gồm lệnh sắp gửi). Đọc lỗi / cổng không đọc được: không gửi lệnh mở nào của
+   * bước (lệnh đóng vẫn đi). Trả các lệnh bị giữ và câu Decisions (null khi không đọc được số).
+   */
+  async #poolMarginCheck(
+    r: Runner,
+    places: readonly OrderIntent[],
+  ): Promise<{ refused: Set<string>; message: string | null }> {
+    const opening = places.filter((o) => !o.reduceOnly).map((o) => o.clOrdID);
+    const gateway = this.#d.ondo?.gateway;
+    let available: string | null = null;
+    if (r.account.venue === Venue.ondo && gateway?.readAvailableMargin !== undefined) {
+      try {
+        available = await gateway.readAvailableMargin(r.account);
+      } catch (error) {
+        this.#d.log.warn(
+          { err: error, botId: r.botId },
+          "Ondo balance read failed; Pool Bot opening orders not sent",
+        );
+      }
+    }
+    if (available === null) return { refused: new Set(opening), message: null };
+    const config = r.config as PoolMakerConfig;
+    const plan = poolMarginPlan(config, r.state as PoolMakerState, opening, available);
+    if (plan.drop.length === 0) return { refused: new Set(), message: null };
+    this.#d.log.info(
+      {
+        botId: r.botId,
+        available,
+        required: plan.requiredUsd.toString(),
+        dropped: plan.drop.length,
+      },
+      "Pool Bot orders not sent: not enough margin",
+    );
+    const usd = (x: Decimal) => x.toDecimalPlaces(2).toString();
+    const side = Decimal.max(plan.restingUsd.buy, plan.restingUsd.sell);
+    return {
+      refused: new Set(plan.drop),
+      message: `${String(plan.drop.length)} ${plan.drop.length === 1 ? "order was" : "orders were"} not placed: resting ${usd(side)} USD at ${String(config.leverage)}× needs ${usd(plan.requiredUsd)} USD margin, ${ONDO_NAME} shows ${usd(dec(available))} USD available.`,
+    };
   }
 
   /** Tín hiệu REST của một leg bot `multi`: thành công xoá mốc lỗi, thất bại đặt mốc nếu chưa có. */
@@ -2625,6 +2687,62 @@ export class Engine {
     });
   }
 
+  /** Lần lấy mẫu "trong band" gần nhất và giờ đã dọn dòng cũ, theo bot Pool. */
+  readonly #poolSampleAt = new Map<string, number>();
+  readonly #poolPrunedHour = new Map<string, number>();
+
+  /**
+   * Pool Bot (P2 #758, DEC-447): mỗi POOL_SAMPLE_MS, khi bot `running` và có giá giữa mới, cộng một mẫu "trong band" cho
+   * từng bậc × phía vào giờ hiện tại của `pool_band_hours`. Không có sổ mới thì bỏ mẫu (không đo được, không tính là ngoài
+   * band). Mỗi giờ một lần dọn dòng cũ hơn POOL_SAMPLE_KEEP_MS. Lỗi ghi chỉ bỏ mẫu này.
+   */
+  async #samplePool(r: Runner, at: number): Promise<void> {
+    if (r.paper || at - (this.#poolSampleAt.get(r.botId) ?? -Infinity) < POOL_SAMPLE_MS) return;
+    const sample = poolBandSample(r.config as PoolMakerConfig, r.state as PoolMakerState, at);
+    if (sample === null || sample.length === 0) return;
+    if ((await this.#currentState(r.botId)) !== BotState.running) return;
+    this.#poolSampleAt.set(r.botId, at);
+    const hourMs = Math.floor(at / 3_600_000) * 3_600_000;
+    const hour = new Date(hourMs);
+    const prune = this.#poolPrunedHour.get(r.botId) !== hourMs;
+    await this.#fenced(r, async (tx) => {
+      await tx
+        .insert(poolBandHours)
+        .values(
+          sample.map((x) => ({
+            botId: r.botId,
+            hour,
+            level: x.level,
+            side: x.side,
+            samples: 1,
+            inBand: x.inBand ? 1 : 0,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: [
+            poolBandHours.botId,
+            poolBandHours.hour,
+            poolBandHours.level,
+            poolBandHours.side,
+          ],
+          set: {
+            samples: sql`${poolBandHours.samples} + 1`,
+            inBand: sql`${poolBandHours.inBand} + excluded.in_band`,
+          },
+        });
+      if (prune)
+        await tx
+          .delete(poolBandHours)
+          .where(
+            and(
+              eq(poolBandHours.botId, r.botId),
+              lt(poolBandHours.hour, new Date(at - POOL_SAMPLE_KEEP_MS)),
+            ),
+          );
+    });
+    if (prune) this.#poolPrunedHour.set(r.botId, hourMs);
+  }
+
   /** Nhịp đồng hồ của một bot: chụp số dư paper (bot paper) rồi `timer` (chiến lược chạy theo thời gian). */
   async #clockOne(r: Runner, at: number): Promise<void> {
     const paper = this.#d.paper;
@@ -2637,6 +2755,11 @@ export class Engine {
       await paper.snapshot(r.botId, at);
     }
     if (!CLOCKED.has(r.strategy)) return;
+    if (r.strategy === Strategy.poolMaker) {
+      await this.#feed(r, { type: "timer", at });
+      await this.#samplePool(r, at);
+      return;
+    }
     const every = SNAPSHOT_EVERY_MS[r.strategy];
     if (every !== undefined) {
       // Nhịp dữ liệu tính theo từng bot: nhiều bot (kể cả của khách khác) cùng market đều nhận được.
@@ -2828,6 +2951,7 @@ export class Engine {
           };
           this.onFarmBook(msg, book.at);
           await this.onMmBook(msg, book.at);
+          await this.#onPoolBook(market, book);
         }
         if (last !== null && last.at > (this.#ondoLastAt.get(market) ?? -Infinity)) {
           this.#ondoLastAt.set(market, last.at);
@@ -2837,6 +2961,19 @@ export class Engine {
         this.#d.log.warn({ err: error, market }, "ondo market data step failed");
       }
     }
+  }
+
+  /**
+   * Pool Bot (P2 #758): đỉnh sổ WS Ondo (`md:book`) mới cho mọi bot Pool trên market, mang giờ marketdata nhận sổ (`at`)
+   * để luật "sổ cũ hơn 2 s thì không đặt lệnh mới" (DEC-446 mục 4) tính theo tuổi thật. Sổ đã cũ hơn ngưỡng lúc tới tay
+   * engine thì không đưa (bước `book` coi giờ của sổ là lúc hiện tại).
+   */
+  async #onPoolBook(market: string, book: { bid: string; ask: string; at: number }): Promise<void> {
+    if (this.#d.now() - book.at > POOL_BOOK_MAX_AGE_MS) return;
+    for (const r of [...this.#runners.values()].filter(
+      (x) => x.strategy === Strategy.poolMaker && x.market === market,
+    ))
+      await this.#feed(r, { type: "book", at: book.at, market, bid: book.bid, ask: book.ask });
   }
 
   async #loadSnapshot(market: string, at: number): Promise<MarketSnapshot> {
@@ -6335,15 +6472,39 @@ export class Engine {
     // DEC-443: lệnh ra limit nằm sổ của Hedge trên Ondo đi không kèm reduce-only (#750), nên đọc vị thế Ondo ngay trước mỗi
     // lần gửi (kể cả lần thử lại) và kẹp khối lượng theo vị thế thật (như DEC-436). Vị thế về 0 / ngược chiều, hoặc đọc lỗi:
     // không gửi, chiến lược nhận `orderReject` (tính như lần thử không khớp).
+    // Pool Bot (P2 #758): lệnh đóng post-only của trần tồn kho cũng là lệnh ra limit nằm sổ trên Ondo, cùng chặn.
     if (
       source !== null &&
-      r.strategy === Strategy.hedge &&
+      (r.strategy === Strategy.hedge || r.strategy === Strategy.poolMaker) &&
       places.some((o) => this.#ondoRestingExit(r, o))
     ) {
       const held = await this.#clampOndoExits(r, places);
       places = held.places;
+      // Pool Bot: sổ cái có thể lệch vị thế thật; kiểm vị thế (và `positionSync`) ở lượt kế tiếp, không chờ hết nhịp.
+      if (r.strategy === Strategy.poolMaker && held.refused.size > 0)
+        this.#positionCheckAt.delete(r.account.id);
       for (const [clOrdID, code] of held.refused)
         await this.#feed(r, { type: "orderReject", at, clOrdID, code });
+    }
+    // Pool Bot (P2 #758, DEC-447): lệnh mở chỉ đi khi tổng lệnh mở đang nằm (phía lớn hơn) / đòn bẩy vừa margin khả dụng
+    // Ondo đọc ngay trước khi gửi. Không vừa: bỏ lệnh mới xa giá giữa nhất trước; đọc lỗi: không gửi lệnh mở nào.
+    if (
+      source !== null &&
+      r.strategy === Strategy.poolMaker &&
+      !r.paper &&
+      places.some((o) => !o.reduceOnly)
+    ) {
+      const held = await this.#poolMarginCheck(r, places);
+      places = places.filter((o) => !held.refused.has(o.clOrdID));
+      const message = held.message;
+      for (const clOrdID of held.refused)
+        await this.#feed(r, {
+          type: "orderReject",
+          at,
+          clOrdID,
+          code: POOL_MARGIN_SHORT,
+          ...(message === null ? {} : { message }),
+        });
     }
     // Quy tắc 7 (DEC-409), lớp engine: lệnh bán "Sell and stop" của một market không đi khi bot còn lệnh `unknown` ở market
     // đó (chiến lược đã tự chờ; đây là lưới an toàn). DEC-416: chỉ tính lệnh `unknown` chiến lược CHƯA được báo kết thúc
@@ -7360,8 +7521,13 @@ export class Engine {
       if (row !== undefined) await this.onOrderClosed(accountOf(row), id, "cancelled", now);
     }
     // Market Making tính khối lượng còn treo của lệnh đóng cho tới khi SoDEX xác nhận đã gỡ (DEC-100). Volume Farm paper
-    // không có user stream báo CANCELED: báo kết thúc ngay để lượt sau không phải chờ (DEC-317).
-    if (r.strategy !== Strategy.volumeMaker && !(r.paper && r.strategy === Strategy.volumeFarm))
+    // không có user stream báo CANCELED: báo kết thúc ngay để lượt sau không phải chờ (DEC-317). Pool Bot (P2 #758) chờ
+    // sàn xác nhận huỷ theo từng ô trước khi đặt lại (DEC-446 mục 4), như Market Making.
+    if (
+      r.strategy !== Strategy.volumeMaker &&
+      r.strategy !== Strategy.poolMaker &&
+      !(r.paper && r.strategy === Strategy.volumeFarm)
+    )
       return;
     const at = this.#d.now();
     for (const res of results) {
@@ -9810,7 +9976,9 @@ export class Engine {
             (r.strategy === Strategy.volumeMaker ||
               r.strategy === Strategy.volumeFarm ||
               // Hedge (#715): so hai leg với vị thế thật Ondo, pause HEDGE_LEGS_MISMATCH như SoDEX (DEC-437).
-              r.strategy === Strategy.hedge))),
+              r.strategy === Strategy.hedge ||
+              // Pool Bot (P2 #758): `positionSync` như Market Making, chiến lược tự lấy vị thế thật làm chuẩn.
+              r.strategy === Strategy.poolMaker))),
     );
     const due = [...new Set(runners.map((r) => r.account.id))].filter(
       (id) =>
@@ -9951,7 +10119,11 @@ export class Engine {
       const p = positions.get(m);
       try {
         // Hedge (#712) tự so hai leg với vị thế thật (pause HEDGE_LEGS_MISMATCH), không sửa sổ cái theo SoDEX.
-        if (r.strategy === Strategy.volumeMaker || r.strategy === Strategy.hedge)
+        if (
+          r.strategy === Strategy.volumeMaker ||
+          r.strategy === Strategy.hedge ||
+          r.strategy === Strategy.poolMaker
+        )
           await this.#feed(r, {
             type: "positionSync",
             // #497: lúc đưa cho chiến lược (không phải lúc bắt đầu lượt kiểm tra), kèm lúc đọc và lần đọc lịch sử khớp

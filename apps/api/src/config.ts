@@ -104,6 +104,11 @@ const envSchema = z.object({
   ONDO_ENABLED: z.stringbool().default(false),
   /** DEC-433 (#712): chiến lược Hedge cho role team. Tắt (mặc định) thì tạo / sửa / checks / Start bot `hedge` trả 404. */
   HEDGE_ENABLED: z.stringbool().default(false),
+  /**
+   * DEC-446 / DEC-447 (#758): Pool Bot (`pool_maker`) cho role team, chỉ Ondo Perps (cần cả `ONDO_ENABLED`). Tắt (mặc định)
+   * thì tạo / sửa / checks / Start bot `pool_maker`, sổ lệnh Ondo và `GET /bots/:id/pool` trả 404.
+   */
+  POOL_BOT_ENABLED: z.stringbool().default(false),
   /** #589 / #608: trần riêng weight / phút của lời gọi Wealth API (bucket `rl:sodex:wealth:<egress>`; mỗi lời gọi 20). Mặc định 600 = 50% bucket IP mặc định 1200; công thức ở docs/DEPLOY.md mục 2.24. */
   WEALTH_READ_MAX_WEIGHT_PER_MIN: z.coerce.number().int().positive().default(600),
   /** Notifications v2: kênh Telegram (DEC-170). Tắt thì mọi route `/api/v1/telegram/*` trả 404. */

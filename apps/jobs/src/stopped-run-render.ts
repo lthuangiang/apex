@@ -34,6 +34,9 @@ export function plannedStopReasonKey(code: string, run: StoppedRun | null): stri
   if (run === null) return code;
   if (run.strategy === Strategy.volumeFarm && code === ReasonCode.maxCycles)
     return "MAX_CYCLES_VOLUME";
+  // Pool Bot (#758) dừng theo cùng ngân sách chi phí như Market Making.
+  if (run.strategy === Strategy.poolMaker && code === ReasonCode.budgetDone)
+    return "MM_BUDGET_DONE";
   if (run.strategy !== Strategy.volumeMaker) return code;
   if (code === ReasonCode.budgetDone) return "MM_BUDGET_DONE";
   if (code !== ReasonCode.maxCycles) return code;

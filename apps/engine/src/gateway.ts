@@ -298,4 +298,9 @@ export interface OndoGatewayApi extends Gateway<OndoAccountRef> {
     account: OndoAccountRef,
     market: string,
   ): Promise<{ clOrdID: string | null; market: string }[]>;
+  /**
+   * Margin khả dụng của account Perps (`GET /v1/perps/balance` → `availableMargin`, USD). Chỉ đọc. Pool Bot kiểm trước khi
+   * gửi lệnh mở (P2 #758, DEC-447). Tuỳ chọn: cổng không có hàm này thì Pool Bot không gửi lệnh mở.
+   */
+  readAvailableMargin?(account: OndoAccountRef): Promise<string>;
 }

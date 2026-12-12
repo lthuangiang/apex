@@ -12,6 +12,7 @@ import {
   UserRole,
   dec,
   hedgeMarkets,
+  type MdDepthValue,
   type MdInstrumentValue,
   type StartChecks,
 } from "@drift/shared";
@@ -27,6 +28,8 @@ import {
 } from "@drift/strategies";
 import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 
+import { assertPoolMarket } from "./pool";
+
 // Bot Ondo Perps của role team (#677, DEC-421 mục 4, DEC-423). Mọi kiểm tra riêng của Ondo ở api nằm ở đây; service.ts chỉ
 // rẽ nhánh theo `venue`. Không gọi Ondo: quy tắc market và giá đọc từ khoá Redis marketdata ghi (`md:*:ondo:<SYM>`).
 
@@ -38,6 +41,8 @@ export interface OndoBotDeps {
   instrument: (market: string) => Promise<MdInstrumentValue | null>;
   /** `md:last:ondo:<SYM>`; thiếu / sai dạng = null. */
   lastPrice: (market: string) => Promise<{ price: string; at: number } | null>;
+  /** `md:depth:ondo:<SYM>` (Pool Bot: giá giữa để kiểm band, P2 #758); thiếu = chỉ dùng `lastPrice`. */
+  depth?: (market: string) => Promise<MdDepthValue | null>;
 }
 
 /**
@@ -48,6 +53,8 @@ export const ONDO_STRATEGIES: readonly string[] = [
   Strategy.volumeMaker,
   Strategy.volumeFarm,
   Strategy.hedge,
+  // Pool Bot (DEC-446, P2 #758): chỉ Ondo; công tắc `POOL_BOT_ENABLED` + role team kiểm ở `assertStrategyAvailable`.
+  Strategy.poolMaker,
 ];
 
 /** Mọi market Ondo bot giữ: Hedge (#715) cả hai leg, chiến lược khác `bots.market`. */
@@ -150,7 +157,7 @@ function invalid(fieldErrors: Record<string, string[]>): AppError {
   return new AppError(ErrorCode.validationFailed, "Invalid bot settings.", { fieldErrors });
 }
 
-/** Chỉ Market Making / Volume Builder chạy trên Ondo (kiểm trước schema để lỗi chỉ đúng ô `venue`). */
+/** Chỉ chiến lược trong `ONDO_STRATEGIES` chạy trên Ondo (kiểm trước schema để lỗi chỉ đúng ô `venue`). */
 export function assertOndoStrategy(strategy: string): void {
   if (!ONDO_STRATEGIES.includes(strategy))
     throw invalid({ venue: ["Ondo Perps runs Market Making and Volume Builder only."] });
@@ -165,6 +172,8 @@ export async function assertOndoConfig(
   ondo: OndoBotDeps,
   strategy: string,
   config: Record<string, unknown>,
+  /** Giờ hiện tại (ms): Pool Bot kiểm band theo giá giữa còn mới. */
+  now: number = Date.now(),
 ): Promise<void> {
   assertOndoStrategy(strategy);
   // Hedge (#715): cả hai market (lỗi ở ô `marketA` / `marketB`), đòn bẩy không quá mức nhỏ hơn của hai leg (S14).
@@ -188,6 +197,8 @@ export async function assertOndoConfig(
     if (issue !== null) fieldErrors.leverage = [issue];
   }
   if (Object.keys(fieldErrors).length > 0) throw invalid(fieldErrors);
+  // Pool Bot (P2 #758): mọi lệnh con trong band của bậc sau khi làm tròn theo tick thật, đạt mức tối thiểu của Ondo.
+  if (strategy === Strategy.poolMaker) await assertPoolMarket(ondo, config, now);
 }
 
 /** Trần chi phí mỗi tuần chỉ có nghĩa với tuần thưởng Ondo (DEC-423): bot SoDEX không nhận field này. */

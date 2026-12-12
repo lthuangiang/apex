@@ -591,6 +591,11 @@ export class OndoGateway implements OndoGatewayApi {
     return out;
   }
 
+  async readAvailableMargin(account: OndoAccountRef): Promise<string> {
+    refuse(account);
+    return (await this.deps.clientFor(account).getBalance()).availableMargin;
+  }
+
   async setLeverage(
     account: OndoAccountRef,
     input: { market: string; leverage: number; marginMode: "cross" | "isolated" },

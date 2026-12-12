@@ -5,10 +5,14 @@ import { BACKTEST_UNSUPPORTED } from "../backtest";
 import type { OrderIntent, StepContext, StrategyAction, StrategyEvent } from "../core/types";
 import {
   POOL_BOT_STOPPED,
+  POOL_DRIFT,
+  POOL_MARGIN_SHORT,
+  POOL_MARGIN_WAIT_MS,
   POOL_REFILL_WINDOW_MS,
   poolMaker,
   type PoolMakerState,
 } from "../pool-maker";
+import { poolBandSample, poolBookShare, poolLevelsView, poolMarginPlan } from "../pool-maker/view";
 import { STRATEGIES } from "../registry";
 import { meetsMinSize, requirementOf } from "../requirements";
 
@@ -504,5 +508,189 @@ describe("pool_maker stops", () => {
     expect(logs(a)).toEqual([{ decision: POOL_BOT_STOPPED, why: "Inventory loss reached 5." }]);
     expect(places(a)).toEqual([]);
     expect(a.at(-1)).toEqual({ type: "stop", reason: ReasonCode.stopLoss, close: false });
+  });
+});
+
+const must = <T>(x: T | undefined): T => {
+  if (x === undefined) throw new Error("missing");
+  return x;
+};
+
+describe("pool_maker P2 engine signals (#758)", () => {
+  const one = () => cfg({ levels: [{ bps: "3", bidUsd: "300", askUsd: "300", orders: 1 }] });
+
+  it("holds opening orders after a margin refusal, logs once, then quotes again", () => {
+    const b = new Bot(one());
+    const os = places(b.step(book(T0, "1000")));
+    const bid = must(os.find((o) => o.side === "buy"));
+    const a = b.step({
+      type: "orderReject",
+      at: T0 + 100,
+      clOrdID: bid.clOrdID,
+      code: POOL_MARGIN_SHORT,
+      message: "1 orders were not placed.",
+    });
+    expect(logs(a)).toEqual([{ decision: "Margin too low", why: "1 orders were not placed." }]);
+    expect(places(b.step(timer(T0 + 5_000, "1000")))).toEqual([]);
+    const again = places(b.step(timer(T0 + POOL_MARGIN_WAIT_MS + 1_000, "1000")));
+    expect(again.map((o) => o.side)).toEqual(["buy"]);
+    // Lần từ chối thứ hai trong 10 phút: không ghi lại.
+    const quiet = b.step({
+      type: "orderReject",
+      at: T0 + POOL_MARGIN_WAIT_MS + 1_100,
+      clOrdID: must(again[0]).clOrdID,
+      code: POOL_MARGIN_SHORT,
+    });
+    expect(logs(quiet)).toEqual([]);
+  });
+
+  it("holds the inventory close for a while when the engine finds no position to reduce", () => {
+    const b = new Bot(
+      cfg({
+        levels: [{ bps: "3", bidUsd: "400", askUsd: "400", orders: 1 }],
+        maxInventoryUsd: "400",
+      }),
+    );
+    b.step(book(T0, "1000"));
+    const bid = b.liveOf("buy", 0, 0);
+    b.step({
+      type: "fill",
+      at: T0 + 1_000,
+      clOrdID: bid.id,
+      price: bid.price,
+      quantity: bid.qty,
+      fee: "0",
+    });
+    const close = must(places(b.step(timer(T0 + 3_000, "1000"))).find((o) => o.reduceOnly));
+    b.step({
+      type: "orderReject",
+      at: T0 + 3_100,
+      clOrdID: close.clOrdID,
+      code: "NO_OPEN_POSITION",
+    });
+    expect(places(b.step(timer(T0 + 6_000, "1000"))).filter((o) => o.reduceOnly)).toEqual([]);
+    expect(places(b.step(timer(T0 + 20_000, "1000"))).filter((o) => o.reduceOnly)).toHaveLength(1);
+  });
+
+  it("adopts the real position only after it differs for 30 s on fresh reads", () => {
+    const b = new Bot(one());
+    b.step(book(T0, "1000"));
+    const sync = (at: number, readAt = at) =>
+      b.step({ type: "positionSync", at, market: M, size: "0.5", entryPrice: "1000", readAt });
+    expect(sync(T0 + 1_000)).toEqual([]);
+    // Lần đọc cũ (quá 5 s) không đủ để nhận.
+    expect(sync(T0 + 40_000, T0 + 40_000 - POOL_DRIFT.freshMs - 1)).toEqual([]);
+    expect(b.s.ledger.position).toBe("0");
+    const a = sync(T0 + 41_000);
+    expect(logs(a)).toEqual([
+      {
+        decision: "Position re-synced from Ondo Perps",
+        why: "Ondo Perps position 0.5 differed from the bot's 0 for 30 s.",
+      },
+    ]);
+    expect(a).toContainEqual({ type: "flag", needsAttention: true });
+    expect([b.s.ledger.position, b.s.ledger.avgCost]).toEqual(["0.5", "1000"]);
+  });
+
+  it("does not adopt a difference seen within 60 s of a fill", () => {
+    const b = new Bot(one());
+    b.step(book(T0, "1000"));
+    const bid = b.liveOf("buy", 0, 0);
+    b.step({
+      type: "fill",
+      at: T0 + 1_000,
+      clOrdID: bid.id,
+      price: bid.price,
+      quantity: "0.1",
+      fee: "0",
+    });
+    for (let t = T0 + 2_000; t < T0 + 50_000; t += 5_000)
+      b.step({ type: "positionSync", at: t, market: M, size: "0", entryPrice: "0", readAt: t });
+    expect(b.s.ledger.position).toBe("0.1");
+  });
+});
+
+describe("pool_maker read helpers (#758)", () => {
+  const two = () =>
+    cfg({
+      leverage: 2,
+      levels: [
+        { bps: "3", bidUsd: "300", askUsd: "300", orders: 1 },
+        { bps: "8", bidUsd: "200", askUsd: "200", orders: 1 },
+      ],
+    });
+
+  it("margin plan drops new orders furthest first until both sides fit", () => {
+    const b = new Bot(two());
+    const ids = places(b.step(book(T0, "1000"))).map((o) => o.clOrdID);
+    // ~500 USD mỗi phía / 2× ≈ 250 cần; có 200 → bỏ L2 hai phía (còn ~300 / 2 = 150).
+    const plan = poolMarginPlan(b.c, b.s, ids, "200");
+    expect(plan.drop.sort()).toEqual([b.liveOf("buy", 1, 0).id, b.liveOf("sell", 1, 0).id].sort());
+    expect(plan.requiredUsd.gt(200)).toBe(true);
+    expect(poolMarginPlan(b.c, b.s, ids, "1000").drop).toEqual([]);
+  });
+
+  it("band sample counts a side in band only with live orders inside the band", () => {
+    const b = new Bot(two());
+    expect(poolBandSample(b.c, b.s, T0)).toBeNull();
+    b.step(book(T0, "1000"));
+    expect(poolBandSample(b.c, b.s, T0 + 500)).toEqual([
+      { level: 0, side: "buy", inBand: true },
+      { level: 0, side: "sell", inBand: true },
+      { level: 1, side: "buy", inBand: true },
+      { level: 1, side: "sell", inBand: true },
+    ]);
+    // Giá giữa nhảy 2 USD (20 bps) chỉ trong state (chưa báo giá lại): lệnh L1 nằm ngoài band.
+    const moved = poolBandSample(
+      b.c,
+      {
+        ...b.s,
+        book: { bid: "1001.99", ask: "1002.01", bidNotional: "0", askNotional: "0" },
+        bookAt: T0 + 1_000,
+      },
+      T0 + 1_000,
+    );
+    expect(moved?.find((x) => x.level === 0 && x.side === "buy")?.inBand).toBe(false);
+  });
+
+  it("levels view reports each level and side with bps to the mid, and null bps without a mid", () => {
+    const b = new Bot(two());
+    b.step(book(T0, "1000"));
+    const v = poolLevelsView(b.c, b.s, "1000", T0 + 500);
+    const l1 = must(v.levels.find((l) => l.level === 1 && l.side === "buy"));
+    expect([l1.status, l1.orders, l1.ordersSet, l1.priceNear, l1.bpsNear]).toEqual([
+      "resting",
+      1,
+      1,
+      "999.7",
+      "3",
+    ]);
+    expect(poolLevelsView(b.c, b.s, null, T0 + 500).levels[0]?.bpsNear).toBeNull();
+    expect(v.closing).toEqual([]);
+  });
+
+  it("book share needs depth past the band edge, and never shows a share above 100%", () => {
+    const b = new Bot(cfg({ levels: [{ bps: "3", bidUsd: "300", askUsd: "300", orders: 1 }] }));
+    b.step(book(T0, "1000"));
+    const mine = b.liveOf("buy", 0, 0);
+    const deep = {
+      bids: [
+        ["999.9", "1"],
+        [mine.price, mine.qty],
+        ["990", "5"],
+      ] as const,
+      asks: [
+        ["1000.1", "1"],
+        ["1010", "5"],
+      ] as const,
+    };
+    const share = poolBookShare(b.s, deep, "1000");
+    const b1 = must(share.find((x) => x.band === "b1" && x.side === "buy"));
+    expect(b1.bookUsd).not.toBeNull();
+    expect(b1.sharePct).not.toBeNull();
+    expect(Number(b1.sharePct)).toBeGreaterThan(0);
+    expect(Number(b1.sharePct)).toBeLessThan(100);
+    const shallow = poolBookShare(b.s, { bids: [["999.9", "1"]], asks: [["1000.1", "1"]] }, "1000");
+    expect(shallow.every((x) => x.bookUsd === null && x.sharePct === null)).toBe(true);
   });
 });

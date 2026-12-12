@@ -634,6 +634,29 @@ export const botRuntime = pgTable("bot_runtime", {
   ...timestamps,
 });
 
+/**
+ * Pool Bot (`pool_maker`, P2 #758, DEC-447): mẫu "trong band" gộp theo giờ, cho chỉ số "In band (24 h)" của trang Agent.
+ * Engine lấy một mẫu mỗi phút cho mỗi bậc × phía khi bot `running` và có sổ mới (`poolBandSample`): `samples` + 1, và
+ * `in_band` + 1 nếu mọi lệnh mở của bậc phía đó đang nằm trong band. Dòng cũ hơn 48 giờ bị engine xoá. Tối đa
+ * 48 giờ × 3 bậc × 2 phía = 288 dòng mỗi bot.
+ */
+export const poolBandHours = pgTable(
+  "pool_band_hours",
+  {
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id),
+    /** Đầu giờ UTC của mẫu. */
+    hour: tstz("hour").notNull(),
+    /** Bậc, 0 = L1. */
+    level: smallint("level").notNull(),
+    side: text("side").$type<"buy" | "sell">().notNull(),
+    samples: integer("samples").notNull(),
+    inBand: integer("in_band").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.botId, t.hour, t.level, t.side] })],
+);
+
 export const orders = pgTable(
   "orders",
   {

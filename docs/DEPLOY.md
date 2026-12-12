@@ -813,6 +813,17 @@ docker compose up -d                # engine mới nhận shard với epoch mớ
 - **Đổi ghim về sau:** sửa `ondo_accounts.shard_sodex_account_id` khi engine đang chạy là dời writer. Chỉ sửa tay khi đã dừng hết engine, hoặc để API đặt lúc dán key mới (dòng mới, chưa có writer nào).
 - **Rollback:** trước khi quay image cũ, Stop + archive mọi bot `venue = 'multi'` (`select id, state from bots where venue = 'multi' and archived_at is null`), rồi quay image theo cách dừng engine như trên: image cũ băm account Ondo theo `id`, nên lại là một lần dời writer. Không quay migration: CHECK mới vẫn đúng với dòng cũ, cột mới để nguyên vô hại.
 
+### 2.35 Pool Bot cho team: cờ `POOL_BOT_ENABLED` và migration `0074_pool_band_hours` (#758, DEC-446, DEC-447)
+
+| Biến | Service | Ghi chú |
+|---|---|---|
+| `POOL_BOT_ENABLED` | api | **Mới (#758).** Công tắc tạo / sửa / Start checks bot Pool (`pool_maker`), sổ lệnh Ondo `GET /api/v1/team/venues/ondo/markets/:market/orderbook` dùng chung `ONDO_ENABLED`, và `GET /api/v1/bots/:id/pool`. Mặc định **`false`**: tạo / sửa / checks Pool và `/bots/:id/pool` trả 404 "Strategy not available." / "Not found." (kể cả team). Chỉ có hiệu lực khi `ONDO_ENABLED=true`; `true` = **chỉ role team** |
+
+- **Migration `0074_pool_band_hours` (additive, chạy được với image cũ):** bảng mới `pool_band_hours` (bot × giờ × bậc × phía: số mẫu, số mẫu trong band) cho "In band (24 h)". Engine ghi một mẫu mỗi phút cho mỗi bot Pool đang `running`, xoá dòng cũ hơn 48 giờ mỗi giờ: mỗi bot tối đa 48 × 3 × 2 = 288 dòng. Không đụng bảng cũ.
+- **Engine không đọc cờ này:** bot Pool đã tạo vẫn chạy / dừng khi tắt cờ (như Hedge, 2.33); engine chạy bot Ondo theo `ONDO_ENABLED` (2.31). Dead man's switch Ondo (`cancelAllOrdersAfter`) bật cho account Ondo có bot Pool như mọi bot Ondo một sàn.
+- **Bật:** `docker compose run --rm migrate` (0074), đặt `POOL_BOT_ENABLED=true` trong `/opt/drift/.env`, rồi `cd /opt/drift && docker compose up -d api engine`. Compose trên VPS thiếu dòng `POOL_BOT_ENABLED` thì thêm theo mẫu `deploy/server/docker-compose.yml` (thiếu dòng = tắt). Deploy api và engine cùng tag. marketdata phải đang ghi `md:book`, `md:depth`, `md:instr` của market Ondo (2.30).
+- **Kiểm trên mainnet (người dùng, vốn nhỏ):** một bot Pool một bậc, USD nhỏ, trên market thanh khoản cao; thấy hai lệnh post-only trong band, "In band (24 h)" có số sau vài phút, Stop đóng vị thế theo vị thế thật.
+
 ## 3. Deploy hằng ngày
 1. PR merge vào `main`, CI xanh.
 2. Người dùng gõ "release" cho PM → PM tạo tag `vX.Y.Z` → `release.yml` build + push image các app đổi (app không đổi được gắn tag mới vào image của tag trước) → PM trả tag (`docs/RELEASE.md`).

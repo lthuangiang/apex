@@ -165,6 +165,9 @@ export {
 export {
   POOL_BOT_STOPPED,
   POOL_BOOK_MAX_AGE_MS,
+  POOL_CLOSE_HELD,
+  POOL_DRIFT,
+  POOL_MARGIN_SHORT,
   POOL_MIN_REQUOTE_MS,
   POOL_REFILL_WINDOW_MS,
   poolCostUsed,
@@ -174,6 +177,16 @@ export {
   type PoolMakerState,
   type PoolOrder,
 } from "./pool-maker";
+export {
+  poolBandSample,
+  poolBookShare,
+  poolLevelsView,
+  poolMarginPlan,
+  type PoolCloseView,
+  type PoolLevelStatus,
+  type PoolLevelView,
+  type PoolShareView,
+} from "./pool-maker/view";
 export {
   fastMove,
   isFlatPosition,

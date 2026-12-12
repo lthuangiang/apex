@@ -11,8 +11,10 @@ import {
   botCostPerMillion,
   costUsed,
   farmNet,
+  poolCostUsed,
   settledNet,
   volumeMakerStopCause,
+  type PoolMakerState,
   type VolumeFarmState,
   type VolumeMakerState,
 } from "@drift/strategies";
@@ -100,6 +102,14 @@ export function runFacts(i: RunInput): StoppedRun {
     // Cùng số với thẻ Market Making của Trading Agent (`vmStats`): cost 4 chữ số, budget của config.
     cost = {
       value: costUsed(st).toDecimalPlaces(4).toString(),
+      limit: positive(config.costBudget),
+    };
+  } else if (i.strategy === Strategy.poolMaker && hasState) {
+    // Pool Bot (#758): khối lượng và chi phí (phí + lỗ đã chốt + lỗ chưa chốt) so với ngân sách, như Market Making.
+    const st = i.state as PoolMakerState;
+    volume = st.volume;
+    cost = {
+      value: poolCostUsed(st).toDecimalPlaces(4).toString(),
       limit: positive(config.costBudget),
     };
   } else if (hasState) {

@@ -691,6 +691,8 @@ Treo lệnh post-only (GTX) nhiều bậc gần giá giữa sổ Ondo để nh�
 
 Số trong bảng là ví dụ, không phải số thật của sàn. "L{n} resumed", "Inventory under the max" và câu lỗi mức tối thiểu là câu mới, chờ PM duyệt.
 
-**Vốn cần (`requirementOf`):** `maxInventoryUsd / leverage`. Lệnh treo có giữ margin trên Ondo không là câu hỏi [confirm] (OPEN_QUESTIONS 22).
+**Vốn cần (`requirementOf`):** `maxInventoryUsd / leverage`. Lệnh treo có giữ margin trên Ondo không là câu hỏi [confirm] (OPEN_QUESTIONS 22). Trong lúc chờ, engine kiểm bảo thủ trước mỗi lần gửi lệnh mở: max(USD lệnh mở phía mua, phía bán) ÷ `leverage` ≤ margin khả dụng Ondo; không vừa thì bỏ lệnh xa nhất trước, Decisions "Margin too low" (DEC-447).
+
+**API (P2, DEC-447):** tạo / sửa kiểm `poolMarketIssues` theo tick và giá giữa thật của Ondo; `GET /api/v1/team/venues/ondo/markets/:market/orderbook` (sổ 20 mức) và `GET /api/v1/bots/:id/pool` (bậc × phía, lệnh con, In band 24 h, refills, phần của sổ). Hình dạng ở `packages/shared/src/api/pool.ts`.
 
 **[confirm] với Ondo (chưa chặn MVP):** pool có chia đôi theo phía không; 85/10/5 kết hợp với `e^(−k·d)` thế nào; lệnh treo có giữ margin không; giờ chốt tuần.

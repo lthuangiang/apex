@@ -75,6 +75,7 @@ import {
   copyMarkets,
   costPerMillion,
   costUsed,
+  poolCostUsed,
   farmCostPerMillion,
   farmNet,
   initialBuyProgress,
@@ -103,6 +104,7 @@ import {
   type RebalancingState,
   type MarketRules,
   type VolumeFarmState,
+  type PoolMakerState,
   type VolumeMakerState,
   type DepthCapScope,
 } from "@drift/strategies";
@@ -140,6 +142,7 @@ import {
   weeklyCapStillApplies,
   type OndoBotDeps,
 } from "./ondo";
+import { assertPoolAvailable, assertPoolVenue, type PoolSwitch } from "./pool";
 import { hasPositionMismatch, needsAttentionOf } from "./position-mismatch";
 import { botSummaryLine } from "./summary-line";
 
@@ -175,6 +178,8 @@ export interface BotDeps extends TwoFactorDeps {
   ondo?: OndoBotDeps | undefined;
   /** Bot Hedge của role team (DEC-433): `HEDGE_ENABLED`. Thiếu = tắt: chiến lược `hedge` trả 404. */
   hedgeEnabled?: HedgeSwitch;
+  /** Pool Bot của role team (DEC-447): `POOL_BOT_ENABLED` + `ONDO_ENABLED`. Thiếu = tắt: `pool_maker` trả 404. */
+  poolEnabled?: PoolSwitch;
 }
 
 /** Admin đã bật bot khối lượng cho tài khoản này chưa (Users › Volume bots, DEC-80). */
@@ -234,9 +239,15 @@ export async function assertStrategyAvailable(
   strategy: string,
   /** Công tắc Hedge (DEC-433); thiếu = tắt. */
   hedgeEnabled?: HedgeSwitch,
+  /** Công tắc Pool Bot (DEC-447); thiếu = tắt. */
+  poolEnabled?: PoolSwitch,
 ): Promise<void> {
   if (strategy === Strategy.hedge) {
     await assertHedgeAvailable(db, hedgeEnabled, userId);
+    return;
+  }
+  if (strategy === Strategy.poolMaker) {
+    await assertPoolAvailable(db, poolEnabled, userId);
     return;
   }
   if (
@@ -264,9 +275,10 @@ export async function assertStrategyRunnable(
   userId: string,
   strategy: string,
   hedgeEnabled?: HedgeSwitch,
+  poolEnabled?: PoolSwitch,
 ): Promise<void> {
   try {
-    await assertStrategyAvailable(db, userId, strategy, hedgeEnabled);
+    await assertStrategyAvailable(db, userId, strategy, hedgeEnabled, poolEnabled);
   } catch (e) {
     if (e instanceof AppError && e.code === ErrorCode.notFound)
       throw new AppError(
@@ -1025,7 +1037,14 @@ export async function createBot(
   body: CreateBotBody,
   ip: string | null,
 ): Promise<BotSummary> {
-  await assertStrategyAvailable(deps.db, userId, body.strategy, deps.hedgeEnabled);
+  await assertStrategyAvailable(
+    deps.db,
+    userId,
+    body.strategy,
+    deps.hedgeEnabled,
+    deps.poolEnabled,
+  );
+  assertPoolVenue(body.strategy, body.venue ?? Venue.sodex);
   let owner: { venue: BotVenue; sodexAccountId: string | null; ondoAccountId: string | null };
   let config: Record<string, unknown>;
   if (body.venue === Venue.ondo) {
@@ -1036,7 +1055,7 @@ export async function createBot(
     const oa = await activeOndoAccount(deps.db, userId);
     config = parseConfig(body.strategy, newBotDefaults(body.strategy, body.config));
     if (body.strategy === Strategy.hedge) assertHedgePhase(config, Venue.ondo);
-    await assertOndoConfig(ondo, body.strategy, config);
+    await assertOndoConfig(ondo, body.strategy, config, deps.now().getTime());
     await assertOndoMarketFree(
       deps.db,
       ondoMarketsOf(body.strategy, requirementOf(body.strategy, config).market, config),
@@ -1192,7 +1211,9 @@ async function vmStats(
   /** Lúc version đang chạy bắt đầu: state của engine (phiên) tính từ đây, builder fee cũng cộng từ đây. */
   sessionFrom: Date,
 ): Promise<BotDetail["volumeMaker"]> {
-  if (strategy !== Strategy.volumeMaker || state === null || config === null) return null;
+  if (state === null || config === null) return null;
+  if (strategy === Strategy.poolMaker) return poolStats(deps, botId, config, state, sessionFrom);
+  if (strategy !== Strategy.volumeMaker) return null;
   const c = config as { volumeTarget?: string; costBudget: string };
   const st = state as VolumeMakerState;
   // Cơ cấu chi phí (DEC-136): builder fee của phiên lấy từ fill thật của bot.
@@ -1223,6 +1244,58 @@ async function vmStats(
       : dec(st.makerVolume).div(st.volume).mul(100).toDecimalPlaces(2).toString(),
     inventory: st.ledger.position,
     selfTradeBlocked: st.selfTradeBlocked,
+  };
+}
+
+/**
+ * Pool Bot (#758): cùng khối số liệu với Market Making (`volumeMaker` của bot detail, MCP `get_bot`) để Trading Agent và
+ * MCP dùng chung. Ondo không có builder fee (DEC-423): `builderFees` là phần builder fee thật của fill (luôn 0 trên Ondo),
+ * `sodexFees` là phí sàn. Không có mục tiêu khối lượng (`volumeTarget` null); Pool Bot không chặn self-trade nên
+ * `selfTradeBlocked` = 0 (P3 ẩn dòng này với Pool Bot). Lãi lỗ chưa chốt theo giá giữa sổ trong state (thiếu = giá khớp).
+ */
+async function poolStats(
+  deps: BotDeps,
+  botId: string,
+  config: unknown,
+  state: unknown,
+  sessionFrom: Date,
+): Promise<BotDetail["volumeMaker"]> {
+  const c = config as { costBudget: string };
+  const st = state as PoolMakerState;
+  const [bf] = await deps.db
+    .select({ builder: sql<string>`coalesce(sum(${venueFills.builderFee}), 0)::text` })
+    .from(venueFills)
+    .innerJoin(orders, eq(orders.id, venueFills.orderId))
+    .where(and(eq(orders.botId, botId), gte(venueFills.filledAt, sessionFrom)));
+  const l = st.ledger;
+  const builder = Decimal.min(dec(l.fees), dec(bf?.builder ?? "0"));
+  const b = st.book;
+  const mark =
+    b !== null && dec(b.bid).gt(0) && dec(b.bid).lt(b.ask)
+      ? dec(b.bid).add(b.ask).div(2)
+      : st.last === null
+        ? null
+        : dec(st.last);
+  const openPnl = mark === null ? dec("0") : dec(l.position).mul(mark.sub(l.avgCost));
+  const cost = poolCostUsed(st);
+  return {
+    sodexFees: Decimal.max(0, dec(l.fees).sub(builder)).toDecimalPlaces(4).toString(),
+    builderFees: builder.toDecimalPlaces(4).toString(),
+    pricePnl: dec(l.realized).toDecimalPlaces(4).toString(),
+    openPnl: openPnl.toDecimalPlaces(4).toString(),
+    funding: dec(l.funding).toDecimalPlaces(4).toString(),
+    volume: st.volume,
+    volumeTarget: null,
+    cost: cost.toDecimalPlaces(4).toString(),
+    costBudget: c.costBudget,
+    costPerMillion: dec(st.volume).isZero()
+      ? null
+      : cost.div(st.volume).mul(1_000_000).toDecimalPlaces(2).toString(),
+    makerSharePct: dec(st.volume).isZero()
+      ? null
+      : dec(st.makerVolume).div(st.volume).mul(100).toDecimalPlaces(2).toString(),
+    inventory: l.position,
+    selfTradeBlocked: 0,
   };
 }
 
@@ -1671,14 +1744,21 @@ export async function dryRunChecks(
   userId: string,
   body: { strategy: string; config: unknown; venue?: Venue | undefined },
 ): Promise<StartChecks> {
-  await assertStrategyAvailable(deps.db, userId, body.strategy, deps.hedgeEnabled);
+  await assertStrategyAvailable(
+    deps.db,
+    userId,
+    body.strategy,
+    deps.hedgeEnabled,
+    deps.poolEnabled,
+  );
+  assertPoolVenue(body.strategy, body.venue ?? Venue.sodex);
   if (body.venue === Venue.ondo) {
     // Bot Ondo (#678): cùng kiểm tra với lúc tạo (DEC-423), rồi "Before it starts" của Ondo. Chưa có key thì mục key ✕.
     const ondo = await assertOndoAvailable(deps.db, deps.ondo, userId);
     assertOndoStrategy(body.strategy);
     const config = parseConfig(body.strategy, newBotDefaults(body.strategy, body.config));
     if (body.strategy === Strategy.hedge) assertHedgePhase(config, Venue.ondo);
-    await assertOndoConfig(ondo, body.strategy, config);
+    await assertOndoConfig(ondo, body.strategy, config, deps.now().getTime());
     await assertOndoMarketFree(
       deps.db,
       ondoMarketsOf(body.strategy, requirementOf(body.strategy, config).market, config),
@@ -2028,7 +2108,7 @@ export async function startBot(
   }
   const own = await ownBot(deps.db, userId, botId);
   // Team đã tắt chiến lược cho tài khoản: báo rõ, không để bot kẹt Starting (engine không nạp).
-  await assertStrategyRunnable(deps.db, userId, own.strategy, deps.hedgeEnabled);
+  await assertStrategyRunnable(deps.db, userId, own.strategy, deps.hedgeEnabled, deps.poolEnabled);
   // Bot Ondo (#677): công tắc + role team, key còn active, market Ondo chưa có bot team khác (kiểm lại dưới khoá).
   if (own.venue === Venue.ondo) await assertOndoRunnable(deps.db, deps.ondo, userId, own);
   // Draft lưu trước khi có quy tắc này vẫn bị chặn lúc Start.
@@ -2094,7 +2174,7 @@ export async function pauseBot(deps: BotDeps, userId: string, botId: string): Pr
 export async function resumeBot(deps: BotDeps, userId: string, botId: string): Promise<BotSummary> {
   const b = await ownBot(deps.db, userId, botId);
   // Team đã tắt chiến lược cho tài khoản: báo rõ, không để bot kẹt Resuming (engine không nạp).
-  await assertStrategyRunnable(deps.db, userId, b.strategy, deps.hedgeEnabled);
+  await assertStrategyRunnable(deps.db, userId, b.strategy, deps.hedgeEnabled, deps.poolEnabled);
   if (b.venue === Venue.ondo) {
     // Bot Ondo (#677): key bị xoá (`API_KEY_DELETED`) thì `assertOndoRunnable` báo `ONDO_NOT_CONNECTED`.
     await assertOndoRunnable(deps.db, deps.ondo, userId, b);
@@ -2548,6 +2628,11 @@ export async function checkVersionConfig(
       .limit(1);
     if (cur !== undefined) assertHedgeLocks(cur.config as Record<string, unknown>, config);
   }
+  // Pool Bot (DEC-447): role team + công tắc, chỉ Ondo (Edit, MCP `draft_bot_change`, AI Desk Apply đi qua đây).
+  if (b.strategy === Strategy.poolMaker) {
+    await assertPoolAvailable(deps.db, deps.poolEnabled, userId);
+    assertPoolVenue(b.strategy, b.venue);
+  }
   // Khoá: strategy, market (SCREENS.md mục 8.4). Copy Trade: khoá cả trader và danh sách market (DEC-163).
   if (b.strategy === Strategy.copyTrade) {
     const [cur] = await deps.db
@@ -2613,7 +2698,7 @@ export async function checkVersionConfig(
   if (b.venue === Venue.ondo) {
     const ondo = await assertOndoAvailable(deps.db, deps.ondo, userId);
     await activeOndoAccount(deps.db, userId);
-    await assertOndoConfig(ondo, b.strategy, config);
+    await assertOndoConfig(ondo, b.strategy, config, deps.now().getTime());
     return config;
   }
   // Bot `multi` (Hedge `two_exchanges`, H6d #729): leg Ondo theo luật Ondo (công tắc, trần đòn bẩy market Ondo), leg SoDEX
@@ -2687,7 +2772,9 @@ export async function checkNewBotConfig(
   strategy: string,
   raw: unknown,
 ): Promise<Record<string, unknown>> {
-  await assertStrategyAvailable(deps.db, userId, strategy, deps.hedgeEnabled);
+  await assertStrategyAvailable(deps.db, userId, strategy, deps.hedgeEnabled, deps.poolEnabled);
+  // Pool Bot chỉ Ondo: đường tạo bot SoDEX / MCP `draft_new_bot` không tạo được.
+  assertPoolVenue(strategy, Venue.sodex);
   const a = await account(deps.db, userId);
   const config = parseConfig(strategy, newBotDefaults(strategy, raw));
   if (strategy === Strategy.hedge) assertHedgePhase(config, Venue.sodex);
