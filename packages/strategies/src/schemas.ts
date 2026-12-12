@@ -1,4 +1,9 @@
-import { hedgeConfigSchema, newsSignalConfigSchema, Strategy } from "@drift/shared";
+import {
+  hedgeConfigSchema,
+  newsSignalConfigSchema,
+  poolMakerConfigSchema,
+  Strategy,
+} from "@drift/shared";
 import type { z } from "zod";
 
 import { adaptiveDcaSchema } from "./adaptive-dca/schema";
@@ -35,4 +40,6 @@ export const STRATEGY_SCHEMAS = {
   [Strategy.newsSignal]: newsSignalConfigSchema,
   // S14 Hedge (DEC-433, chỉ team): schema ở `@drift/shared` để API checks dùng chung. Không nằm trong `BOT_STRATEGIES`.
   [Strategy.hedge]: hedgeConfigSchema,
+  // Pool Bot (DEC-446, chỉ team, Ondo Perps): schema ở `@drift/shared` như Hedge. Không nằm trong `BOT_STRATEGIES`.
+  [Strategy.poolMaker]: poolMakerConfigSchema,
 } as const satisfies Record<string, z.ZodType>;

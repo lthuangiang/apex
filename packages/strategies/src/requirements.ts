@@ -1,4 +1,14 @@
-import { copyMarkets, dec, Decimal, mul, Strategy, sum } from "@drift/shared";
+import {
+  copyMarkets,
+  dec,
+  Decimal,
+  mul,
+  poolLevelChildren,
+  poolLevelSchema,
+  POOL_LIMITS,
+  Strategy,
+  sum,
+} from "@drift/shared";
 
 import { safetyOffsetPct } from "./common/dca-math";
 import { gridPrices } from "./common/grid";
@@ -122,6 +132,17 @@ export function requirementOf(strategy: string, c: Cfg): Requirement {
           .toDecimalPlaces(2, Decimal.ROUND_UP)
           .toString(),
       };
+    case Strategy.poolMaker:
+      // Margin của vị thế lớn nhất (DEC-446): maxInventoryUsd / đòn bẩy. Lệnh treo có giữ margin trên Ondo không là câu
+      // hỏi [confirm]; P2 kiểm margin trước khi đặt.
+      return {
+        market: s(c, "market"),
+        engine: "perps",
+        capital: dec(s(c, "maxInventoryUsd"))
+          .div(n(c, "leverage") || POOL_LIMITS.leverage.default)
+          .toDecimalPlaces(2, Decimal.ROUND_UP)
+          .toString(),
+      };
     default:
       return { market: s(c, "market"), engine: "spot", capital: "0" };
   }
@@ -188,9 +209,27 @@ export function meetsMinSize(strategy: string, c: Cfg, rules: MarketRules, price
     // Hedge: một phần ở market đang xét; api gọi cho từng leg.
     case Strategy.hedge:
       return meetsMinimum(price, roundQty(dec(s(c, "sliceUsdc")).div(price), rules), rules);
+    // Pool Bot: mọi lệnh con cả hai phía, giá làm tròn ra xa giá giữa (`price` là giá giữa).
+    case Strategy.poolMaker: {
+      const kids = poolChildren(c, rules, price);
+      return kids.length > 0 && kids.every((k) => meetsMinimum(k.price, k.qty, rules));
+    }
     default:
       return false;
   }
+}
+
+/** Lệnh con của mọi bậc Pool Bot hợp lệ, cả hai phía, ở giá giữa `price`; bậc sai schema thì bỏ. */
+function poolChildren(c: Cfg, rules: MarketRules, price: string) {
+  const levels = Array.isArray(c.levels) ? c.levels : [];
+  return levels.flatMap((raw, i) => {
+    const l = poolLevelSchema.safeParse(raw);
+    if (!l.success) return [];
+    return [
+      ...poolLevelChildren(l.data, i, "buy", price, rules),
+      ...poolLevelChildren(l.data, i, "sell", price, rules),
+    ];
+  });
 }
 
 /** Field vốn chính của từng chiến lược: dùng để đề xuất vốn tối thiểu (UI_REVIEW H2). DCA có hai field → null. */
@@ -295,6 +334,8 @@ function sizedOrders(
       return [{ price: dec(price), qty: dec(roundQty(dec(copyOrder(c)).div(price), rules)) }];
     case Strategy.hedge:
       return [{ price: dec(price), qty: dec(roundQty(dec(s(c, "sliceUsdc")).div(price), rules)) }];
+    case Strategy.poolMaker:
+      return poolChildren(c, rules, price).map((k) => ({ price: k.price, qty: k.qty }));
     default:
       return [];
   }

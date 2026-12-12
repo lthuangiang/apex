@@ -330,7 +330,11 @@ export interface BacktestData {
  * Chiến lược không có backtest: tín hiệu không suy ra được từ nến (bot `news_signal` chạy theo tin tức, #419). Gọi
  * `backtest` với các chiến lược này ném `BacktestNotSupportedError`, không bao giờ trả kết quả giả.
  */
-export const BACKTEST_UNSUPPORTED: readonly string[] = [Strategy.newsSignal, Strategy.hedge];
+export const BACKTEST_UNSUPPORTED: readonly string[] = [
+  Strategy.newsSignal,
+  Strategy.hedge,
+  Strategy.poolMaker,
+];
 
 export const backtestSupported = (strategy: string): boolean =>
   !BACKTEST_UNSUPPORTED.includes(strategy);
