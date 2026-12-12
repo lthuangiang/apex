@@ -39,6 +39,9 @@ export function stopReasonKey(i: StopReasonInput): string {
   if (i.mode === "paper" && code === ReasonCode.orderRejected) return "ORDER_REJECTED_PAPER";
   if (i.venue === "ondo" && code === ReasonCode.orderRejected) return "ORDER_REJECTED_ONDO";
   if (i.strategy === "volume_farm" && code === ReasonCode.maxCycles) return "MAX_CYCLES_VOLUME";
+  // Pool Bot (DEC-446 mục 8): Stop theo chi phí / lỗ vị thế như Market Making, cùng câu chữ.
+  if (i.strategy === "pool_maker" && code === ReasonCode.budgetDone) return "MM_BUDGET_DONE";
+  if (i.strategy === "pool_maker" && code === ReasonCode.stopLoss) return "MM_STOP_LOSS";
   if (i.strategy !== "volume_maker") return code;
   if (code === ReasonCode.budgetDone) return "MM_BUDGET_DONE";
   if (code === ReasonCode.stopLoss) return "MM_STOP_LOSS";

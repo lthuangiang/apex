@@ -617,7 +617,7 @@ export function OverviewPage() {
 }
 
 /** Bot khối lượng hiện margin thay cho "Investment". */
-const MARGIN_STRATEGIES = new Set<string>(["volume_farm", "volume_maker"]);
+const MARGIN_STRATEGIES = new Set<string>(["volume_farm", "volume_maker", "pool_maker"]);
 
 /** Số bot đã dừng gần nhất vẫn hiện ở Home; còn lại xem ở Strategy Lab. */
 const HOME_STOPPED_SHOWN = 2;

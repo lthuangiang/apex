@@ -29,6 +29,15 @@ describe("stop reason labels", () => {
     );
   });
 
+  it("a Pool Bot stops on cost or position loss with the Market Making words (DEC-446)", () => {
+    expect(label({ reasonCode: ReasonCode.budgetDone, strategy: "pool_maker" })).toBe(
+      "Stopped: cost limit reached",
+    );
+    expect(label({ reasonCode: ReasonCode.stopLoss, strategy: "pool_maker" })).toBe(
+      "Stopped: position loss limit reached",
+    );
+  });
+
   it("an Ondo bot's rejected order names Ondo Perps (DEC-432)", () => {
     expect(label({ reasonCode: ReasonCode.orderRejected, mode: "live", venue: "ondo" })).toBe(
       "Paused: Ondo Perps rejected an order",

@@ -722,8 +722,10 @@ export const FIELDS: Record<Exclude<Strategy, "news_signal" | "hedge">, readonly
       advanced: true,
       type: enumOf("vmOnStop", ["close_inventory", "keep_position"]),
     },
+    // Ô của từng bậc: nằm trong khối Levels (`PoolLevels`), nhãn chung "Levels" khi cần nêu tên ô lỗi.
     ...POOL_LEVEL_KEYS.map((key): FieldSpec => ({
       key,
+      label: "poolLevels",
       group: 3,
       optional: true,
       hidden: true,
@@ -887,9 +889,7 @@ export function keptConfig(
         : null;
   if (keys === null) return {};
   return Object.fromEntries(
-    keys.flatMap((k) =>
-      stored[k] === undefined ? [] : [[k, stored[k]] as const],
-    ),
+    keys.flatMap((k) => (stored[k] === undefined ? [] : [[k, stored[k]] as const])),
   );
 }
 

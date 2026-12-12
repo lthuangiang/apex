@@ -861,7 +861,9 @@ export function CreateBot({
                   {Object.keys(fieldErrorsOf(save.error ?? start.error)).length > 0
                     ? t("errors.invalidFields", {
                         fields: [
-                          ...new Set(Object.keys(fieldErrorsOf(save.error ?? start.error)).map(fieldLabel)),
+                          ...new Set(
+                            Object.keys(fieldErrorsOf(save.error ?? start.error)).map(fieldLabel),
+                          ),
                         ].join(", "),
                       })
                     : start.checking

@@ -1182,7 +1182,11 @@ function VolumeMakerCard({
             {poolBotId === undefined ? (
               vm.inventory
             ) : (
-              <PoolInventory botId={poolBotId} market={rawMarket ?? market} inventory={vm.inventory} />
+              <PoolInventory
+                botId={poolBotId}
+                market={rawMarket ?? market}
+                inventory={vm.inventory}
+              />
             )}
           </dd>
         </div>

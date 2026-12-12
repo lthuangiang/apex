@@ -56,7 +56,8 @@ describe("per-strategy field copy", () => {
 
   it("other strategies render exactly as before (shared copy)", () => {
     for (const [strategy, list] of Object.entries(FIELDS)) {
-      if (strategy === "volume_maker") continue;
+      // Pool Bot (DEC-446) dùng câu chữ Stop của Market Making (`noHow` như MM).
+      if (strategy === "volume_maker" || strategy === "pool_maker") continue;
       for (const f of list) {
         const shared = `fields.${f.label ?? f.key}`;
         expect(labelKeyOf(strategy, f, has)).toBe(`${shared}.label`);

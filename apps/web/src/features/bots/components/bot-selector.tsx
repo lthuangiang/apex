@@ -93,6 +93,7 @@ function isFull(b: PickerBot): b is PickerBot & BotSummary {
 type Tone = "mm" | "grid" | "dca" | "exec";
 const TONE: Record<string, Tone> = {
   volume_maker: "mm",
+  pool_maker: "mm",
   spot_grid: "grid",
   futures_grid: "grid",
   spot_dca: "dca",

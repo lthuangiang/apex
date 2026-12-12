@@ -43,7 +43,7 @@ import { fetchBook, LiveQuotes, QuoteLadder, type BookMark, type LadderBook } fr
 export const POOL_BAND_EDGES: readonly number[] = SHARED_BANDS.map((b) => b.hi);
 export type PoolBand = PoolBandId | "out";
 
-export function poolBand(bps: string | number): PoolBand {
+export function poolBand(bps: string): PoolBand {
   return poolBandOf(bps)?.band ?? "out";
 }
 
@@ -156,7 +156,7 @@ function tickOf(market: OndoMarket | undefined, book: LadderBook | undefined): s
   const prices = [...(book?.bids ?? []), ...(book?.asks ?? [])].map((l) => l.price);
   if (prices.length === 0) return null;
   const digits = Math.max(...prices.map((p) => p.split(".")[1]?.length ?? 0));
-  return dec(1).div(dec(10).pow(digits)).toString();
+  return dec("1").div(dec("10").pow(digits)).toString();
 }
 
 function midOf(book: LadderBook | undefined): string | null {
@@ -225,7 +225,7 @@ export function PoolLevels({
     plan.reduce((s, l) => {
       const v = pick(l);
       return isNum(v) ? s.add(v) : s;
-    }, dec(0));
+    }, dec("0"));
   const perSide = poolOrdersPerSide(plan);
   const tooMany = perSide > POOL_MAX_ORDERS_PER_SIDE;
   const fmtBps = (b: string) => dec(b).toDecimalPlaces(1).toString();
@@ -241,8 +241,7 @@ export function PoolLevels({
           const id = `l${String(l.i)}`;
           const issue = poolLevelIssue(l, mid, tick);
           const fromApi = serverIssues(errors, l.i);
-          const kids =
-            l.bps === null || issue !== null ? [] : poolChildBps(l.bps, ordersOf(l));
+          const kids = l.bps === null || issue !== null ? [] : poolChildBps(l.bps, ordersOf(l));
           const each = (v: string | null) =>
             isNum(v) && kids.length > 0 ? usd(dec(v).div(kids.length).toFixed(0)) : "—";
           return (
@@ -580,8 +579,7 @@ export function PoolAgentCard({
   const d = q.data?.pool ?? null;
   const na = tm("notAvailable");
   const tz = me.data?.timezone;
-  const hhmm = (iso: string) =>
-    (formatDateTime(iso, tz).split(", ").at(-1) ?? "").slice(0, 5);
+  const hhmm = (iso: string) => (formatDateTime(iso, tz).split(", ").at(-1) ?? "").slice(0, 5);
   const pct = (v: string) => `${dec(v).toDecimalPlaces(1).toString()}%`;
   const inBand = (l: PoolLevelStatusRow) =>
     l.inBand24hPct === null || l.inBandHours === 0
@@ -683,7 +681,9 @@ export function PoolAgentCard({
                     {range(l.priceNear, l.priceFar, fmtPrice)}
                   </span>
                   <span className="text-[11px] whitespace-nowrap text-ink-2">
-                    {l.bpsNear === null ? na : t("bpsRange", { bps: range(l.bpsNear, l.bpsFar, bps1) })}
+                    {l.bpsNear === null
+                      ? na
+                      : t("bpsRange", { bps: range(l.bpsNear, l.bpsFar, bps1) })}
                   </span>
                 </span>
               ),
