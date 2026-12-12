@@ -124,8 +124,34 @@ describe("Pool Bot levels (rules from shared)", () => {
     ]);
   });
 
+  it("prefills distances and orders only: Bid / Ask USD and Refills / hour start empty and are required", () => {
+    const v = emptyValues("pool_maker");
+    expect([v.l1Bps, v.l2Bps, v.l3Bps]).toEqual(["3", "8", "18"]);
+    expect([v.l1Orders, v.l2Orders, v.l3Orders]).toEqual(["3", "2", "1"]);
+    for (const i of [1, 2, 3])
+      for (const f of ["Bid", "Ask", "Refills"]) expect(v[`l${String(i)}${f}`] ?? "").toBe("");
+    const parsed = poolMakerConfigSchema.safeParse(
+      toConfig("pool_maker", { ...v, market: "US500-USD.P" }),
+    );
+    expect(parsed.success).toBe(false);
+    if (!parsed.success)
+      expect(parsed.error.issues.map((i) => i.path.join("."))).toEqual(
+        expect.arrayContaining(["levels.0.bidUsd", "levels.0.askUsd", "levels.2.askUsd"]),
+      );
+  });
+
   it("builds a config the shared schema accepts and reads it back for Edit", () => {
-    const v = { ...emptyValues("pool_maker"), market: "US500-USD.P" };
+    const v = {
+      ...emptyValues("pool_maker"),
+      market: "US500-USD.P",
+      l1Bid: "300",
+      l1Ask: "500",
+      l2Bid: "100",
+      l2Ask: "100",
+      l3Bid: "50",
+      l3Ask: "50",
+      l1Refills: "20",
+    };
     const config = toConfig("pool_maker", v);
     const parsed = poolMakerConfigSchema.safeParse(config);
     expect(parsed.success).toBe(true);
@@ -134,6 +160,8 @@ describe("Pool Bot levels (rules from shared)", () => {
     const back = fromConfig("pool_maker", config);
     expect(back.levelCount).toBe("3");
     expect(back.l2Orders).toBe("2");
+    expect(back.l1Refills).toBe("20");
+    expect(back.l2Refills).toBe("");
     expect(keptConfig("pool_maker", { ...config, repriceBps: "2" })).toEqual({ repriceBps: "2" });
   });
 });

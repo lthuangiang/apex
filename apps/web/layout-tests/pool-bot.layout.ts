@@ -478,6 +478,24 @@ for (const narrow of [false, true]) {
       .getByRole("button", { name: `Use ${MARKET}` })
       .first()
       .click();
+    // Bid / Ask USD và Refills / hour không điền sẵn (PM review #762): chưa có cỡ thì chưa có lệnh nào trên sổ xem trước.
+    for (const l of LEVELS)
+      for (const f of ["Bid, USD", "Ask, USD", "Refills / hour"])
+        await expect(page.locator(`[data-level="l${String(l.level)}"]`).getByLabel(f)).toHaveValue(
+          "",
+        );
+    await expect(
+      page
+        .getByRole("region", { name: "Where your levels sit" })
+        .getByText("YOU", { exact: true })
+        .filter({ visible: true }),
+    ).toHaveCount(0);
+    for (const l of LEVELS) {
+      const card = page.locator(`[data-level="l${String(l.level)}"]`);
+      await card.getByLabel("Bid, USD").fill(String(l.bid));
+      await card.getByLabel("Ask, USD").fill(String(l.ask));
+      await card.getByLabel("Refills / hour").fill(String(l.refills));
+    }
     const preview = page.getByRole("region", { name: "Where your levels sit" });
     await expect(preview.getByText("L1").filter({ visible: true }).first()).toBeVisible();
     await expect(preview.getByText("YOU", { exact: true }).filter({ visible: true })).toHaveCount(

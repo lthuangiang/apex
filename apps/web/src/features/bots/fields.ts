@@ -949,7 +949,8 @@ export function emptyValues(strategy: keyof typeof FIELDS): FormValues {
     });
   }
   if (strategy === "pool_maker") {
-    // Giá trị khởi đầu theo thiết kế đã duyệt (docs/mockups/pool-bot): ba bậc mẫu, người dùng sửa trước khi Start.
+    // Ba bậc mẫu theo thiết kế đã duyệt (docs/mockups/pool-bot): chỉ khoảng cách và số lệnh. Bid / Ask USD và Refills /
+    // hour để trống (PM review #762): tài khoản team có thể nhỏ, cỡ lệnh mẫu không được thành lệnh thật.
     Object.assign(out, {
       venue: "ondo",
       leverage: "5",
@@ -959,20 +960,11 @@ export function emptyValues(strategy: keyof typeof FIELDS): FormValues {
       refreshSeconds: "3",
       levelCount: "3",
       l1Bps: "3",
-      l1Bid: "3000",
-      l1Ask: "5000",
       l1Orders: "3",
-      l1Refills: "20",
       l2Bps: "8",
-      l2Bid: "1000",
-      l2Ask: "1000",
       l2Orders: "2",
-      l2Refills: "10",
       l3Bps: "18",
-      l3Bid: "500",
-      l3Ask: "500",
       l3Orders: "1",
-      l3Refills: "5",
     });
   }
   if (strategy === "copy_trade") {
