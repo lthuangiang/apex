@@ -40,6 +40,7 @@ import { registerOauthRoutes } from "./modules/oauth/routes";
 import { registerOndoMarketRoutes, type OndoMarketsDeps } from "./modules/ondo/markets";
 import { registerOndoKeyRoutes } from "./modules/ondo/routes";
 import type { OndoKeyDeps } from "./modules/ondo/service";
+import { registerPoolRoutes } from "./modules/pool/routes";
 import { registerProfileRoutes } from "./modules/profile/routes";
 import { registerPublicRoutes } from "./modules/public/routes";
 import { registerRecoRoutes } from "./modules/reco/routes";
@@ -154,6 +155,8 @@ export interface AppDeps {
   newListingsEnabled?: () => boolean;
   /** DEC-433 (#712): `HEDGE_ENABLED`, chiến lược Hedge cho role team. Thiếu = tắt. */
   hedgeEnabled?: () => boolean;
+  /** DEC-447 (#758): `POOL_BOT_ENABLED` và `ONDO_ENABLED`, Pool Bot cho role team. Thiếu = tắt. */
+  poolEnabled?: () => boolean;
   /**
    * #674 (DEC-421): key Ondo Perps cho role team. `enabled` = `ONDO_ENABLED`. Không truyền = tắt: mọi route
    * `/api/v1/team/venues/ondo/key` trả 404.
@@ -243,7 +246,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     // Role team đọc một lần cho mọi cờ team-only (Ondo, Hedge); cả hai công tắc tắt thì không truy vấn role.
     const team =
       request.auth !== null &&
-      (deps.ondo?.enabled() === true || deps.hedgeEnabled?.() === true) &&
+      (deps.ondo?.enabled() === true ||
+        deps.hedgeEnabled?.() === true ||
+        deps.poolEnabled?.() === true) &&
       (await isTeamUser(deps.db, request.auth.userId));
     return {
       volumeMaker: on,
@@ -273,6 +278,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       ondoTeam: team && deps.ondo?.enabled() === true,
       // DEC-433: thẻ Hedge (#713), cùng điều kiện với route tạo bot `hedge`.
       hedgeTeam: team && deps.hedgeEnabled?.() === true,
+      // DEC-447 (#758): thẻ / form Pool Bot (P3), cùng điều kiện với route tạo bot `pool_maker`.
+      poolTeam: team && deps.poolEnabled?.() === true,
       builderFees,
       mmFee,
     };
@@ -297,6 +304,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     newsBotsEnabled,
     ondo: ondoBots,
     hedgeEnabled: deps.hedgeEnabled,
+    poolEnabled: deps.poolEnabled,
   });
   const chart = createChartService({
     rest: deps.sodex.rest,
@@ -478,6 +486,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       instrument: om?.instrument ?? (() => Promise.resolve(null)),
       lastPrice: om?.lastPrice ?? (() => Promise.resolve(null)),
     },
+  });
+  // #758 (DEC-447): sổ lệnh Ondo (form tạo / Live quotes) và trạng thái Pool Bot cho role team. Thiếu nguồn = sổ trống.
+  registerPoolRoutes(app, {
+    db: deps.db,
+    enabled: deps.poolEnabled ?? (() => false),
+    ondoEnabled: ondo?.enabled ?? (() => false),
+    now,
+    instrument: om?.instrument ?? (() => Promise.resolve(null)),
+    depth: om?.depth ?? (() => Promise.resolve(null)),
   });
   // #714: Trading Agent của bot Hedge (state engine đã lưu). Cùng công tắc + role team như gợi ý cặp.
   registerHedgeViewRoutes(app, {

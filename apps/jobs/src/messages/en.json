@@ -274,7 +274,8 @@
     "volume_maker": "Market Making",
     "volume_farm": "Volume Builder",
     "adaptive_dca": "AI Adaptive DCA",
-    "copy_trade": "Copy Trade"
+    "copy_trade": "Copy Trade",
+    "pool_maker": "Pool Bot"
   },
   "_pendingReview": [
     "reasons.WEEKLY_COST_CAP",

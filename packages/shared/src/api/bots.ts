@@ -61,9 +61,14 @@ export const BOT_STRATEGIES = [
 ] as const;
 /**
  * Chiến lược route tạo bot / dry run nhận: `BOT_STRATEGIES` cộng Hedge (DEC-433), chỉ role team khi `HEDGE_ENABLED` bật
- * (api kiểm tra). Hedge chưa vào `BOT_STRATEGIES` để backtest, MCP và bảng builder fee chưa thấy nó.
+ * (api kiểm tra). Hedge chưa vào `BOT_STRATEGIES` để backtest, MCP và bảng builder fee chưa thấy nó. Pool Bot (DEC-446,
+ * DEC-447) cũng vậy: chỉ role team khi `POOL_BOT_ENABLED` + `ONDO_ENABLED` bật, chỉ trên Ondo Perps.
  */
-export const CREATABLE_STRATEGIES = [...BOT_STRATEGIES, Strategy.hedge] as const;
+export const CREATABLE_STRATEGIES = [
+  ...BOT_STRATEGIES,
+  Strategy.hedge,
+  Strategy.poolMaker,
+] as const;
 
 /**
  * Thẻ builder fee Market Making (DEC-258, DEC-261). `rate` là mức hiệu lực (phần mười bp). `source`: team
@@ -118,6 +123,8 @@ export const featuresSchema = z.object({
   ondoTeam: z.boolean().default(false),
   /** DEC-433: thẻ Hedge ở Strategy Lab (#713). Công tắc `HEDGE_ENABLED` của api bật và user thuộc role `team`. */
   hedgeTeam: z.boolean().default(false),
+  /** DEC-447 (#758): Pool Bot cho role team (`POOL_BOT_ENABLED` + `ONDO_ENABLED`). */
+  poolTeam: z.boolean().default(false),
   /** Builder fee hiệu lực theo chiến lược của user (DEC-159), phần mười bp; thiếu key = mặc định. */
   builderFees: z.record(z.string(), z.number().int()).default({}),
   /** Thẻ builder fee Market Making; null khi chưa đăng nhập. */

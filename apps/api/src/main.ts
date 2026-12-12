@@ -146,6 +146,8 @@ const app = await buildApp({
   newListingsEnabled: () => config.NEW_LISTINGS_ENABLED,
   // DEC-433 (#712): chiến lược Hedge cho role team (mặc định tắt).
   hedgeEnabled: () => config.HEDGE_ENABLED,
+  // DEC-447 (#758): Pool Bot cho role team (mặc định tắt; cần cả `ONDO_ENABLED`).
+  poolEnabled: () => config.POOL_BOT_ENABLED && config.ONDO_ENABLED,
   // #674 / DEC-421: key Ondo Perps cho role team (mặc định tắt). Api chỉ đọc `GET /v1/account` để kiểm key (DEC-427); bucket
   // theo dòng `ondo_accounts`, dùng chung Redis rate limit.
   ondo: {

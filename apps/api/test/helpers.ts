@@ -83,6 +83,8 @@ export async function startTestEnv(
     ondo?: AppDeps["ondo"];
     /** #712: `HEDGE_ENABLED`, đổi được giữa các test. Thiếu = tắt. */
     hedge?: { enabled: boolean };
+    /** #758: `POOL_BOT_ENABLED`, đổi được giữa các test. Thiếu = tắt. */
+    pool?: { enabled: boolean };
   } = {},
 ): Promise<TestEnv> {
   const container = await new PostgreSqlContainer(POSTGRES_IMAGE).start();
@@ -119,6 +121,7 @@ export async function startTestEnv(
     newsSignalBotsEnabled: () => options.newsBots?.enabled === true,
     rewardsEnabled: () => options.rewards?.enabled === true,
     hedgeEnabled: () => options.hedge?.enabled === true,
+    poolEnabled: () => options.pool?.enabled === true,
     rateLimiter: memoryRateLimiter(),
     rateLimits: { perIp: 1_000_000, perUser: 1_000_000, windowMs: 60_000 },
     prices: (markets) =>
