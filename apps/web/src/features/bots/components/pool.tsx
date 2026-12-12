@@ -283,9 +283,7 @@ export function PoolLevels({
                         inputMode={f === "Orders" || f === "Refills" ? "numeric" : "decimal"}
                         disabled={disabled}
                         placeholder={f === "Refills" ? t("noLimit") : undefined}
-                        value={
-                          typeof values[`${id}${f}`] === "string" ? String(values[`${id}${f}`]) : ""
-                        }
+                        value={((v) => (typeof v === "string" ? v : ""))(values[`${id}${f}`])}
                         onChange={(e) => {
                           set(`${id}${f}`, e.target.value);
                         }}
@@ -582,11 +580,19 @@ export function PoolAgentCard({
   const hhmm = (iso: string) => (formatDateTime(iso, tz).split(", ").at(-1) ?? "").slice(0, 5);
   const pct = (v: string) => `${dec(v).toDecimalPlaces(1).toString()}%`;
   const inBand = (l: PoolLevelStatusRow) =>
-    l.inBand24hPct === null || l.inBandHours === 0
-      ? na
-      : l.inBandHours < 24
-        ? t("inBandSince", { pct: pct(l.inBand24hPct), h: l.inBandHours })
-        : pct(l.inBand24hPct);
+    l.inBand24hPct === null || l.inBandHours === 0 ? (
+      na
+    ) : l.inBandHours < 24 ? (
+      // Bot chạy chưa đủ 24 giờ có mẫu (`inBandHours`): ghi cửa sổ đã đo ở dòng dưới.
+      <span className="flex flex-col items-end">
+        <span className="whitespace-nowrap">{pct(l.inBand24hPct)}</span>
+        <span className="text-[11px] whitespace-nowrap text-ink-2">
+          {t("inBandWindow", { h: l.inBandHours })}
+        </span>
+      </span>
+    ) : (
+      pct(l.inBand24hPct)
+    );
   const range = (a: string | null, b: string | null, f: (x: string) => string) =>
     a === null || b === null ? na : dec(a).eq(b) ? f(a) : `${f(a)}–${f(b)}`;
   const bps1 = (x: string) => dec(x).toDecimalPlaces(1).toString();

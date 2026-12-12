@@ -59,6 +59,13 @@ function wrap(node: ReactNode) {
   );
 }
 
+/** Bậc đầu của form (test luôn có ít nhất một bậc). */
+const first = (v: Record<string, string>) => {
+  const l = planOf(v)[0];
+  if (l === undefined) throw new Error("no level");
+  return l;
+};
+
 const values = (extra: Record<string, string> = {}) => ({
   levelCount: "2",
   l1Bps: "3",
@@ -85,12 +92,10 @@ describe("Pool Bot levels (rules from shared)", () => {
   });
 
   it("flags orders outside 1–5 and Mid ± bps outside the pool", () => {
-    const [l1] = planOf(values({ l1Orders: "6" }));
-    expect(poolLevelIssue(l1!, null, null)?.message).toBe(
+    expect(poolLevelIssue(first(values({ l1Orders: "6" })), null, null)?.message).toBe(
       "Orders must be a whole number from 1 to 5.",
     );
-    const [b] = planOf(values({ l1Bps: "30" }));
-    expect(poolLevelIssue(b!, null, null)).toEqual({
+    expect(poolLevelIssue(first(values({ l1Bps: "30" })), null, null)).toEqual({
       field: "Bps",
       message: "Mid ± bps must be above 0 and at most 25 to be in the pool.",
     });
@@ -98,14 +103,13 @@ describe("Pool Bot levels (rules from shared)", () => {
 
   it("checks child orders against the band after rounding to the tick", () => {
     // 5 bps with 3 orders: the outer order sits at 6 bps, outside 0–5 bps even before rounding.
-    const [l1] = planOf(values({ l1Bps: "5" }));
-    expect(poolLevelIssue(l1!, null, null)?.message).toMatch(
+    expect(poolLevelIssue(first(values({ l1Bps: "5" })), null, null)?.message).toMatch(
       /^Order 3 would sit at 6 bps, outside 0–5 bps\./,
     );
     // 4 bps, 1 order, mid 1000, tick 1: price rounds out to 999 / 1001 = 10 bps, outside 0–5 bps.
-    const [one] = planOf(values({ l1Bps: "4", l1Orders: "1" }));
-    expect(poolLevelIssue(one!, null, null)).toBeNull();
-    expect(poolLevelIssue(one!, "1000", "1")?.message).toMatch(/would sit at 10 bps/);
+    const one = first(values({ l1Bps: "4", l1Orders: "1" }));
+    expect(poolLevelIssue(one, null, null)).toBeNull();
+    expect(poolLevelIssue(one, "1000", "1")?.message).toMatch(/would sit at 10 bps/);
   });
 
   it("adds planned child orders to the book with YOU tags", () => {
@@ -210,7 +214,8 @@ describe("PoolAgentCard", () => {
       ],
     });
     wrap(<PoolAgentCard botId="b" market="US500-USD.P" />);
-    expect(await screen.findByText("90% · last 6 h")).toBeInTheDocument();
+    expect(await screen.findByText("last 6 h")).toBeInTheDocument();
+    expect(screen.getAllByText("90%").length).toBeGreaterThan(0);
     expect(screen.getByText("Paused · refill cap")).toBeInTheDocument();
     expect(screen.getByText("Resumes 03:40")).toBeInTheDocument();
     expect(screen.getByText("2%")).toBeInTheDocument();

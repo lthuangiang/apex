@@ -169,7 +169,7 @@ const POOL_STATUS = {
         sizeUsd: String(kids.reduce((a, m) => a + m.usd, 0)),
         refillsLastHour: l.filled,
         refillCap: l.refills,
-        // L2: bot chạy chưa đủ 24 giờ có mẫu → "· last 6 h".
+        // L2: bot chạy chưa đủ 24 giờ có mẫu → "last 6 h" dưới số %.
         inBandHours: l.level === 2 ? 6 : 24,
         children: kids.map((m) => ({
           index: m.k,
@@ -516,7 +516,7 @@ for (const narrow of [false, true]) {
     // Ô của Market Making không hợp với Pool Bot thì ẩn; Inventory có đơn vị; In band chưa đủ 24 giờ ghi số giờ đo.
     await expect(page.getByText("Quotes blocked as self-trades")).toHaveCount(0);
     await expect(page.getByText("0.07 US500 · 496 USD")).toBeVisible();
-    await expect(page.getByText("97.1% · last 6 h").first()).toBeVisible();
+    await expect(page.getByText("last 6 h").first()).toBeVisible();
     await expect(page.getByText("check on Ondo Perps").first()).toBeVisible();
     if (!narrow && info.project.name === "w1440") {
       // 1440: bảng "Levels now" vừa thẻ. Hẹp hơn thì cuộn ngang trong thẻ như bảng Fills (trang không cuộn ngang).

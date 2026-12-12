@@ -3559,12 +3559,16 @@
     "pool.agent.status.margin_wait",
     "pool.agent.status.waiting",
     "pool.agent.status.stopped",
-    "pool.agent.inBandSince",
+    "pool.agent.inBandWindow",
     "pool.agent.noData",
     "pool.agent.shareNone",
     "pool.agent.inventory",
     "pool.agent.inventoryUsd",
-    "pool.agent.closing"
+    "pool.agent.closing",
+    "bots.groups.pool_maker",
+    "bots.long.pool_maker",
+    "bots.fits.pool_maker",
+    "bots.risks.pool_maker"
   ],
   "beta": {
     "label": "Beta",
@@ -3649,7 +3653,8 @@
       "volume_maker": "LIQUIDITY OPTIMIZATION",
       "volume_farm": "VOLUME OPTIMIZATION",
       "adaptive_dca": "DCA · EXPERIMENTAL",
-      "copy_trade": "COPY · EXPERIMENTAL"
+      "copy_trade": "COPY · EXPERIMENTAL",
+      "pool_maker": "LIQUIDITY POOL"
     },
     "fits": {
       "spot_grid": "Sideways markets.",
@@ -3663,7 +3668,8 @@
       "volume_maker": "Taking part in volume events at a known, capped cost.",
       "volume_farm": "Building volume on perps when you accept paying fees on every trade.",
       "adaptive_dca": "Dips you expect to recover, with a hard limit on how much the bot can hold.",
-      "copy_trade": "Wallets that hold positions for hours or days, not seconds."
+      "copy_trade": "Wallets that hold positions for hours or days, not seconds.",
+      "pool_maker": "Earning the Ondo Perps Liquidity Pool at a known, capped cost."
     },
     "risks": {
       "spot_grid": "Price leaves the range; you hold the asset at a loss.",
@@ -3677,7 +3683,8 @@
       "volume_maker": "Inventory moves against you; SoPoints are not guaranteed.",
       "volume_farm": "Fees are paid on every fill and can outweigh trading gains; leverage and fast moves can cause losses; past results don’t predict future ones; SoPoints are not guaranteed.",
       "adaptive_dca": "Experimental and not yet proven better than a fixed DCA; leverage and fast moves can cause losses up to your limits.",
-      "copy_trade": "Experimental. The bot fills after the wallet, often at a worse price, and pays fees on every fill; copying fast traders usually loses. Past results of a wallet are not a forecast."
+      "copy_trade": "Experimental. The bot fills after the wallet, often at a worse price, and pays fees on every fill; copying fast traders usually loses. Past results of a wallet are not a forecast.",
+      "pool_maker": "Fills open positions that can move against you; pool rewards are not guaranteed."
     },
     "long": {
       "spot_grid": "Buys low and sells high inside a price range, again and again.",
@@ -3691,7 +3698,8 @@
       "volume_maker": "Quotes both sides with post-only orders to add liquidity and volume during SoDEX events, within a cost budget. Never trades with itself.",
       "volume_farm": "Opens one position at a time from 1-minute candles and the order book, holds it briefly, closes on profit, stop or time, then repeats to build traded volume.",
       "adaptive_dca": "DCA on a perpetual that enters only when the 5-minute trend and RSI suit it, spaces extra buys by recent volatility (ATR), never goes past your position cap, and pauses or exits when the market turns against it.",
-      "copy_trade": "Copies one Hyperliquid trader on SoDEX across every market listed on both, in proportion. Opens and adds use limit orders capped by your max price move and are skipped when price runs away. Cuts and closes always go through. Positions the trader held before you started are never joined. Withdraw or transfer: never."
+      "copy_trade": "Copies one Hyperliquid trader on SoDEX across every market listed on both, in proportion. Opens and adds use limit orders capped by your max price move and are skipped when price runs away. Cuts and closes always go through. Positions the trader held before you started are never joined. Withdraw or transfer: never.",
+      "pool_maker": "Rests post-only orders on both sides near the mid on Ondo Perps to earn its weekly Liquidity Pool, within a cost budget. Fills are a cost, not the goal."
     },
     "renewKey": "Renew key",
     "moreActions": "More actions for {name}",
@@ -12287,7 +12295,7 @@
         "waiting": "Waiting for the book",
         "stopped": "Stopped"
       },
-      "inBandSince": "{pct} · last {h} h",
+      "inBandWindow": "last {h} h",
       "noData": "No pool data yet. It shows once the bot is running.",
       "shareNone": "Not available: no recent Ondo Perps order book.",
       "inventory": "{qty} {base}",
