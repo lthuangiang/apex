@@ -1765,11 +1765,11 @@ export class Engine {
     places: readonly OrderIntent[],
   ): Promise<{ refused: Set<string>; message: string | null }> {
     const opening = places.filter((o) => !o.reduceOnly).map((o) => o.clOrdID);
-    const reader = this.#d.ondo?.gateway.readAvailableMargin;
+    const gateway = this.#d.ondo?.gateway;
     let available: string | null = null;
-    if (r.account.venue === Venue.ondo && reader !== undefined) {
+    if (r.account.venue === Venue.ondo && gateway?.readAvailableMargin !== undefined) {
       try {
-        available = await reader.call(this.#d.ondo?.gateway, r.account);
+        available = await gateway.readAvailableMargin(r.account);
       } catch (error) {
         this.#d.log.warn(
           { err: error, botId: r.botId },
