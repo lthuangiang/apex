@@ -101,6 +101,19 @@ export interface PoolMakerState {
   requoteLog: { at: number; mid: string } | null;
   /** Đang chờ sổ mới (đã ghi "Waiting" của đợt này). */
   staleWait: boolean;
+  // P2 (#758). Field tuỳ chọn: state ghi trước P2 không có.
+  /** Lần khớp gần nhất (ms): đối soát vị thế chỉ đếm độ lệch thấy sau fill này `POOL_DRIFT.settleMs`. */
+  lastFillAt?: number | null;
+  /** Vị thế thật đọc gần nhất (engine, `positionSync`) và lúc đọc. */
+  real?: { size: string; at: number } | null;
+  /** Độ lệch vị thế thật ↔ sổ cái đang đếm: cùng số thật và cùng sổ cái từ `since`. */
+  drift?: { size: string; ledger: string; since: number } | null;
+  /** Engine báo không đủ margin cho lệnh mở (`POOL_MARGIN_SHORT`): không đặt lệnh mở mới tới lúc này. */
+  marginWaitUntil?: number | null;
+  /** Lần ghi Decisions "Margin too low" gần nhất. */
+  marginLogAt?: number | null;
+  /** Engine không gửi lệnh đóng (vị thế thật 0 / ngược chiều / đọc lỗi, DEC-443): không đặt lệnh đóng mới tới lúc này. */
+  closeWaitUntil?: number | null;
 }
 
 /** Cửa sổ trượt của Refills / hour. */
@@ -115,6 +128,25 @@ export const POOL_STALE_CANCEL_MS = 60_000;
 export const POOL_KEEP_DONE_MS = 600_000;
 /** Quyết định ghi vào Decisions khi Pool Bot tự dừng. */
 export const POOL_BOT_STOPPED = "Pool Bot stopped";
+/**
+ * Mã `orderReject` engine báo khi lệnh mở không vừa margin đang có (kiểm trước khi gửi, P2 #758). Không bao giờ rời
+ * DeskLabs.
+ */
+export const POOL_MARGIN_SHORT = "POOL_MARGIN_SHORT";
+/** Mã `orderReject` engine báo khi không gửi lệnh đóng nằm sổ trên Ondo (DEC-443). */
+export const POOL_CLOSE_HELD = ["NO_OPEN_POSITION", "POSITION_READ_FAILED"] as const;
+/** Sau `POOL_MARGIN_SHORT`: không đặt lệnh mở mới trong chừng này. */
+export const POOL_MARGIN_WAIT_MS = 30_000;
+/** "Margin too low" ghi Decisions tối đa mỗi chừng này. */
+export const POOL_MARGIN_LOG_MS = 600_000;
+/** Sau khi engine giữ lệnh đóng (DEC-443): không đặt lại lệnh đóng trong chừng này (lần kiểm vị thế kế tiếp sửa sổ cái). */
+export const POOL_CLOSE_WAIT_MS = 15_000;
+/**
+ * Đối soát vị thế (`positionSync`, P2): lấy vị thế thật làm chuẩn khi lệch ≥ một bước size liên tục `adoptMs`, số thật đọc
+ * trong `freshMs` trước lúc áp, độ lệch chỉ đếm từ `settleMs` sau lần khớp gần nhất (số của sàn có thể chậm hơn luồng
+ * fill), và không còn lệnh đang huỷ chưa rõ kết quả. Cùng ngưỡng với Market Making (`VM_DRIFT`, DEC-380).
+ */
+export const POOL_DRIFT = { adoptMs: 30_000, freshMs: 5_000, settleMs: 60_000 } as const;
 
 const initial = (c: PoolMakerConfig): PoolMakerState => ({
   phase: "running",
@@ -311,6 +343,7 @@ function quote(
   const amendMaxBp = ctx.venueOpts?.amendMaxBp;
   const canAmend = amendMaxBp !== undefined && amendMaxBp > 0;
   let repriced = 0;
+  const marginHeld = at < (s.marginWaitUntil ?? -Infinity);
   const cancel = (id: string, o: PoolOrder) => {
     actions.push({ type: "cancel", clOrdID: id });
     orders[id] = { ...o, status: "cancelling", since: at };
@@ -347,7 +380,8 @@ function quote(
       orders[id] = { ...o, price: closePrice.toString(), since: at };
     } else cancel(id, o);
   }
-  if (capped !== null && closeSide !== null && closePrice !== null) {
+  const closeHeld = at < (s.closeWaitUntil ?? -Infinity);
+  if (capped !== null && closeSide !== null && closePrice !== null && !closeHeld) {
     const qty = roundQty(pos.abs().sub(closing), rules);
     if (meetsMinimum(closePrice, qty, rules)) {
       const o = intent(
@@ -435,6 +469,8 @@ function quote(
     }
     // Ô còn lệnh đang huỷ chưa xác nhận: chờ, lệnh cũ vẫn có thể khớp (DEC-257 theo từng ô).
     if (busy.has(t.key)) continue;
+    // Engine vừa báo không đủ margin: giữ lệnh đang nằm, chưa đặt lệnh mở mới.
+    if (marginHeld) continue;
     const tag = `pm:${String(cycle)}:${t.side}:${String(t.level)}:${String(t.index)}`;
     const o = intent(c, ctx, t.side, t.price.toString(), t.qty.toString(), tag, false);
     places.push(o);
@@ -729,6 +765,8 @@ function onFill(
   let state: PoolMakerState = {
     ...s,
     ledger,
+    lastFillAt: e.at,
+    drift: null,
     volume: dec(s.volume).add(notional).toString(),
     makerVolume: dec(s.makerVolume).add(notional).toString(),
     maxInventory: Decimal.max(s.maxInventory, inv).toString(),
@@ -761,6 +799,66 @@ function onFill(
   }
   if (state.phase === "halted") return { actions: [], state };
   return guards(c, state, ctx, e.at) ?? { actions, state };
+}
+
+/**
+ * Vị thế thật (P2, như Market Making DEC-100 / DEC-380): ghi số đọc được; lệch sổ cái ≥ một bước size liên tục
+ * `POOL_DRIFT.adoptMs` (không fill xen giữa, đếm từ `settleMs` sau fill gần nhất, số vừa đọc, không còn lệnh đang huỷ) thì
+ * lấy vị thế thật làm chuẩn, ghi Decisions và bật Needs attention. Lệnh đóng sau đó theo số mới (engine vẫn kẹp theo vị
+ * thế thật trước mỗi lần gửi, DEC-443).
+ */
+function onPositionSync(
+  c: PoolMakerConfig,
+  s: PoolMakerState,
+  e: Extract<StrategyEvent, { type: "positionSync" }>,
+  ctx: StepContext,
+): StepResult<PoolMakerState> {
+  if (e.market !== c.market) return { actions: [], state: s };
+  const rules = ctx.rules[c.market];
+  if (rules === undefined) return { actions: [], state: s };
+  const readAt = e.readAt ?? e.at;
+  const real = dec(e.size);
+  const ours = dec(s.ledger.position);
+  const seen: PoolMakerState = { ...s, real: { size: e.size, at: readAt } };
+  if (real.sub(ours).abs().lt(rules.stepSize))
+    return { actions: [], state: { ...seen, drift: null } };
+  const prev = s.drift ?? null;
+  const lastFill = s.lastFillAt ?? null;
+  const same =
+    prev !== null &&
+    dec(prev.size).eq(real) &&
+    dec(prev.ledger).eq(ours) &&
+    (lastFill === null || prev.since >= lastFill + POOL_DRIFT.settleMs);
+  const drift = same ? prev : { size: e.size, ledger: s.ledger.position, since: readAt };
+  const waiting: StepResult<PoolMakerState> = { actions: [], state: { ...seen, drift } };
+  if (lastFill !== null && (lastFill >= readAt || drift.since < lastFill + POOL_DRIFT.settleMs))
+    return waiting;
+  if (readAt - drift.since < POOL_DRIFT.adoptMs) return waiting;
+  if (e.readAt === undefined || e.at - e.readAt > POOL_DRIFT.freshMs) return waiting;
+  if (Object.values(s.orders).some((o) => o.status === "cancelling")) return waiting;
+  const venue = ctx.venueOpts?.venueName ?? "Ondo Perps";
+  return {
+    actions: [
+      {
+        type: "log",
+        // Câu của Market Making (đã duyệt), cùng nghĩa.
+        decision: `Position re-synced from ${venue}`,
+        why: `${venue} position ${e.size} differed from the bot's ${s.ledger.position} for ${String(Math.round(POOL_DRIFT.adoptMs / 1000))} s.`,
+      },
+      { type: "flag", needsAttention: true },
+    ],
+    state: {
+      ...seen,
+      ledger: {
+        ...s.ledger,
+        position: real.toString(),
+        avgCost: real.isZero() ? "0" : e.entryPrice,
+      },
+      drift: null,
+      closeWaitUntil: null,
+      requoteDue: s.phase === "running",
+    },
+  };
 }
 
 export function stepPoolMaker(
@@ -859,14 +957,39 @@ export function stepPoolMaker(
       }
       // Bị từ chối (post-only sẽ khớp ngay, engine không gửi lệnh đóng vì không có vị thế DEC-443, …): lệnh đã xong,
       // báo giá lại ở nhịp sau. Engine đã ghi lý do từ chối.
-      return {
-        actions: [],
-        state: {
-          ...s,
-          orders: { ...s.orders, [e.clOrdID]: { ...o, status: "done", since: e.at } },
-          requoteDue: true,
-        },
+      const done: PoolMakerState = {
+        ...s,
+        orders: { ...s.orders, [e.clOrdID]: { ...o, status: "done", since: e.at } },
+        requoteDue: true,
       };
+      // P2: engine không gửi lệnh mở vì không vừa margin đang có. Chưa đặt lệnh mở mới trong POOL_MARGIN_WAIT_MS; ghi
+      // Decisions tối đa mỗi POOL_MARGIN_LOG_MS (câu của engine kèm số đọc được).
+      if (e.code === POOL_MARGIN_SHORT) {
+        const log = e.at - (s.marginLogAt ?? -Infinity) >= POOL_MARGIN_LOG_MS;
+        return {
+          actions: log
+            ? [
+                {
+                  type: "log",
+                  decision: "Margin too low",
+                  why:
+                    e.message ??
+                    `Some orders were not placed: not enough margin on ${ctx.venueOpts?.venueName ?? "Ondo Perps"}.`,
+                },
+              ]
+            : [],
+          state: {
+            ...done,
+            marginWaitUntil: e.at + POOL_MARGIN_WAIT_MS,
+            ...(log ? { marginLogAt: e.at } : {}),
+          },
+        };
+      }
+      // DEC-443: engine không gửi lệnh đóng nằm sổ (vị thế thật 0 / ngược chiều / đọc lỗi). Không đặt lại lệnh đóng ngay;
+      // lần kiểm vị thế kế tiếp (`positionSync`) sửa sổ cái nếu sổ cái sai.
+      if ((POOL_CLOSE_HELD as readonly string[]).includes(e.code ?? ""))
+        return { actions: [], state: { ...done, closeWaitUntil: e.at + POOL_CLOSE_WAIT_MS } };
+      return { actions: [], state: done };
     }
     case "orderDone": {
       const o = s.orders[e.clOrdID];
@@ -880,8 +1003,9 @@ export function stepPoolMaker(
         },
       };
     }
-    case "orderAck":
     case "positionSync":
+      return onPositionSync(c, s, e, ctx);
+    case "orderAck":
     case "fair":
     case "fundingPaid":
     case "fundingRate":
