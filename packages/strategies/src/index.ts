@@ -163,6 +163,27 @@ export {
   type Requirement,
 } from "./requirements";
 export {
+  POOL_BOT_STOPPED,
+  POOL_BOOK_MAX_AGE_MS,
+  POOL_MIN_REQUOTE_MS,
+  POOL_REFILL_WINDOW_MS,
+  poolCostUsed,
+  poolMaker,
+  poolMid,
+  stepPoolMaker,
+  type PoolMakerState,
+  type PoolOrder,
+} from "./pool-maker";
+export {
+  fastMove,
+  isFlatPosition,
+  MAKER_FAST,
+  makerCostUsed,
+  makerUnrealized,
+  remainingQty,
+  sweepOrders,
+} from "./common/maker";
+export {
   costPerMillion,
   costUsed,
   VM_CUT,

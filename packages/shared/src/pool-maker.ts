@@ -139,9 +139,12 @@ export const poolMakerConfigSchema = z
       .min(POOL_LIMITS.leverage.min, { message: "Allowed 1–20×." })
       .max(POOL_LIMITS.leverage.max, { message: "Allowed 1–20×." })
       .default(POOL_LIMITS.leverage.default),
-    levels: z.array(poolLevelSchema).min(1, { message: "Required." }).max(POOL_MAX_LEVELS, {
-      message: `${String(POOL_MAX_LEVELS)} levels max`,
-    }),
+    levels: z
+      .array(poolLevelSchema)
+      .min(1, { message: "Required." })
+      .max(POOL_MAX_LEVELS, {
+        message: `${String(POOL_MAX_LEVELS)} levels max`,
+      }),
     /** Vị thế tối đa (USD, |vị thế| × giá giữa) tính chung mọi bậc. */
     maxInventoryUsd: positive(),
     /** Chi phí = phí + lỗ đã chốt + lỗ chưa chốt; 80% cảnh báo, 100% dừng (như Market Making). */

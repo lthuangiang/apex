@@ -443,6 +443,7 @@ export function previewModel(
     case "copy_trade":
     case "news_signal":
     case "hedge":
+    case "pool_maker":
       return null;
   }
 }

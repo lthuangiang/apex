@@ -10,6 +10,7 @@ import { futuresDca } from "./futures-dca";
 import { futuresGrid } from "./futures-grid";
 import { hedge } from "./hedge";
 import { newsSignal } from "./news-signal";
+import { poolMaker } from "./pool-maker";
 import { rebalancing } from "./rebalancing";
 import { recurringBuy } from "./recurring-buy";
 import { STRATEGY_SCHEMAS as S } from "./schemas";
@@ -76,6 +77,9 @@ export const STRATEGIES = {
   // S14 Hedge (DEC-433): hai market Perps, chỉ role team. Không có backtest (`BACKTEST_UNSUPPORTED`): vào / ra phụ thuộc
   // việc khớp lệnh limit trên sổ của hai leg, nến không mô phỏng được.
   [Strategy.hedge]: { schema: S[Strategy.hedge], module: hedge, engines: ["perps"] },
+  // Pool Bot (DEC-446): chỉ role team, Ondo Perps. Không có backtest (`BACKTEST_UNSUPPORTED`): lệnh treo gần giá giữa, khớp
+  // hay không phụ thuộc hàng chờ trên sổ, nến không mô phỏng được.
+  [Strategy.poolMaker]: { schema: S[Strategy.poolMaker], module: poolMaker, engines: ["perps"] },
 } as const;
 
 export type LaunchedStrategy = keyof typeof STRATEGIES;

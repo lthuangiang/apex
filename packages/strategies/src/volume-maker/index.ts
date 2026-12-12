@@ -7,6 +7,15 @@ import {
   RoundMode,
 } from "@drift/shared";
 
+import {
+  fastMove,
+  isFlatPosition,
+  MAKER_FAST,
+  makerCostUsed,
+  makerUnrealized,
+  remainingQty,
+  sweepOrders,
+} from "../common/maker";
 import { clOrdId } from "../core/ids";
 import { applyFill, emptyLedger, type Ledger } from "../core/ledger";
 import { meetsMinimum, roundPrice, roundQty } from "../core/rounding";
@@ -388,35 +397,8 @@ function smartAdjust(
 
 /** "Close only at your entry price or better": giữ vị thế quá ngần này thì đóng theo cách thường (PM chốt B2). */
 export const VM_ENTRY_CLOSE_MS = 30 * 60_000;
-/**
- * "Pause on fast moves": giá (cao nhất − thấp nhất) trong `windowMs` ≥ max(`ticks` bước giá, `minBp` bp của giá) → rút lệnh
- * mở `waitMs`. Ngưỡng tối thiểu theo bp để không bật liên tục ở market có bước giá rất nhỏ (BTC 3 tick ≈ 0,45 bp), PM
- * chốt sau bản rà soát strategy (thay ngưỡng 3 tick của C1).
- */
-export const VM_FAST = { ticks: 3, minBp: 2, windowMs: 6_000, waitMs: 15_000 } as const;
-
-/** Giá chạy trong cửa sổ (cao nhất − thấp nhất) và ngưỡng kích hoạt (giá); null khi chưa đủ điểm. */
-function fastMove(
-  xs: readonly { p: string }[],
-  rules: MarketRules,
-): { range: Decimal; threshold: Decimal; bp: Decimal } | null {
-  if (xs.length < 2) return null;
-  let hi = dec(xs[0]?.p ?? "0");
-  let lo = hi;
-  for (const x of xs) {
-    const p = dec(x.p);
-    if (p.gt(hi)) hi = p;
-    if (p.lt(lo)) lo = p;
-  }
-  const last = dec(xs.at(-1)?.p ?? "0");
-  if (last.lte(0)) return null;
-  const range = hi.sub(lo);
-  const threshold = Decimal.max(
-    dec(rules.tickSize).mul(VM_FAST.ticks),
-    last.mul(VM_FAST.minBp).div(10_000),
-  );
-  return { range, threshold, bp: range.div(last).mul(10_000) };
-}
+/** "Pause on fast moves" (helper dùng chung ở `common/maker.ts`, cùng ngưỡng với Pool Bot). */
+export const VM_FAST = MAKER_FAST;
 
 /**
  * Sổ lệnh cũ hơn ngần này (tính theo giờ đọc thật: giờ nhận tin WS, hoặc giờ engine đọc REST) thì không dùng (DEC-389,
@@ -449,12 +431,7 @@ function bookPrice(book: BookTop, side: "buy" | "sell", level: number, rules: Ma
 
 /** Chi phí đã dùng: phí + lỗ đã chốt + lỗ chưa chốt (lãi không bù vào). */
 export function costUsed(s: VolumeMakerState): Decimal {
-  const l = s.ledger;
-  const unrealized =
-    s.mid === null ? new Decimal(0) : dec(l.position).mul(dec(s.mid).sub(l.avgCost));
-  return dec(l.fees)
-    .add(Decimal.max(0, dec(l.realized).neg()))
-    .add(Decimal.max(0, unrealized.neg()));
+  return makerCostUsed(s.ledger, s.mid);
 }
 
 /** Chi phí trên mỗi 1 triệu USD khối lượng; null khi chưa có khối lượng. */
@@ -465,10 +442,7 @@ export function costPerMillion(s: VolumeMakerState): string | null {
 }
 
 /** Vị thế phẳng (dưới mức tối thiểu SoDEX): coi như 0 khi báo giá, để không đặt lệnh reduce-only bị SoDEX từ chối. */
-function isFlat(pos: Decimal, mid: string, rules: MarketRules): boolean {
-  const qty = roundQty(pos.abs(), rules);
-  return dec(qty).isZero() || !meetsMinimum(mid, qty, rules);
-}
+const isFlat = isFlatPosition;
 
 function order(
   c: VolumeMakerConfig,
@@ -495,9 +469,7 @@ function order(
 }
 
 /** Phần chưa khớp của một lệnh còn đang theo dõi. */
-function remaining(o: TrackedOrder): Decimal {
-  return dec(o.qty).sub(o.filled);
-}
+const remaining = (o: TrackedOrder): Decimal => remainingQty(o);
 
 /** Tổng phần chưa khớp của các lệnh đóng (role = close) chưa xong (live hoặc đang huỷ). */
 function pendingClose(s: VolumeMakerState, closingSide: "buy" | "sell"): Decimal {
@@ -1095,8 +1067,7 @@ function guards(
       `Cost ${used.toDecimalPlaces(2).toString()} reached the budget of ${c.costBudget}.`,
       at,
     );
-  const unrealized =
-    s.mid === null ? new Decimal(0) : dec(s.ledger.position).mul(dec(s.mid).sub(s.ledger.avgCost));
+  const unrealized = makerUnrealized(s.ledger, s.mid);
   if (c.inventoryLossStop !== undefined && unrealized.neg().gte(c.inventoryLossStop))
     return halt(
       c,
@@ -1131,19 +1102,8 @@ function guards(
  * Trả về state gốc nếu không đổi gì (để engine bỏ qua lần ghi đó).
  */
 function housekeep(s: VolumeMakerState, at: number): VolumeMakerState {
-  let changed = false;
-  const orders: Record<string, TrackedOrder> = {};
-  for (const [id, o] of Object.entries(s.orders)) {
-    if (o.status === "cancelling" && at - o.since >= VM_STALE_CANCEL_MS) {
-      orders[id] = { ...o, status: "done" };
-      changed = true;
-    } else if (o.status === "done" && at - o.since >= VM_KEEP_DONE_MS) {
-      changed = true; // bỏ lệnh cũ
-    } else {
-      orders[id] = o;
-    }
-  }
-  return changed ? { ...s, orders } : s;
+  const orders = sweepOrders(s.orders, at, VM_STALE_CANCEL_MS, VM_KEEP_DONE_MS);
+  return orders === null ? s : { ...s, orders };
 }
 
 /**

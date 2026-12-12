@@ -639,3 +639,58 @@ Một migration, chỉ cộng thêm:
 - **Q5.** Pause `HEDGE_VENUE_DOWN`, giữ SL / TP ở cả hai sàn, bật Needs attention; không bao giờ tự đóng leg ở sàn còn sống (người dùng).
 - **Q6.** Lệch giá quá `maxGapPct` kéo dài: chỉ chờ, không pause (PM).
 - **Q7.** Revoke builder fee SoDEX pause cả bot `multi` (`BUILDER_FEE_REVOKED`), lệnh đang mở giữ nguyên (người dùng).
+
+## S15. Pool Bot (`pool_maker`) · Perps · chỉ Ondo Perps · **chỉ role team (DEC-446)**
+
+Treo lệnh post-only (GTX) nhiều bậc gần giá giữa sổ Ondo để nhận Liquidity Pool hằng tuần của Ondo: lệnh trong 0–5 bps nhận 85% pool, 6–10 bps 10%, 11–25 bps 5%; bid và ask tính riêng. Lệnh bị khớp là chi phí, không phải mục tiêu. Thiết kế đã duyệt 2026-12-12 (prototype dựng trong app thật). Schema `poolMakerConfigSchema` ở `@drift/shared` (`packages/shared/src/pool-maker.ts`), logic thuần ở `packages/strategies/src/pool-maker/`. Không có backtest. Build theo #756: P1 schema + strategy (#757), P2 engine + API (#758), P3 web (#759).
+
+| Nhóm | Field | Default | Quy tắc | Câu lỗi |
+|---|---|---|---|---|
+| Market | `market` | — | Market Ondo Perps; một bot team mỗi market, tính chung mọi loại bot | Required. |
+| Levels | `levels[]` | — | 1–3 bậc | 3 levels max |
+| Levels | `levels[].bps` (Mid ± bps) | — | (0, 25], khoảng cách tâm của bậc tới giá giữa | Mid ± bps must be above 0 and at most 25 to be in the pool. |
+| Levels | `levels[].bidUsd`, `levels[].askUsd` | — | > 0, USD treo mỗi phía, chia đều cho `orders` lệnh | Must be above 0. |
+| Levels | `levels[].orders` | 1 | 1–5, rải đều từ bps − 1 tới bps + 1 (1 lệnh = đúng bps); mọi lệnh con trong band của bậc sau làm tròn | Orders must be a whole number from 1 to 5. / Order {k} would sit at {bps} bps, outside {band}. Move Mid ± bps or use fewer orders. |
+| Levels | (tổng) | — | ≤ 10 lệnh mỗi phía, tính chung mọi bậc | {n} orders per side. The most is 10: lower Orders on a level. |
+| Levels | (theo market) | — | Mỗi lệnh con đạt mức tối thiểu của Ondo sau làm tròn khối lượng (`poolMarketIssues`) | Each order is below the Ondo Perps minimum. Raise the size or use fewer orders. (chờ PM duyệt) |
+| Levels | `levels[].refillsPerHour` | trống | Tuỳ chọn, 1–1000; trống = không giới hạn | Allowed 1–1000. |
+| Risk | `maxInventoryUsd` | — | > 0, \|vị thế\| × giá giữa, chung mọi bậc | Must be above 0. |
+| Risk | `leverage` | 5 | 1–20× (API kiểm thêm đòn bẩy tối đa của market) | Allowed 1–20×. |
+| Risk | `costBudget` | — | > 0; phí + lỗ đã chốt + lỗ chưa chốt; 80% cảnh báo, 100% dừng | Must be above 0. |
+| Risk | `inventoryLossStop` | trống | Tuỳ chọn, < `costBudget` | Must be below the budget. |
+| Risk | `pullOnFastMoves` | bật | Giá chạy ≥ max(3 tick, 2 bps) trong 6 s → rút lệnh mở, giữ lệnh đóng, treo lại sau 15 s yên | — |
+| Adv | `repriceBps` | 1 | (0, 5]; trễ khi giữ lệnh trong band | Allowed above 0 and up to 5 bps. |
+| Adv | `refreshSeconds` | 3 | 2–60 s | Allowed 2–60 s. |
+| Adv | `onStop` | `close_inventory` | Đóng vị thế (market IOC reduce-only) / giữ vị thế | — |
+
+**Band:** theo bps từ giá giữa, biên liên tục: b1 = [0, 5], b2 = (5, 10], b3 = (10, 25]. Band của bậc lấy theo `bps` của bậc.
+
+**Giá lệnh con:** giá giữa = (bid + ask) / 2 của sổ Ondo còn mới (≤ 2 s). Giá = giá giữa × (1 ∓ bps / 10 000), làm tròn theo tick ra xa giá giữa (mua xuống, bán lên), luôn cách giá giữa ít nhất một tick. Lúc chạy, lệnh con vượt band sau làm tròn thì lùi một tick về phía giá giữa; vẫn ngoài band thì bỏ (form / API đã chặn cấu hình như vậy). Khối lượng = USD của phía ÷ `orders` ÷ giá, làm tròn xuống theo bước size.
+
+**Giữ trong band:** lệnh đang nằm được giữ nguyên khi vẫn ở đúng phía giá giữa, trong band của bậc và lệch giá đích không quá `repriceBps`. Còn lại thì sửa giá bằng `amend` (Ondo, lệch ≤ `amendMaxBp`, lệnh chưa khớp), không được thì huỷ rồi đặt lại. Ô (phía × bậc × thứ tự) còn lệnh đang huỷ thì chờ sàn xác nhận mới đặt. Kết quả `amend` khác `ok` thì huỷ, báo giá lại sau xác nhận (DEC-423). Sổ cũ: không đặt lệnh mới, lệnh đang nằm giữ nguyên.
+
+**Refills / hour:** mỗi lệnh con bị khớp lần đầu là một refill của bậc, đếm trong cửa sổ trượt một giờ. Đủ trần: huỷ mọi lệnh của bậc (cả hai phía), bậc nghỉ tới khi lần khớp cũ nhất ra khỏi cửa sổ, bậc khác vẫn treo.
+
+**Max inventory:** mỗi phía chỉ treo phần còn chỗ (vị thế xấu nhất nếu mọi lệnh phía đó cùng khớp ≤ trần), ưu tiên L1 rồi lệnh con gần giá giữa. Chạm trần: phía làm tăng vị thế ngừng mở; bot đặt lệnh đóng post-only GTX ở khoảng cách L1 (gửi `reduceOnly`; trên Ondo OndoGateway bỏ reduce-only của lệnh GTX theo DEC-430 và engine đọc vị thế thật trước khi gửi như DEC-443, bật ở P2). Lệnh đóng giữ tới khi vị thế phẳng.
+
+**Decisions:**
+
+| Decision | Why (mẫu) |
+|---|---|
+| Rest levels | Mid 1000.00. L1: 3 orders at 2 / 3 / 4 bps, L2: 1 order at 8 bps, both sides. L3 paused. |
+| Requote (tối đa mỗi phút) | Mid moved 2 bps. Levels moved to stay at 3 / 8 bps. |
+| L3 paused | L3 paused: 5 refills in the last hour. Resumes 10:42 UTC. |
+| L3 resumed | L3 had fewer than 5 refills in the last hour. |
+| Pull quotes | Price moved 5 bps in 6 s. All levels cancelled; quoting again after 15 s of calm. |
+| Quoting again after a fast move | Price stayed calm for 15 s. |
+| Reduce inventory | Long 0.4 TEST reached the max inventory of 400 USD. Bids stopped; closing post-only at L1 (3 bps). |
+| Inventory under the max | Position is under 400 USD. Quoting both sides again. |
+| Waiting | Waiting for a fresh Ondo Perps price before placing a post-only order. |
+| Cost at 80% of budget | 80 of 100 used. |
+| Pool Bot stopped | Cost 100 reached the budget of 100. / Inventory loss reached 50. |
+
+Số trong bảng là ví dụ, không phải số thật của sàn. "L{n} resumed", "Inventory under the max" và câu lỗi mức tối thiểu là câu mới, chờ PM duyệt.
+
+**Vốn cần (`requirementOf`):** `maxInventoryUsd / leverage`. Lệnh treo có giữ margin trên Ondo không là câu hỏi [confirm] (OPEN_QUESTIONS 22).
+
+**[confirm] với Ondo (chưa chặn MVP):** pool có chia đôi theo phía không; 85/10/5 kết hợp với `e^(−k·d)` thế nào; lệnh treo có giữ margin không; giờ chốt tuần.

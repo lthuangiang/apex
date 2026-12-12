@@ -226,9 +226,12 @@ const spacing: FieldSpec = {
 /**
  * Field của form Create / Edit ở Strategy Lab. `news_signal` (#419) không có ở đây: bot đó tạo từ trang Signal research
  * (trình sửa version), nên `isLaunched` trả false và Strategy Lab không có thẻ hay route `/bots/new/news_signal`.
- * `hedge` (DEC-433) chưa có form: field và thẻ team làm ở #713.
+ * `hedge` (DEC-433) chưa có form: field và thẻ team làm ở #713. `pool_maker` (DEC-446): form làm ở P3 (#759).
  */
-export const FIELDS: Record<Exclude<Strategy, "news_signal" | "hedge">, readonly FieldSpec[]> = {
+export const FIELDS: Record<
+  Exclude<Strategy, "news_signal" | "hedge" | "pool_maker">,
+  readonly FieldSpec[]
+> = {
   spot_grid: [
     { key: "market", group: 2, locked: true, type: { kind: "market", engine: "spot" } },
     { key: "investment", group: 3, amount: true, type: dec("quote") },
