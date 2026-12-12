@@ -987,7 +987,7 @@ export function stepPoolMaker(
       }
       // DEC-443: engine không gửi lệnh đóng nằm sổ (vị thế thật 0 / ngược chiều / đọc lỗi). Không đặt lại lệnh đóng ngay;
       // lần kiểm vị thế kế tiếp (`positionSync`) sửa sổ cái nếu sổ cái sai.
-      if ((POOL_CLOSE_HELD as readonly string[]).includes(e.code ?? ""))
+      if ((POOL_CLOSE_HELD as readonly string[]).includes(e.code))
         return { actions: [], state: { ...done, closeWaitUntil: e.at + POOL_CLOSE_WAIT_MS } };
       return { actions: [], state: done };
     }

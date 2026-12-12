@@ -643,7 +643,11 @@ describe("pool_maker read helpers (#758)", () => {
     // Giá giữa nhảy 2 USD (20 bps) chỉ trong state (chưa báo giá lại): lệnh L1 nằm ngoài band.
     const moved = poolBandSample(
       b.c,
-      { ...b.s, book: { bid: "1001.99", ask: "1002.01" }, bookAt: T0 + 1_000 },
+      {
+        ...b.s,
+        book: { bid: "1001.99", ask: "1002.01", bidNotional: "0", askNotional: "0" },
+        bookAt: T0 + 1_000,
+      },
       T0 + 1_000,
     );
     expect(moved?.find((x) => x.level === 0 && x.side === "buy")?.inBand).toBe(false);
