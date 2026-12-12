@@ -54,6 +54,7 @@ import { ClaudeDraftBanner, type FromClaude } from "./claude-draft";
 import { MarketChart } from "./market-chart";
 import { MmSuggestions } from "./mm-markets";
 import { ExchangePicker, OndoMarketList } from "./ondo-venue";
+import { PoolLevels, PoolPlanBook } from "./pool";
 import { CheckList, leverageWarning, useDryRunChecks } from "./start-checks";
 import { VisualPanel } from "./visual-panel";
 
@@ -114,6 +115,8 @@ export function CreateBot({
   // với Market Making / Volume Builder; draft Ondo đã lưu thì hiện nhưng khoá. Người dùng thường: luôn SoDEX, không đổi gì.
   const venue: Venue = values.venue === "ondo" ? "ondo" : "sodex";
   const ondo = venue === "ondo";
+  // Pool Bot (DEC-446): chỉ team, luôn trên Ondo Perps; ô Exchange hiện nhưng khoá.
+  const pool = strategy === "pool_maker";
   const venuePicker =
     fromClaude === undefined && (ondo || showsVenuePicker(features.data, strategy));
   const ondoKey = useOndoMainnetKey(venuePicker && ondo);
@@ -308,7 +311,8 @@ export function CreateBot({
     t("beforeStart.leverageValue", { leverage: lev ?? "", mode: mode ?? "" });
   // Điều kiện còn thiếu để bật Start, hiện ngay trên nút (UI_REVIEW H2); mỗi mục là link tới chỗ cần sửa.
   const fieldLabel = (k: string) => {
-    const f = FIELDS[strategy].find((x) => x.key === k);
+    // Pool Bot: lỗi theo bậc (`levels.0.orders`) gộp vào ô Levels.
+    const f = FIELDS[strategy].find((x) => x.key === (k.startsWith("levels.") ? "levels" : k));
     return f === undefined ? k : t(labelKeyOf(strategy, f, (x) => t.has(x)));
   };
   // Form chưa hợp lệ: kể tên từng ô còn thiếu / sai; bấm vào là mở Advanced (nếu cần) và đưa con trỏ tới ô đó.
@@ -428,6 +432,13 @@ export function CreateBot({
         disabled={started}
       />
     );
+  const poolBook = pool ? (
+    <PoolPlanBook
+      market={typeof values.market === "string" ? values.market : ""}
+      values={values}
+      markets={ondoList}
+    />
+  ) : null;
   const hasPreview = previewModel(strategy, values, lastPrice?.price ?? null, Date.now()) !== null;
   // Bậc builder fee Market Making ngay dưới chart (DEC-295): luôn đủ 3 bậc; "You" chỉ khi mức đến
   // từ bậc volume, mức team đặt tay (custom) thì không đánh dấu dòng nào.
@@ -488,7 +499,7 @@ export function CreateBot({
           <ExchangePicker
             venue={venue}
             onChange={setVenue}
-            locked={botId !== null || started}
+            locked={pool || botId !== null || started}
             keyLast4={ondoKey.key?.last4 ?? null}
             keyMissing={ondoKey.query.isSuccess && ondoKey.key === null}
           />
@@ -499,9 +510,12 @@ export function CreateBot({
             // Bot Ondo (bản phác ondo-team 03): cột trái là bảng market Ondo thay cho preview / chart của SoDEX.
             <section
               aria-label={t("ondoMarkets.cols.market")}
-              className="flex min-w-0 flex-[3_1_480px] flex-col gap-3 self-start rounded-card border border-border bg-surface p-[18px]"
+              className="flex min-w-0 flex-[3_1_480px] flex-col gap-4 self-start"
             >
-              {ondoMarketsNode}
+              {poolBook}
+              <div className="flex min-w-0 flex-col gap-3 rounded-card border border-border bg-surface p-[18px]">
+                {ondoMarketsNode}
+              </div>
             </section>
           ) : (
             // Widget chart nằm dưới Preview / Backtest ở cột trái (IMP-05). Cột cao hơn màn hình nên bỏ sticky.
@@ -555,7 +569,27 @@ export function CreateBot({
                   : undefined
               }
               afterMarket={
-                ondo ? (
+                pool ? (
+                  <>
+                    <PoolLevels
+                      values={values}
+                      market={typeof values.market === "string" ? values.market : ""}
+                      markets={ondoList}
+                      errors={errors}
+                      disabled={started}
+                      onChange={(next) => {
+                        setTouched(true);
+                        update(next);
+                      }}
+                    />
+                    {isMobile ? (
+                      <>
+                        {poolBook}
+                        {ondoMarketsNode}
+                      </>
+                    ) : null}
+                  </>
+                ) : ondo ? (
                   isMobile ? (
                     ondoMarketsNode
                   ) : undefined
@@ -641,9 +675,9 @@ export function CreateBot({
                       ? // Server từ chối (ví dụ api chưa cùng bản schema): nói rõ lỗi, không đứng mãi ở "Fill in…".
                         Object.keys(fieldErrorsOf(checks.error)).length > 0
                         ? t("errors.invalidFields", {
-                            fields: Object.keys(fieldErrorsOf(checks.error))
-                              .map(fieldLabel)
-                              .join(", "),
+                            fields: [
+                              ...new Set(Object.keys(fieldErrorsOf(checks.error)).map(fieldLabel)),
+                            ].join(", "),
                           })
                         : errorText(checks.error)
                       : dry.valid
@@ -661,6 +695,9 @@ export function CreateBot({
                   </p>
                   {strategy === "volume_maker" ? (
                     <p className="m-0 text-xs text-ink-2">{t("beforeStart.noSelfTrade")}</p>
+                  ) : null}
+                  {pool ? (
+                    <p className="m-0 text-xs text-ink-2">{t("beforeStart.ondo.poolFills")}</p>
                   ) : null}
                   <p className="m-0 text-xs text-ink-2">{t("beforeStart.ondo.rewards")}</p>
                   <p className="m-0 text-xs font-bold">{t("beforeStart.ondo.withdraw")}</p>
@@ -725,15 +762,17 @@ export function CreateBot({
                 />
                 <span>
                   {t(
-                    strategy === "volume_maker"
-                      ? ondo
-                        ? "beforeStart.ondo.ackVm"
-                        : "beforeStart.ackVm"
-                      : strategy === "volume_farm"
+                    pool
+                      ? "beforeStart.ondo.ackPool"
+                      : strategy === "volume_maker"
                         ? ondo
-                          ? "beforeStart.ondo.ackVf"
-                          : "beforeStart.ackVf"
-                        : "beforeStart.ack",
+                          ? "beforeStart.ondo.ackVm"
+                          : "beforeStart.ackVm"
+                        : strategy === "volume_farm"
+                          ? ondo
+                            ? "beforeStart.ondo.ackVf"
+                            : "beforeStart.ackVf"
+                          : "beforeStart.ack",
                   )}
                 </span>
               </label>
@@ -821,14 +860,11 @@ export function CreateBot({
                   {/* Có lỗi theo field: kể tên field, kể cả field đang ẩn trong Advanced settings. */}
                   {Object.keys(fieldErrorsOf(save.error ?? start.error)).length > 0
                     ? t("errors.invalidFields", {
-                        fields: Object.keys(fieldErrorsOf(save.error ?? start.error))
-                          .map((k) => {
-                            const f = FIELDS[strategy].find((x) => x.key === k);
-                            return f === undefined
-                              ? k
-                              : t(labelKeyOf(strategy, f, (x) => t.has(x)));
-                          })
-                          .join(", "),
+                        fields: [
+                          ...new Set(
+                            Object.keys(fieldErrorsOf(save.error ?? start.error)).map(fieldLabel),
+                          ),
+                        ].join(", "),
                       })
                     : start.checking
                       ? tc("unconfirmed")
@@ -882,7 +918,7 @@ function ondoHints(
       | "venue.hints.vfLeverage",
   ) => string,
 ): Record<string, string> {
-  if (strategy === "volume_maker")
+  if (strategy === "volume_maker" || strategy === "pool_maker")
     return { market: t("venue.hints.vmMarket"), leverage: t("venue.hints.vmLeverage") };
   if (strategy === "volume_farm")
     return { market: t("venue.hints.vfMarket"), leverage: t("venue.hints.vfLeverage") };

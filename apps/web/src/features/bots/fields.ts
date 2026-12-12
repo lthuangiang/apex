@@ -223,15 +223,21 @@ const spacing: FieldSpec = {
   type: enumOf("spacing", ["arithmetic", "geometric"]),
 };
 
+/** Ô của từng mức Pool Bot trong form (l1Bps, l1Bid, l1Ask, … l3Ask); gửi lên thành mảng `levels`. */
+export const POOL_LEVEL_KEYS: readonly string[] = [1, 2, 3].flatMap((i) => [
+  `l${String(i)}Bps`,
+  `l${String(i)}Bid`,
+  `l${String(i)}Ask`,
+  `l${String(i)}Orders`,
+  `l${String(i)}Refills`,
+]);
+
 /**
  * Field của form Create / Edit ở Strategy Lab. `news_signal` (#419) không có ở đây: bot đó tạo từ trang Signal research
  * (trình sửa version), nên `isLaunched` trả false và Strategy Lab không có thẻ hay route `/bots/new/news_signal`.
- * `hedge` (DEC-433) chưa có form: field và thẻ team làm ở #713. `pool_maker` (DEC-446): form làm ở P3 (#759).
+ * `hedge` (DEC-433) có form riêng (`features/hedge`). `pool_maker` (DEC-446, chỉ team, Ondo) dùng form chung, khối Levels riêng.
  */
-export const FIELDS: Record<
-  Exclude<Strategy, "news_signal" | "hedge" | "pool_maker">,
-  readonly FieldSpec[]
-> = {
+export const FIELDS: Record<Exclude<Strategy, "news_signal" | "hedge">, readonly FieldSpec[]> = {
   spot_grid: [
     { key: "market", group: 2, locked: true, type: { kind: "market", engine: "spot" } },
     { key: "investment", group: 3, amount: true, type: dec("quote") },
@@ -663,6 +669,78 @@ export const FIELDS: Record<
       type: enumOf("vmOnStop", ["close_inventory", "keep_position"]),
     },
   ],
+  // Pool Bot (prototype, chỉ team, Ondo Perps): Market → Levels (khối riêng, tối đa 3 mức mỗi phía) → Max inventory +
+  // Leverage → Pull quotes on fast moves → Stop. Mức lưu trong form dạng l1Bps / l1Bid / l1Ask…, gửi lên thành `levels`.
+  pool_maker: [
+    {
+      key: "market",
+      label: "poolContract",
+      group: 2,
+      locked: true,
+      type: { kind: "market", engine: "perps" },
+    },
+    {
+      key: "maxInventoryUsd",
+      label: "poolMaxInventory",
+      group: 3,
+      amount: true,
+      row: "capital",
+      type: dec("quote"),
+    },
+    {
+      key: "leverage",
+      label: "vmLeverage",
+      group: 2,
+      amount: true,
+      row: "capital",
+      width: "narrow",
+      type: { kind: "int", unit: "×" },
+    },
+    { key: "pullOnFastMoves", label: "poolPullOnFast", group: 3, type: { kind: "bool" } },
+    {
+      key: "costBudget",
+      group: 4,
+      noHow: true,
+      row: "stop",
+      rowBreak: "md",
+      type: dec("quote"),
+    },
+    {
+      key: "inventoryLossStop",
+      group: 4,
+      optional: true,
+      noHow: true,
+      row: "stop",
+      rowBreak: "md",
+      type: dec("quote"),
+    },
+    { key: "refreshSeconds", group: 3, advanced: true, type: { kind: "int", unit: "s" } },
+    {
+      key: "onStop",
+      label: "vmOnStop",
+      group: 4,
+      advanced: true,
+      type: enumOf("vmOnStop", ["close_inventory", "keep_position"]),
+    },
+    // Ô của từng bậc: nằm trong khối Levels (`PoolLevels`), nhãn chung "Levels" khi cần nêu tên ô lỗi.
+    ...POOL_LEVEL_KEYS.map((key): FieldSpec => ({
+      key,
+      label: "poolLevels",
+      group: 3,
+      optional: true,
+      hidden: true,
+      type: dec("quote"),
+    })),
+    // Chỉ để nêu tên ô khi lỗi nằm ở cả khối Levels (ví dụ quá 10 lệnh mỗi phía); giá trị do `toConfig` dựng.
+    {
+      key: "levels",
+      label: "poolLevels",
+      group: 3,
+      optional: true,
+      hidden: true,
+      type: { kind: "text" },
+    },
+  ],
   // S10 Volume Farm (DEC-80): chỉ hiện khi admin bật bot khối lượng cho tài khoản.
   volume_farm: [
     contract,
@@ -796,17 +874,22 @@ export function keptAssets(config: Record<string, unknown>): string[] {
 
 /**
  * Field của config mà form không hiện nhưng phải giữ khi sửa (DEC-415): kế hoạch mua của Stock Index. Thiếu chúng thì
- * bản sửa tắt kế hoạch mua (server từ chối).
+ * bản sửa tắt kế hoạch mua (server từ chối). Pool Bot: `repriceBps`.
  */
 export function keptConfig(
   strategy: keyof typeof FIELDS,
   stored: Record<string, unknown>,
 ): Record<string, unknown> {
-  if (strategy !== "rebalancing") return {};
+  // Pool Bot: `repriceBps` (DEC-446 mục 4) không có ô trong form đã duyệt; giữ giá trị đã lưu khi sửa.
+  const keys =
+    strategy === "rebalancing"
+      ? (["buyPlan", "dipWait"] as const)
+      : strategy === "pool_maker"
+        ? (["repriceBps"] as const)
+        : null;
+  if (keys === null) return {};
   return Object.fromEntries(
-    (["buyPlan", "dipWait"] as const).flatMap((k) =>
-      stored[k] === undefined ? [] : [[k, stored[k]] as const],
-    ),
+    keys.flatMap((k) => (stored[k] === undefined ? [] : [[k, stored[k]] as const])),
   );
 }
 
@@ -863,6 +946,25 @@ export function emptyValues(strategy: keyof typeof FIELDS): FormValues {
       // Smart quoting tắt mặc định cho bot mới (#498, DEC-378, thay phần "bật mặc định" của DEC-242);
       // bot đang có giữ thiết lập của nó. Như schema (`smartQuoting` mặc định false).
       smartQuoting: false,
+    });
+  }
+  if (strategy === "pool_maker") {
+    // Ba bậc mẫu theo thiết kế đã duyệt (docs/mockups/pool-bot): chỉ khoảng cách và số lệnh. Bid / Ask USD và Refills /
+    // hour để trống (PM review #762): tài khoản team có thể nhỏ, cỡ lệnh mẫu không được thành lệnh thật.
+    Object.assign(out, {
+      venue: "ondo",
+      leverage: "5",
+      maxInventoryUsd: "5000",
+      costBudget: "150",
+      pullOnFastMoves: true,
+      refreshSeconds: "3",
+      levelCount: "3",
+      l1Bps: "3",
+      l1Orders: "3",
+      l2Bps: "8",
+      l2Orders: "2",
+      l3Bps: "18",
+      l3Orders: "1",
     });
   }
   if (strategy === "copy_trade") {
@@ -992,6 +1094,27 @@ export function toConfig(
       .map((m) => m.trim())
       .filter((m) => m !== "");
   }
+  if (strategy === "pool_maker") {
+    const n = Number(values.levelCount ?? "1");
+    const str = (k: string) => {
+      const v = values[k];
+      return typeof v === "string" ? v.trim().replace(/,/g, "") : "";
+    };
+    out.levels = [1, 2, 3]
+      .filter((i) => i <= n)
+      .map((i) => {
+        const refills = str(`l${String(i)}Refills`);
+        const orders = str(`l${String(i)}Orders`);
+        return {
+          bps: str(`l${String(i)}Bps`),
+          bidUsd: str(`l${String(i)}Bid`),
+          askUsd: str(`l${String(i)}Ask`),
+          orders: orders === "" ? 1 : Number(orders),
+          ...(refills === "" ? {} : { refillsPerHour: Number(refills) }),
+        };
+      });
+    for (const k of POOL_LEVEL_KEYS) Reflect.deleteProperty(out, k);
+  }
   if (strategy === "recurring_buy") out.timeZone = values.timeZone;
   if (strategy === "twap" && values.start === "at") out.timeZone = values.timeZone;
   if (strategy === "rebalancing" && values.rebalanceWhen === "schedule")
@@ -1027,6 +1150,24 @@ export function fromConfig(
         ? [config.market]
         : [];
     out.markets = ms.join(",");
+  }
+  if (strategy === "pool_maker" && Array.isArray(config.levels)) {
+    const ls = config.levels as {
+      bps?: string;
+      bidUsd?: string;
+      askUsd?: string;
+      orders?: number;
+      refillsPerHour?: number;
+    }[];
+    out.levelCount = String(ls.length);
+    ls.forEach((l, i) => {
+      const n = String(i + 1);
+      out[`l${n}Bps`] = l.bps ?? "";
+      out[`l${n}Bid`] = l.bidUsd ?? "";
+      out[`l${n}Ask`] = l.askUsd ?? "";
+      out[`l${n}Orders`] = String(l.orders ?? 1);
+      out[`l${n}Refills`] = l.refillsPerHour === undefined ? "" : String(l.refillsPerHour);
+    });
   }
   if (strategy === "volume_maker" && config.quoteLevel === undefined) {
     // Config cũ thiếu `quoteLevel` (báo giá theo distanceBp, DEC-135): màn Edit hiện 0 như trước, không lấy mặc định của

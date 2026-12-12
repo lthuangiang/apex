@@ -42,6 +42,7 @@ import { useReasonLabel, type StopReasonInput } from "../stop-reason";
 import { BetaChip, isBeta } from "./beta-chip";
 import { BotActions } from "./bot-actions";
 import { BotProfit } from "./bot-profit";
+import { PoolCard } from "./pool-card";
 import { VenueChip } from "./venue-chip";
 
 // Strategy Lab (SCREENS.md mục 8.2, artboard "Bots"): tab My bots và Strategy catalog.
@@ -55,7 +56,8 @@ const EXPERIMENTAL_KEYS: readonly string[] = ["adaptive_dca", "copy_trade"];
 /** Thứ tự thẻ ngay sau Market Making và Volume Builder trong catalog. */
 const FEATURED_AFTER_VOLUME: readonly string[] = ["copy_trade", "adaptive_dca"];
 const CATALOG_BASE = (Object.keys(FIELDS) as (keyof typeof FIELDS)[]).filter(
-  (k) => !VOLUME_KEYS.includes(k) && !EXPERIMENTAL_KEYS.includes(k),
+  (k): k is Exclude<keyof typeof FIELDS, "pool_maker"> =>
+    !VOLUME_KEYS.includes(k) && !EXPERIMENTAL_KEYS.includes(k) && k !== "pool_maker",
 );
 // Chip nhóm và chip engine của thẻ catalog (artboard Bots).
 const CHIP = "rounded-full px-[9px] py-[3px] text-[11px] font-extrabold tracking-[0.06em]";
@@ -72,6 +74,7 @@ const GROUP_CHIP: Record<keyof typeof FIELDS, string> = {
   twap: "bg-cat-exec-bg text-ink-2",
   volume_maker: "bg-ink text-surface",
   volume_farm: "bg-ink text-surface",
+  pool_maker: "bg-ink text-surface",
 };
 const SPOT_CHIP = "bg-accent-tint text-accent-ink";
 const PERPS_CHIP = "bg-unknown-bg text-unknown";
@@ -89,6 +92,7 @@ const ENGINE_CHIP: Record<keyof typeof FIELDS, string> = {
   twap: BOTH_CHIP,
   volume_maker: PERPS_CHIP,
   volume_farm: PERPS_CHIP,
+  pool_maker: PERPS_CHIP,
 };
 const STATUS_FILTERS = ["all", "running", "paused", "stopped", "draft", "archived"] as const;
 const ENGINE_FILTERS = ["all", "spot", "perps"] as const;
@@ -250,6 +254,8 @@ export function BotsPage() {
 
   // Hedge (DEC-433, bản phác hedge màn A): thẻ riêng cho role team, ngoài danh mục chung; không hiện khi lọc theo market.
   const hedgeCard = features.data?.hedgeTeam === true && forMarket === null;
+  // Pool Bot (DEC-446, #759): như Hedge, thẻ riêng cho role team khi `poolTeam`; không hiện khi lọc theo market.
+  const poolCard = features.data?.poolTeam === true && forMarket === null;
   const catalogList = (keys: readonly (keyof typeof FIELDS)[]) => (
     <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(300px,100%),1fr))] gap-4 p-0">
       {keys.map((key) => {
@@ -316,6 +322,7 @@ export function BotsPage() {
         );
       })}
       {hedgeCard ? <HedgeCard /> : null}
+      {poolCard ? <PoolCard /> : null}
     </ul>
   );
   return (

@@ -59,6 +59,7 @@ import { DecisionsList } from "./decisions-list";
 import { LiveQuotes } from "./live-quotes";
 import { MmAnalyticsCard } from "./mm-analytics";
 import { MmMarkoutCard } from "./mm-markout";
+import { PoolAgentCard, PoolInventory, PoolLiveQuotes } from "./pool";
 import { ReviewCard } from "./review-card";
 import { StartAgainButton } from "./start-again";
 import { StrategyAnalytics } from "./strategy-analytics";
@@ -609,6 +610,40 @@ export function AgentPage({ botId }: { botId?: string }) {
                 </div>
               </div>
             ) : null}
+            {/* Pool Bot (DEC-446, #759): bố cục như Market Making; thêm "Levels now" + phần của sổ, sổ lệnh Ondo có vạch
+                band 5 / 10 / 25 bps và YOU · L1·2 trên mọi lệnh con. */}
+            {bot.strategy === Strategy.poolMaker ? (
+              <div className="grid min-w-0 grid-cols-1 items-start gap-5 lg:grid-cols-[5fr_3fr] lg:grid-rows-[auto_1fr] lg:items-stretch">
+                <div className="flex min-w-0 flex-col gap-5 lg:col-start-1 lg:row-start-1">
+                  {d.volumeMaker === null ? null : (
+                    <VolumeMakerCard
+                      vm={d.volumeMaker}
+                      botName={d.bot.name}
+                      market={botMarket(d.bot, names, tf("multiMarket"))}
+                      ondo={ondoBot}
+                      title={tf("strategies.pool_maker.name")}
+                      poolBotId={bot.id}
+                      rawMarket={bot.market}
+                    />
+                  )}
+                  <PoolAgentCard
+                    botId={bot.id}
+                    market={bot.market}
+                    stopped={bot.state === BotState.stopped || archived}
+                  />
+                </div>
+                <div className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:h-full">
+                  <PoolLiveQuotes
+                    botId={bot.id}
+                    market={bot.market}
+                    stopped={bot.state === BotState.stopped || archived}
+                  />
+                </div>
+                <div className="min-w-0 lg:col-start-1 lg:row-start-2">
+                  <BotFills botId={bot.id} venue={bot.venue} />
+                </div>
+              </div>
+            ) : null}
             {/* Market Making Analytics dưới Fills, full width (DEC-144). */}
             {/* Price PnL đến từ đâu + Ways to lower it (DEC-227), trên Analytics. */}
             {bot.strategy === "volume_maker" && d.volumeMaker !== null ? (
@@ -1063,7 +1098,19 @@ function VolumeMakerCard({
   botName,
   market,
   ondo = false,
+  title,
+  poolBotId,
+  rawMarket,
 }: {
+  /** Pool Bot: tiêu đề thẻ thay cho "Market Making". */
+  title?: string;
+  /**
+   * Pool Bot (DEC-447 mục 8): khối `volumeMaker` dùng chung nhưng bỏ ô không hợp (mục tiêu khối lượng, self-trade luôn 0
+   * vì Pool không chặn self-trade); Inventory kèm đơn vị base và USD theo giá giữa.
+   */
+  poolBotId?: string;
+  /** Mã market thô (để lấy tên base cho Inventory). */
+  rawMarket?: string;
   vm: NonNullable<BotDetail["volumeMaker"]>;
   botName: string;
   market: string;
@@ -1080,14 +1127,14 @@ function VolumeMakerCard({
     >
       <div className="flex items-center justify-between gap-3">
         <h2 id="vm-title" className="m-0 text-lg font-extrabold">
-          {t("vm.title")}
+          {title ?? t("vm.title")}
         </h2>
         {Number(vm.volume) > 0 ? (
           <VolumeShare
             data={{
               botName,
               market,
-              strategyName: tc("volume_maker.name"),
+              strategyName: title ?? tc("volume_maker.name"),
               volume: vm.volume,
               costPerMillion: vm.costPerMillion,
               // Chi phí của Market Making đã gồm lỗ tồn kho chưa chốt: lãi ròng = −chi phí.
@@ -1103,7 +1150,7 @@ function VolumeMakerCard({
           <dt className="text-xs text-muted">{t("vm.volume")}</dt>
           <dd className="m-0 font-bold">
             {vm.volume}{" "}
-            {vm.volumeTarget === null ? null : (
+            {vm.volumeTarget === null || poolBotId !== undefined ? null : (
               <span className="font-normal text-muted">
                 {t("vm.ofTarget", { target: vm.volumeTarget })}
               </span>
@@ -1131,12 +1178,24 @@ function VolumeMakerCard({
         </div>
         <div>
           <dt className="text-xs text-muted">{t("vm.inventory")}</dt>
-          <dd className="m-0 font-bold">{vm.inventory}</dd>
+          <dd className="m-0 font-bold">
+            {poolBotId === undefined ? (
+              vm.inventory
+            ) : (
+              <PoolInventory
+                botId={poolBotId}
+                market={rawMarket ?? market}
+                inventory={vm.inventory}
+              />
+            )}
+          </dd>
         </div>
-        <div>
-          <dt className="text-xs text-muted">{t("vm.selfTrade")}</dt>
-          <dd className="m-0 font-bold">{vm.selfTradeBlocked}</dd>
-        </div>
+        {poolBotId === undefined ? (
+          <div>
+            <dt className="text-xs text-muted">{t("vm.selfTrade")}</dt>
+            <dd className="m-0 font-bold">{vm.selfTradeBlocked}</dd>
+          </div>
+        ) : null}
       </dl>
       <VmCostBreakdown vm={vm} ondo={ondo} />
     </section>
