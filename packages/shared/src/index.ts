@@ -4,6 +4,7 @@ export * from "./errors";
 export * from "./fees";
 export * from "./funding-arb";
 export * from "./hedge";
+export * from "./pool-maker";
 export * from "./leverage";
 export * from "./leader";
 export * from "./mm-fair";

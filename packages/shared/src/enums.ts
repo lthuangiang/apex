@@ -25,6 +25,11 @@ export const Strategy = {
    * `BOT_STRATEGIES` cho tới khi có form (H3).
    */
   hedge: "hedge",
+  /**
+   * Pool Bot (DEC-446): treo lệnh post-only nhiều bậc gần giá giữa trên Ondo Perps để nhận Liquidity Pool hằng tuần. Chỉ
+   * role team, sau cờ của API; không nằm trong `BOT_STRATEGIES`.
+   */
+  poolMaker: "pool_maker",
 } as const;
 export type Strategy = (typeof Strategy)[keyof typeof Strategy];
 
