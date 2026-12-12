@@ -6,7 +6,7 @@ import { formatAmount, formatDate } from "@/lib/format";
 import { useMarketNames } from "@/lib/markets";
 
 import { howBaseOf, labelKeyOf, optionKeyOf } from "../field-copy";
-import { FIELDS, isLaunched, visible, type FieldSpec } from "../fields";
+import { FIELDS, isLaunched, POOL_LEVEL_KEYS, visible, type FieldSpec } from "../fields";
 import { unitsOf } from "../preview";
 
 import { HowItWorksInfo } from "./how-it-works";
@@ -104,8 +104,47 @@ export function useConfigRows(strategy: string, market: string, config: Record<s
     (f) => f.type.kind !== "assets" && visible(f, config as Record<string, never>),
   );
   const rows: ConfigRow[] = [];
+  const levelRows: ConfigRow[] = [];
+  // Pool Bot (prototype): mỗi mức (đặt ngay sau Contract) một dòng "L1 · 3 bps · Bid 3,000 / Ask 5,000 USD"; ô lN* của form không hiện.
+  if (strategy === "pool_maker" && Array.isArray(config.levels))
+    (
+      config.levels as {
+        bps?: string;
+        bidUsd?: string;
+        askUsd?: string;
+        orders?: number;
+        refillsPerHour?: number;
+      }[]
+    ).forEach((l, i) => {
+      levelRows.push({
+        key: `level${String(i + 1)}`,
+        label: ta("poolLevel", { n: i + 1 }),
+        value: ta("poolLevelValue", {
+          bps: str(l.bps),
+          bid: formatAmount(str(l.bidUsd), 0)?.text ?? str(l.bidUsd),
+          ask: formatAmount(str(l.askUsd), 0)?.text ?? str(l.askUsd),
+          orders: l.orders ?? 1,
+        }),
+      });
+    });
+
+  if (strategy === "pool_maker" && Array.isArray(config.levels))
+    levelRows.push({
+      key: "refills",
+      label: ta("poolRefills"),
+      value: (config.levels as { refillsPerHour?: number }[])
+        .map((l, i) =>
+          ta("poolRefillsOne", {
+            n: i + 1,
+            v: l.refillsPerHour === undefined ? ta("poolNoLimit") : String(l.refillsPerHour),
+          }),
+        )
+        .join(" · "),
+    });
   const label = (f: FieldSpec) => t(labelKeyOf(strategy, f, has));
   for (const f of fields) {
+    if (strategy === "pool_maker" && (POOL_LEVEL_KEYS.includes(f.key) || f.key === "levels"))
+      continue;
     // Công tắc đã ẩn khỏi form (Close at entry / Pause on fast moves, DEC-241): chỉ hiện khi bot cũ đang bật.
     if (f.hidden === true && f.type.kind === "bool" && config[f.key] !== true) continue;
     if (f.key === "upperPrice" && fields.some((x) => x.key === "lowerPrice")) continue;
@@ -140,6 +179,7 @@ export function useConfigRows(strategy: string, market: string, config: Record<s
       value: format(f, config[f.key]),
       ...(how === null ? {} : { how }),
     });
+    if (f.key === "market") rows.push(...levelRows);
   }
   return rows;
 }

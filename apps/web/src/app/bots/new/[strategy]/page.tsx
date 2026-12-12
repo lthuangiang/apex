@@ -4,6 +4,7 @@ import {
   ClaudeDraftCreate,
   CreateBot,
   isLaunched,
+  PoolGate,
   presetMarket,
   VolumeGate,
 } from "@/features/bots";
@@ -61,6 +62,8 @@ export default async function Page({
       {...(suggestion === undefined ? {} : { suggestionId: suggestion })}
     />
   );
+  // Pool Bot (prototype): chỉ team có Ondo Perps.
+  if (strategy === "pool_maker") return <PoolGate>{page}</PoolGate>;
   return strategy === "volume_maker" ||
     strategy === "volume_farm" ||
     strategy === "adaptive_dca" ? (

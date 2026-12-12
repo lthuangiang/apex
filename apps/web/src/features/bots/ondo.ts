@@ -18,7 +18,7 @@ export const ONDO_KEY_QUERY = ["team", "ondo", "key"] as const;
 export const ONDO_MARKETS_QUERY = ["team", "ondo", "markets"] as const;
 
 /** Chỉ Market Making / Volume Builder chạy trên Ondo (DEC-421 mục 4). */
-export const ONDO_STRATEGIES: readonly string[] = ["volume_maker", "volume_farm"];
+export const ONDO_STRATEGIES: readonly string[] = ["volume_maker", "volume_farm", "pool_maker"];
 
 /** Có hiện ô chọn Exchange không: team có `ondoTeam` và chiến lược chạy được trên Ondo. */
 export function showsVenuePicker(

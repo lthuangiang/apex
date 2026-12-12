@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { z } from "zod";
 
 import { PageHead } from "@/components/workspace";
@@ -32,6 +32,7 @@ import {
   type FormValues,
 } from "../fields";
 import { applyMmSuggestion, type MmSuggestion } from "../mm-cost";
+import { useOndoMarkets } from "../ondo";
 import { pendingNoteOf, pendingVersionOf } from "../pending-version";
 
 import { AiPanel, useAiParameters } from "./ai-params";
@@ -40,6 +41,8 @@ import { fieldErrorsOf, useBotErrorText } from "./bot-errors";
 import { BotForm } from "./bot-form";
 import { ClaudeDraftBanner, ClaudeDraftGone, fromClaudeOf, useClaudeDraft } from "./claude-draft";
 import { CreateBot } from "./create-bot";
+import { PoolLevels } from "./pool";
+import { PoolGate } from "./pool-gate";
 import { VenueChip } from "./venue-chip";
 
 // Edit bot (SCREENS.md mục 8.4, artboard "Bot-Edit"): thay đổi lưu thành version mới; version cũ chạy
@@ -118,6 +121,10 @@ export function BotEdit({
   // #470: Strategy Lab không có form cho bot news (`news_signal`): chuyển sang bot đó trong Signal Research (mở Settings),
   // không render trang trống.
   const news = bot?.strategy === Strategy.newsSignal;
+  // Pool Bot (DEC-446, #759): chỉ team có `poolTeam`; khối Levels riêng và danh sách market Ondo (giá giữa, tick).
+  const pool = bot?.strategy === Strategy.poolMaker;
+  const poolMarkets = useOndoMarkets(pool);
+  const poolGate = (node: ReactNode) => (pool ? <PoolGate>{node}</PoolGate> : node);
   useEffect(() => {
     if (archived) router.replace(`/agent/${botId}`);
     else if (news) router.replace(signalResearchBotHref(botId));
@@ -180,12 +187,12 @@ export function BotEdit({
   // Draft chưa chạy: mở màn Create với config đã lưu để có checks, xác nhận, 2FA và Start ngay tại đây
   // (trước đây link Start trỏ về /agent/:id, mà trang đó lại chuyển draft về Edit).
   if (bot.state === BotState.draft) {
-    return (
+    return poolGate(
       <CreateBot
         strategy={strategy}
         draft={{ id: bot.id, name: bot.name, values: from?.values ?? base }}
         fromClaude={from ?? undefined}
-      />
+      />,
     );
   }
   const next = Math.max(...(detail.data?.versions.map((v) => v.version) ?? [active.version])) + 1;
@@ -206,7 +213,8 @@ export function BotEdit({
       ),
     );
 
-  return (
+  const editErrors = fieldErrorsOf(apply.error, tf("errors.fieldRequired"));
+  return poolGate(
     <WorkspaceShell current="bots" isTeam={me.data?.role === UserRole.team}>
       <div className="flex flex-col gap-5">
         <Link href={`/agent/${botId}`} className="text-sm font-bold">
@@ -229,8 +237,23 @@ export function BotEdit({
             <BotForm
               strategy={strategy}
               values={values}
-              errors={fieldErrorsOf(apply.error, tf("errors.fieldRequired"))}
+              errors={editErrors}
               lockedReason={t("lockedHint")}
+              {...(pool
+                ? {
+                    ondoMarkets: poolMarkets.data?.items ?? [],
+                    afterMarket: (
+                      <PoolLevels
+                        values={values}
+                        market={bot.market}
+                        markets={poolMarkets.data?.items}
+                        errors={editErrors}
+                        disabled={waiting !== null && !live}
+                        onChange={setValues}
+                      />
+                    ),
+                  }
+                : {})}
               keepAssets={strategy === "rebalancing" ? keptAssets(stored) : undefined}
               disabled={waiting !== null && !live}
               onChange={setValues}
@@ -362,7 +385,7 @@ export function BotEdit({
           }}
         />
       </div>
-    </WorkspaceShell>
+    </WorkspaceShell>,
   );
 }
 

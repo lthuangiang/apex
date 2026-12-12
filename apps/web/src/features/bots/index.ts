@@ -6,6 +6,7 @@ export { BotsPage } from "./components/bots-page";
 export { CreateBot } from "./components/create-bot";
 export { OrdersPage } from "./components/orders-page";
 export { VolumeGate } from "./components/volume-gate";
+export { PoolGate } from "./components/pool-gate";
 export { isLaunched, presetMarket } from "./fields";
 export { BotProfit } from "./components/bot-profit";
 export { useStateLabel } from "./components/bots-page";

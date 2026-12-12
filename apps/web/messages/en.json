@@ -264,7 +264,9 @@
           "min_sizeNumbersGrid": "Smallest order ≈ {min} USDC; Ondo Perps minimum {required} USDC. Use at least {capital} USDC.",
           "min_sizeNoSuggestion": "Smallest order ≈ {min} USDC; Ondo Perps minimum {required} USDC.",
           "fresh_priceWaiting": "Waiting for a live price from Ondo Perps…"
-        }
+        },
+        "ackPool": "I understand this bot rests real post-only orders on Ondo Perps mainnet, that fills open real positions, and that it will spend up to my cost budget.",
+        "poolFills": "Fills are a cost here: each fill pays the Ondo Perps fee and opens a position the bot then works to close."
       },
       "hedge": {
         "api_key": "SoDEX API key",
@@ -481,6 +483,14 @@
         "what": "A long and a short of the same size, entered in slices.",
         "short": "HG",
         "catalog": "Long one market, short another"
+      },
+      "pool_maker": {
+        "name": "Pool Bot",
+        "engine": "Perps",
+        "fee": "maker fills only",
+        "what": "Rests orders near the mid on Ondo Perps to earn its weekly Liquidity Pool. Fills are a cost, not the goal.",
+        "short": "PB",
+        "catalog": "Ondo Liquidity Pool, resting orders near mid"
       }
     },
     "fields": {
@@ -1178,6 +1188,21 @@
       },
       "markets": {
         "label": "Markets"
+      },
+      "poolContract": {
+        "label": "Contract",
+        "hint": "Any Ondo Perps market without a team bot."
+      },
+      "poolMaxInventory": {
+        "label": "Max inventory",
+        "hint": "Most open position the bot may hold, in USD. At the limit it rests only the side that reduces it."
+      },
+      "poolPullOnFast": {
+        "label": "Pull quotes on fast moves",
+        "hint": "Cancel every level when the price moves more than a few ticks in a few seconds, then rest them again."
+      },
+      "poolLevels": {
+        "label": "Levels"
       }
     },
     "fieldsByStrategy": {
@@ -1643,6 +1668,12 @@
     },
     "sectionsByStrategy": {
       "volume_maker": {
+        "risk": {
+          "title": "When to stop",
+          "intro": "The bot stops at whichever comes first."
+        }
+      },
+      "pool_maker": {
         "risk": {
           "title": "When to stop",
           "intro": "The bot stops at whichever comes first."
@@ -3439,7 +3470,101 @@
     "agent.stopBodyMulti",
     "createBot.beforeStart.okDetail.risk_limits_bot_only",
     "hedge.agent.venueWait.title",
-    "hedge.agent.venueWait.body"
+    "hedge.agent.venueWait.body",
+    "createBot.beforeStart.ondo.ackPool",
+    "createBot.beforeStart.ondo.poolFills",
+    "createBot.strategies.pool_maker.name",
+    "createBot.strategies.pool_maker.engine",
+    "createBot.strategies.pool_maker.fee",
+    "createBot.strategies.pool_maker.what",
+    "createBot.strategies.pool_maker.short",
+    "createBot.strategies.pool_maker.catalog",
+    "createBot.fields.poolContract.label",
+    "createBot.fields.poolContract.hint",
+    "createBot.fields.poolMaxInventory.label",
+    "createBot.fields.poolMaxInventory.hint",
+    "createBot.fields.poolPullOnFast.label",
+    "createBot.fields.poolPullOnFast.hint",
+    "createBot.fields.poolLevels.label",
+    "createBot.sectionsByStrategy.pool_maker.risk.title",
+    "createBot.sectionsByStrategy.pool_maker.risk.intro",
+    "agent.quotes.band",
+    "agent.poolLevel",
+    "agent.poolLevelValue",
+    "agent.poolRefills",
+    "agent.poolRefillsOne",
+    "agent.poolNoLimit",
+    "pool.bands.b1",
+    "pool.bands.b2",
+    "pool.bands.b3",
+    "pool.bands.out",
+    "pool.levels.title",
+    "pool.levels.intro",
+    "pool.levels.level",
+    "pool.levels.remove",
+    "pool.levels.fields.Bps",
+    "pool.levels.fields.Bid",
+    "pool.levels.fields.Ask",
+    "pool.levels.fields.Orders",
+    "pool.levels.fields.Refills",
+    "pool.levels.add",
+    "pool.levels.max",
+    "pool.levels.total",
+    "pool.levels.how",
+    "pool.levels.noLimit",
+    "pool.levels.children",
+    "pool.levels.ordersRule",
+    "pool.levels.refillsRule",
+    "pool.preview.title",
+    "pool.preview.summary",
+    "pool.preview.sub",
+    "pool.preview.pickMarket",
+    "pool.preview.unavailable",
+    "pool.agent.levelsTitle",
+    "pool.agent.levelsSub",
+    "pool.agent.levelsEmpty",
+    "pool.agent.error",
+    "pool.agent.loading",
+    "pool.agent.cols.level",
+    "pool.agent.cols.side",
+    "pool.agent.cols.price",
+    "pool.agent.cols.inBand",
+    "pool.agent.cols.orders",
+    "pool.agent.cols.refills",
+    "pool.agent.buy",
+    "pool.agent.sell",
+    "pool.agent.shareTitle",
+    "pool.agent.shareSub",
+    "pool.agent.bidSide",
+    "pool.agent.askSide",
+    "pool.agent.poolShare.b1",
+    "pool.agent.poolShare.b2",
+    "pool.agent.poolShare.b3",
+    "pool.agent.of",
+    "pool.agent.ofUnknown",
+    "pool.agent.noForecast",
+    "pool.agent.ordersOf",
+    "pool.agent.refillsOf",
+    "pool.agent.refillsNoCap",
+    "pool.agent.resumes",
+    "pool.agent.bpsRange",
+    "pool.agent.usdLine",
+    "pool.card.name",
+    "pool.card.team",
+    "pool.card.new",
+    "pool.card.body",
+    "pool.agent.status.paused_refill_cap",
+    "pool.agent.status.pulled_fast_move",
+    "pool.agent.status.inventory_cap",
+    "pool.agent.status.margin_wait",
+    "pool.agent.status.waiting",
+    "pool.agent.status.stopped",
+    "pool.agent.inBandSince",
+    "pool.agent.noData",
+    "pool.agent.shareNone",
+    "pool.agent.inventory",
+    "pool.agent.inventoryUsd",
+    "pool.agent.closing"
   ],
   "beta": {
     "label": "Beta",
@@ -3971,7 +4096,8 @@
       "sumUsd": "Sum (USDC)",
       "spread": "Spread {bps} bps",
       "buyShare": "B {pct}%",
-      "sellShare": "{pct}% S"
+      "sellShare": "{pct}% S",
+      "band": "{bps} bps"
     },
     "fills": {
       "title": "Fills",
@@ -4354,7 +4480,12 @@
       "sub": "check on Ondo Perps"
     },
     "stopBodyOndo": "Cancels its open orders on Ondo Perps. Your assets stay in your account; nothing is sold.",
-    "stopBodyMulti": "Cancels its open orders on SoDEX and Ondo Perps. Your assets stay in your accounts; nothing is sold."
+    "stopBodyMulti": "Cancels its open orders on SoDEX and Ondo Perps. Your assets stay in your accounts; nothing is sold.",
+    "poolLevel": "Level {n}",
+    "poolLevelValue": "{bps} bps · {orders, plural, one {1 order} other {# orders}} · Bid {bid} / Ask {ask} USD",
+    "poolRefills": "Refills / hour",
+    "poolRefillsOne": "L{n} {v}",
+    "poolNoLimit": "no limit"
   },
   "orders": {
     "title": "Execution & Orders",
@@ -12077,6 +12208,97 @@
         "title": "Waiting: {venue} is not responding.",
         "body": "Waiting since {time} ({mins, plural, =0 {under 1 min} one {# min} other {# min}}). No new slices; stop loss and take profit stay on each exchange. The bot continues by itself when {venue} is back, or pauses after 15 min."
       }
+    }
+  },
+  "pool": {
+    "bands": {
+      "b1": "0–5 bps",
+      "b2": "6–10 bps",
+      "b3": "11–25 bps",
+      "out": "Outside pool"
+    },
+    "levels": {
+      "title": "Levels",
+      "intro": "Up to 3 levels. Each level rests a bid and an ask this many bps from mid.",
+      "level": "L{n}",
+      "remove": "Remove",
+      "fields": {
+        "Bps": "Mid ± bps",
+        "Bid": "Bid, USD",
+        "Ask": "Ask, USD",
+        "Orders": "Orders",
+        "Refills": "Refills / hour"
+      },
+      "add": "Add level",
+      "max": "3 levels max",
+      "total": "Resting: {bid} USD bid · {ask} USD ask · {orders} of {max} orders per side",
+      "how": "Ondo pays its weekly Liquidity Pool for resting orders within 25 bps of mid: 85% to 0–5 bps, 10% to 6–10 bps, 5% to 11–25 bps. Bids and asks are scored separately.",
+      "noLimit": "No limit",
+      "children": "{n, plural, one {1 order at {at} bps} other {# orders at {at} bps}} · {bid} bid / {ask} ask USD each",
+      "ordersRule": "Orders: the level’s bid and ask sizes are split into this many equal orders, spread evenly from 1 bps inside to 1 bps outside Mid ± bps. Every order must stay in the level’s band after rounding to the tick.",
+      "refillsRule": "Refills / hour: once a level has been filled this many times in the last hour, it pauses until the hour rolls. Other levels keep resting. Empty = no limit."
+    },
+    "preview": {
+      "title": "Where your levels sit",
+      "summary": "Your orders: {bids} bid · {asks} ask",
+      "sub": "Live Ondo Perps order book with your levels added. Prices follow the mid, so they move with the book.",
+      "pickMarket": "Pick a market to see where your levels sit.",
+      "unavailable": "Can’t load the Ondo Perps order book right now."
+    },
+    "agent": {
+      "levelsTitle": "Levels now",
+      "levelsSub": "Your resting orders on the Ondo Perps book right now.",
+      "levelsEmpty": "No levels on the book right now.",
+      "error": "Can’t load pool data right now.",
+      "loading": "Loading…",
+      "cols": {
+        "level": "Level",
+        "side": "Side",
+        "price": "Price · from mid",
+        "inBand": "In band, 24 h",
+        "orders": "Orders · size",
+        "refills": "Refills, 1 h"
+      },
+      "buy": "Bid",
+      "sell": "Ask",
+      "shareTitle": "Your share of the book",
+      "shareSub": "Your resting USD as a share of all resting USD in each band, measured on the book now.",
+      "bidSide": "Bids",
+      "askSide": "Asks",
+      "poolShare": {
+        "b1": "85% of pool",
+        "b2": "10% of pool",
+        "b3": "5% of pool"
+      },
+      "of": "{you} of {book} USD",
+      "ofUnknown": "{you} USD · book not available",
+      "noForecast": "A measured share of the book, not a reward estimate. Ondo scores resting orders over the week and doesn’t publish rewards through its API. Check rewards on Ondo Perps.",
+      "ordersOf": "{n} of {set}",
+      "refillsOf": "{n} of {cap}",
+      "refillsNoCap": "{n} · no limit",
+      "resumes": "Resumes {time}",
+      "bpsRange": "{bps} bps",
+      "usdLine": "{v} USD",
+      "status": {
+        "paused_refill_cap": "Paused · refill cap",
+        "pulled_fast_move": "Pulled · fast move",
+        "inventory_cap": "At max inventory",
+        "margin_wait": "Waiting for margin",
+        "waiting": "Waiting for the book",
+        "stopped": "Stopped"
+      },
+      "inBandSince": "{pct} · last {h} h",
+      "noData": "No pool data yet. It shows once the bot is running.",
+      "shareNone": "Not available: no recent Ondo Perps order book.",
+      "inventory": "{qty} {base}",
+      "inventoryUsd": "{qty} {base} · {usd} USD",
+      "closing": "Closing order: {side} {qty} {base} at {price} · {bps} bps"
+    },
+    "card": {
+      "name": "Pool Bot",
+      "team": "Team",
+      "new": "New",
+      "body": "Rests post-only orders near the mid on Ondo Perps to earn its weekly Liquidity Pool. Fills are a cost, not the goal."
     }
   }
 }

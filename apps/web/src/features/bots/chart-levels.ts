@@ -26,7 +26,7 @@ const CHART_MODE: Record<Strategy, ChartMode> = {
   // Bot tín hiệu tin tức (#419) chạy nhiều market, không có màn Create ở Strategy Lab.
   news_signal: "none",
   hedge: "none",
-  // Pool Bot (DEC-446): form làm ở P3 (#759).
+  // Pool Bot (DEC-446): sổ lệnh Ondo có vạch band ở cột trái thay cho chart.
   pool_maker: "none",
 };
 
