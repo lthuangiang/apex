@@ -42,6 +42,8 @@ Desktop và mobile dùng **cùng một route**, layout responsive. Artboard mobi
 
 **Không có wizard nhiều bước.** Nút "New bot" mở tab catalog của `/bots`. Mỗi thẻ trong catalog dẫn tới `/bots/new/:strategy`.
 
+**Chiến lược ẩn khỏi UI (DEC-434, #708):** Futures Grid, Spot DCA, Futures DCA, Recurring Buy, Rebalancing, Funding Arbitrage, TWAP không có thẻ trong catalog; `/bots/new/<chiến lược ẩn>` chuyển về `/bots?tab=catalog`. Một danh sách duy nhất `HIDDEN_STRATEGIES` (`packages/shared/src/api/bots.ts`) điều khiển catalog, route, AI Desk (link "Set it up yourself" / sửa ở Go live, câu trả lời "chiến lược nào"), engine đề xuất (AI Desk › Recommended, onboarding bước 6: không bao giờ đề xuất chiến lược ẩn, RECO_ENGINE.md mục 10.2), Landing, chip US Market và MCP `draft_new_bot`. Mở lại = xoá khỏi danh sách. Bot đã có của các chiến lược này vẫn hiện ở My bots, Trading Agent, My Wealth, sửa được ở `/bots/:botId/edit` và Pause / Resume / Stop / Archive như cũ; Stock Index vẫn tạo bot `rebalancing` qua API.
+
 ### 8.1 Onboarding
 - Bước 2 bắt buộc dùng master wallet. Hiện đúng các field typed-data mà ví sẽ hiển thị, tô nổi `builderID` và `maxFeeRate`.
 - Các trạng thái của bước 2: start → wallet connected → review → signing (ví đang mở) → creating (đang đăng ký và đọc lại) → done | rejected (người dùng huỷ, không có gì thay đổi) | error (kèm lý do từ SoDEX).

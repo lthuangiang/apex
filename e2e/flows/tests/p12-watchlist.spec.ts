@@ -47,7 +47,9 @@ test("edit the watchlist, reorder, save, and start a bot from a row", async ({ p
   await card.getByRole("menuitem", { name: "New bot on BTC-USD" }).click();
   await expect(page.getByText("Strategies that can trade BTC-USD")).toBeVisible();
   await expect(page.getByRole("link", { name: "Set up Spot Grid" })).toHaveCount(0);
-  await page.getByRole("link", { name: "Set up Futures Grid" }).click();
+  // Futures Grid ẩn khỏi UI (DEC-434, #708): dùng Volume Builder (cũng là perps, ô Contract).
+  await expect(page.getByRole("link", { name: "Set up Futures Grid" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Set up Volume Builder" }).click();
   await expect(page).toHaveURL(/market=BTC-USD/);
   await expect(page.getByLabel("Contract", { exact: true })).toHaveValue("BTC-USD");
   await expect(page.getByRole("button", { name: /^On watchlist · remove BTC-USD/ })).toBeVisible();

@@ -1,9 +1,10 @@
+import { HIDDEN_STRATEGIES } from "@drift/shared";
 import { describe, expect, it } from "vitest";
 
 import { catalogFor, DEFAULT_CATALOG_FEATURES } from "../catalog";
 
 // Strategy Lab và Landing đếm cùng một danh mục (báo cáo test E20). Adaptive DCA (Beta) bật cho mọi tài khoản
-// (DEC-218): tài khoản mới thấy 12 chiến lược.
+// (DEC-218). 7 chiến lược ẩn khỏi UI (DEC-434, #708): tài khoản mới thấy 5 chiến lược.
 
 describe("strategy catalog", () => {
   it("counts what a new account sees in Strategy Lab", () => {
@@ -11,7 +12,19 @@ describe("strategy catalog", () => {
     expect(c.slice(0, 2)).toEqual(["volume_maker", "volume_farm"]);
     expect(c).toContain("copy_trade");
     expect(c).toContain("adaptive_dca");
-    expect(c).toHaveLength(12);
+    expect(c).toEqual(["volume_maker", "volume_farm", "spot_grid", "adaptive_dca", "copy_trade"]);
+  });
+
+  it("never shows a hidden strategy, whatever the flags", () => {
+    const all = catalogFor({
+      volumeMaker: true,
+      volumeFarm: true,
+      adaptiveDca: true,
+      aiDesk: true,
+    });
+    for (const h of HIDDEN_STRATEGIES) expect(all).not.toContain(h);
+    // Hedge (DEC-433) chỉ cho team, chưa có thẻ; danh sách ẩn không đụng tới nó.
+    expect(all).not.toContain("hedge");
   });
 
   it("drops Adaptive DCA when the team turns it off for an account", () => {
@@ -27,13 +40,13 @@ describe("strategy catalog", () => {
       adaptiveDca: false,
       aiDesk: false,
     });
-    expect(off).toHaveLength(8);
+    expect(off).toEqual(["spot_grid"]);
     const all = catalogFor({
       volumeMaker: true,
       volumeFarm: true,
       adaptiveDca: true,
       aiDesk: true,
     });
-    expect(all).toHaveLength(12);
+    expect(all).toHaveLength(5);
   });
 });

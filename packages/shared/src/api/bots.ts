@@ -19,6 +19,26 @@ export const LAUNCHED_STRATEGIES = [
 ] as const;
 
 /**
+ * Chiến lược ẩn khỏi giao diện tạo bot (DEC-434, #708): thẻ Strategy Lab, route `/bots/new/<strategy>` (chuyển về
+ * danh mục), AI Desk, Landing và MCP `draft_new_bot`. **Chỉ ẩn ở UI:** API, engine, schema và builder fee không đổi;
+ * Stock Index vẫn tạo bot `rebalancing`; bot đã có vẫn xem, sửa, Pause / Resume / Stop / Archive được.
+ * Mở lại một chiến lược = xoá khỏi danh sách này.
+ */
+export const HIDDEN_STRATEGIES: readonly Strategy[] = [
+  Strategy.futuresGrid,
+  Strategy.spotDca,
+  Strategy.futuresDca,
+  Strategy.recurringBuy,
+  Strategy.rebalancing,
+  Strategy.fundingArb,
+  Strategy.twap,
+];
+
+export function isHiddenStrategy(strategy: string): boolean {
+  return (HIDDEN_STRATEGIES as readonly string[]).includes(strategy);
+}
+
+/**
  * DEC-412 (#615): Start again bot S6 đã dừng = chạy tiếp như Resume; hành vi phụ thuộc state cuối của lần chạy.
  * API kiểm tra `checkRebalancingRun` và trả 409 `FEATURE_NOT_READY` với `details.reason` tương ứng để web hiển thị câu chữ.
  * DEC-408 đã gỡ: `rebalancingEditBlocked` / `rebalancingStartAgainBlocked` và các hằng kèm theo đã bị xoá.

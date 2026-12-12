@@ -1,4 +1,4 @@
-import type { McpIntrospection } from "@drift/shared";
+import { HIDDEN_STRATEGIES, type McpIntrospection } from "@drift/shared";
 // eslint-disable-next-line import/no-unresolved
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 // eslint-disable-next-line import/no-unresolved
@@ -371,7 +371,7 @@ describe("MCP server", () => {
     });
     const bad = await c.callTool({
       name: "draft_new_bot",
-      arguments: { strategy: "futures_grid", config: {} },
+      arguments: { strategy: "volume_farm", config: {} },
     });
     expect(bad.content).toEqual([
       {
@@ -379,6 +379,19 @@ describe("MCP server", () => {
         text: "Invalid input: Invalid bot settings.\ngridLevels: Too small: expected number to be >=2",
       },
     ]);
+    // Chiến lược ẩn khỏi UI (DEC-434, #708): không lưu bản nháp, không gọi api.
+    const before = posts.length;
+    for (const strategy of HIDDEN_STRATEGIES) {
+      const hidden = await c.callTool({
+        name: "draft_new_bot",
+        arguments: { strategy, config: {} },
+      });
+      expect(hidden.isError).toBe(true);
+      expect(JSON.stringify(hidden.content)).toContain(
+        "This strategy is not offered in DeskLabs right now.",
+      );
+    }
+    expect(posts.length).toBe(before);
     const full = await c.callTool({
       name: "draft_bot_change",
       arguments: { botId: "00000000-0000-4000-8000-000000000009", changes: { maxLoss: "50" } },

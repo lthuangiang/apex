@@ -1,4 +1,5 @@
-import { notFound } from "next/navigation";
+import { isHiddenStrategy } from "@drift/shared";
+import { notFound, redirect } from "next/navigation";
 
 import {
   ClaudeDraftCreate,
@@ -36,6 +37,8 @@ export default async function Page({
       </HedgeGate>
     );
   if (!isLaunched(strategy)) notFound();
+  // Chiến lược ẩn khỏi UI (DEC-434, #708): vào thẳng URL thì về Strategy catalog, không lỗi trắng.
+  if (isHiddenStrategy(strategy)) redirect("/bots?tab=catalog");
   // Copy Trade (DEC-163): luồng 3 bước Budget and safety → Review and start, trader chọn ở Find traders.
   if (strategy === "copy_trade")
     return (

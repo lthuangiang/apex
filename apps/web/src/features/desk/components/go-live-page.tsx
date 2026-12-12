@@ -4,6 +4,7 @@ import {
   botDetailSchema,
   botSummarySchema,
   goLiveViewSchema,
+  isHiddenStrategy,
   type GoLiveView,
 } from "@drift/shared";
 import { Button, inputClassName, Skeleton } from "@drift/ui";
@@ -162,9 +163,12 @@ function Body({ view, paperId, day }: { view: GoLiveView; paperId: string; day: 
             </tbody>
           </table>
         </div>
-        <Link href={editHref} className="self-start text-sm font-bold text-accent-ink">
-          {t("edit")}
-        </Link>
+        {/* Chiến lược ẩn khỏi UI (DEC-434, #708): không có màn tạo bot để mở. */}
+        {isHiddenStrategy(view.strategy) ? null : (
+          <Link href={editHref} className="self-start text-sm font-bold text-accent-ink">
+            {t("edit")}
+          </Link>
+        )}
       </Card>
       <Card title={t("checks")}>
         {checks === undefined ? (

@@ -126,25 +126,21 @@ describe("US Market page", () => {
     expect(screen.getByText("Thin order book.")).toBeInTheDocument();
   });
 
-  it("shows strategy chips for the Anthropic markets, without Funding Arbitrage", async () => {
+  it("shows strategy chips for the Anthropic markets, without Funding Arbitrage or hidden strategies", async () => {
     state.signalResearch = true;
     show();
     await screen.findByText("ANT-USD");
-    expect(screen.getByRole("link", { name: "Futures Grid · ANT-USD" })).toHaveAttribute(
-      "href",
-      "/bots/new/futures_grid?market=ANT-USD&engine=perps",
-    );
-    expect(screen.getByRole("link", { name: "Futures DCA · ANT-USD" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "News Signal · ANT-USD" })).toHaveAttribute(
       "href",
       "/signal-research",
     );
-    expect(screen.getByRole("link", { name: "Spot DCA · vANT" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Spot Grid · vANT" })).toHaveAttribute(
       "href",
-      "/bots/new/spot_dca?market=vANT_vUSDC&engine=spot",
+      "/bots/new/spot_grid?market=vANT_vUSDC&engine=spot",
     );
-    expect(screen.getByRole("link", { name: "Spot Grid · vANT" })).toBeInTheDocument();
     expect(screen.queryByText(/Funding Arbitrage/)).not.toBeInTheDocument();
+    // DEC-434 (#708): không có chip cho chiến lược ẩn khỏi UI.
+    expect(screen.queryByRole("link", { name: /Futures Grid|Futures DCA|Spot DCA/ })).toBeNull();
   });
 
   it("hides the News Signal chip when the account can't open Signal Research", async () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { assetOf, suggestionViewSchema } from "@drift/shared";
+import { assetOf, isHiddenStrategy, suggestionViewSchema } from "@drift/shared";
 import { Button, Skeleton } from "@drift/ui";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -112,12 +112,15 @@ export function WhyPage({ id }: { id: string }) {
               >
                 {start.isPending ? t("card.trying") : t("card.try")}
               </Button>
-              <Link
-                href={`/bots/new/${s.strategy}?suggestion=${s.id}`}
-                className="text-sm font-bold text-accent-ink"
-              >
-                {t("why.selfSetup")}
-              </Link>
+              {/* Chiến lược ẩn khỏi UI (DEC-434, #708): không có màn tạo bot để mở. */}
+              {isHiddenStrategy(s.strategy) ? null : (
+                <Link
+                  href={`/bots/new/${s.strategy}?suggestion=${s.id}`}
+                  className="text-sm font-bold text-accent-ink"
+                >
+                  {t("why.selfSetup")}
+                </Link>
+              )}
               {s.inputsVersion === null ? null : (
                 <span className="text-xs text-muted">
                   {t("why.rules", { version: s.inputsVersion })}
