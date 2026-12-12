@@ -39,6 +39,8 @@ x-app-env: &app-env
   NEW_LISTINGS_INTERVAL_MIN: ${NEW_LISTINGS_INTERVAL_MIN:-15}
   # #712 / DEC-433: chiến lược Hedge cho role team (chỉ api đọc). Mặc định tắt (docs/DEPLOY.md mục 2.33).
   HEDGE_ENABLED: ${HEDGE_ENABLED:-false}
+  # #758 / DEC-447: Pool Bot cho role team (chỉ api đọc; cần cả ONDO_ENABLED). Mặc định tắt (docs/DEPLOY.md mục 2.35).
+  POOL_BOT_ENABLED: ${POOL_BOT_ENABLED:-false}
   # #674 / #676 / DEC-421, #675 / DEC-422: Ondo Perps cho role team (api: route key; marketdata: dữ liệu public; engine: bot
   # Ondo). Mặc định tắt (docs/DEPLOY.md mục 2.29, 2.30, 2.31).
   ONDO_ENABLED: ${ONDO_ENABLED:-false}
